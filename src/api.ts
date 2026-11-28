@@ -394,7 +394,9 @@ export const api = {
   d2EmbedClose: (label: string) => invoke<void>("d2_embed_close", { label }),
 
   /** M5③：把一个工作台标签拆到独立窗口。token 指向主窗写好 localStorage 的标签数据。 */
-  detachTab: (token: string) => invoke<string>("detach_tab", { token }),
+  /** 拆标签到独立窗；x/y 是屏幕逻辑坐标（不传则由系统决定位置）。 */
+  detachTab: (token: string, x?: number, y?: number) =>
+    invoke<string>("detach_tab", { token, x: x ?? null, y: y ?? null }),
 
   /** 读浏览器设置（settings.json；主设置/⚙面板/D2 面板共用一份真源）。 */
   browserSettingsGet: () =>

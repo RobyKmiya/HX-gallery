@@ -2439,10 +2439,15 @@ fn splash_finish(app: tauri::AppHandle) {
 /// 会死锁」，必须用 async 命令或独立线程。上一版是同步 `fn`，结果新窗建到一半
 /// 就卡死（黑屏），同时主线程被阻塞导致主窗整个拖不动、点不动（2026-11-28 实机反馈）。
 #[tauri::command]
-async fn detach_tab(app: tauri::AppHandle, token: String) -> Result<String, String> {
+async fn detach_tab(
+    app: tauri::AppHandle,
+    token: String,
+    x: Option<f64>,
+    y: Option<f64>,
+) -> Result<String, String> {
     use tauri::{WebviewUrl, WebviewWindowBuilder};
     let label = format!("hx-detached-{}", uuid::Uuid::new_v4().simple());
-    crate::d2::log(&app, &format!("拆窗开始 label={label}"));
+    crate::d2::log(&app, &format!("拆窗开始 label={label} pos={x:?},{y:?}"));
     // 双重标记：URL query 可能被某些 webview 版本吞掉，初始化脚本直接注入
     // 全局变量做兜底。前端只要看到其中任意一个就按「独立窗」处理——这一步
     // 没兜住的话新窗会 fallback 恢复主窗的标签快照，多个引擎叠在一起就卡死。
@@ -2450,7 +2455,7 @@ async fn detach_tab(app: tauri::AppHandle, token: String) -> Result<String, Stri
         "window.__HX_DETACHED__ = true; window.__HX_DETACH_TOKEN__ = {};",
         serde_json::to_string(&token).unwrap_or_else(|_| "\"\"".to_string())
     );
-    let built = WebviewWindowBuilder::new(
+    let mut builder = WebviewWindowBuilder::new(
         &app,
         &label,
         WebviewUrl::App(format!("index.html?detach={}", token).into()),
@@ -2461,8 +2466,13 @@ async fn detach_tab(app: tauri::AppHandle, token: String) -> Result<String, Stri
     .min_inner_size(480.0, 360.0)
     // A8：与主窗一致用无边框 + 自绘窗控，避免「系统框 + 自绘框」双框叠加。
     .decorations(false)
-    .background_color(tauri::window::Color(6, 7, 10, 255))
-    .build();
+    .background_color(tauri::window::Color(6, 7, 10, 255));
+    // 落点即窗口位置：用户把标签拖到哪儿松手，新窗就出现在那儿
+    // （2026-11-29 反馈「不能全局拖放选定落点」）。
+    if let (Some(x), Some(y)) = (x, y) {
+        builder = builder.position(x, y);
+    }
+    let built = builder.build();
     match built {
         Ok(window) => {
             let _ = window.set_focus();

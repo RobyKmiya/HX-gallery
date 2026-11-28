@@ -752,7 +752,7 @@ export default function WorkspaceTabs({
   };
 
   /** M5③：把标签拆到独立窗口（后端命令见 lib.rs detach_tab）。 */
-  const detachTab = (id: string, _x: number, _y: number) => {
+  const detachTab = (id: string, x: number, y: number) => {
     const tab = tabs.find((entry) => entry.id === id);
     if (!tab || tab.kind === "home") return;
 
@@ -775,17 +775,36 @@ export default function WorkspaceTabs({
     } catch {
       return;
     }
-    void api.detachTab(token).then((opened) => {
-      if (!opened) {
-        window.localStorage.removeItem(`${DETACH_KEY_PREFIX}${token}`);
-        return;
+    void (async () => {
+      // 落点即窗口位置：把「窗口内的 CSS 坐标」换算成「屏幕逻辑坐标」。
+      // outerPosition 是物理像素，要除以缩放比才是逻辑像素。
+      let px: number | undefined;
+      let py: number | undefined;
+      if (Number.isFinite(x) && Number.isFinite(y) && (x > 0 || y > 0)) {
+        try {
+          const win = getCurrentWindow();
+          const [outer, scale] = await Promise.all([
+            win.outerPosition(),
+            win.scaleFactor(),
+          ]);
+          px = outer.x / scale + x - 80;
+          py = outer.y / scale + y - 24;
+        } catch {
+          // 拿不到窗口位置就走系统默认摆位
+        }
       }
-      // Edge 语义：拖出＝把标签「搬」到新窗，原窗不再留一份。
-      // 新窗已成功建出来才关，失败则原样保留（不让标签凭空消失）。
-      closeTab(id);
-    }).catch(() => {
-      window.localStorage.removeItem(`${DETACH_KEY_PREFIX}${token}`);
-    });
+      void api.detachTab(token, px, py).then((opened) => {
+        if (!opened) {
+          window.localStorage.removeItem(`${DETACH_KEY_PREFIX}${token}`);
+          return;
+        }
+        // Edge 语义：拖出＝把标签「搬」到新窗，原窗不再留一份。
+        // 新窗已成功建出来才关，失败则原样保留（不让标签凭空消失）。
+        closeTab(id);
+      }).catch(() => {
+        window.localStorage.removeItem(`${DETACH_KEY_PREFIX}${token}`);
+      });
+    })();
   };
 
   // 切到某个标签时，如果它正躺在折叠的组里，自动展开该组——
@@ -845,6 +864,9 @@ export default function WorkspaceTabs({
     onDrop: reorderTabs,
     onDropOutside: detachTab,
     insideSelector: ".workspace-tabs",
+    // 24px：出了标签栏再走一小段就算「拖出去」，不用拖到内容区深处
+    // （2026-11-29 反馈「只能向下拖，不能全局选定落点」）。
+    outsideMargin: 24,
   });
 
   // 拖拽幽灵：拖起来之后有个小标签跟着指针，松手即消失。
@@ -989,11 +1011,11 @@ export default function WorkspaceTabs({
                     cursor: "pointer",
                     fontSize: 12.5,
                     whiteSpace: "nowrap",
-                    // Edge 式：基准 240px（未挤压时和 Edge 一致宽度），标签多了
+                    // 基准 480px（管理员 2026-11-29 要求「目前的两倍」），标签多了
                     // 按比例压缩到最少 40px，不反向拉伸——剩余空间留给拖拽区。
-                    flex: "0 1 240px",
+                    flex: "0 1 480px",
                     minWidth: 40,
-                    maxWidth: 240,
+                    maxWidth: 480,
                     overflow: "hidden",
                     background: active ? "var(--bg, #14141a)" : "rgba(255,255,255,0.035)",
                     color: active ? "var(--text, #e8e8ee)" : "var(--text-dim, #9a9aa4)",

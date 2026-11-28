@@ -161,9 +161,12 @@ export function usePointerDrag(options: PointerDragOptions): PointerDrag {
             // 否则想排序时手一抖就冒出个新窗口（2026-11-28 反馈「一拖就建窗」）。
             const margin = optionsRef.current.outsideMargin ?? 72;
             const bar = document.querySelector(selector)?.getBoundingClientRect();
+            // 四个方向都算「拖出去」：以前只判了向下/左右，往上拖永远不触发，
+            // 用户会觉得「只能往下拉」（2026-11-29 反馈）。
             const farEnough =
               !bar ||
               upEvent.clientY > bar.bottom + margin ||
+              upEvent.clientY < bar.top - margin ||
               upEvent.clientX < bar.left - margin ||
               upEvent.clientX > bar.right + margin;
             if (outside && farEnough) {
