@@ -451,6 +451,12 @@ export default function WorkspaceTabs({
   const [groupMenu, setGroupMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   /** 拖标签到独立窗顶部时，显示「松开合并回主窗」的接收条。 */
   const [mergeHint, setMergeHint] = useState(false);
+  /** 拖拽跟随幽灵：抓住标签时有个实体跟着指针走（Edge 手感）。 */
+  const [dragGhost, setDragGhost] = useState<
+    { x: number; y: number; title: string; glyph: string } | null
+  >(null);
+  /** 指针落在导航栏范围内：底边亮一条线，示意「松手就吸附到这里」。 */
+  const [snapActive, setSnapActive] = useState(false);
   /** A4/A7：当前是否为拆出的独立窗（带 ?detach=token）。 */
   const isDetachedWindow = detectDetachedWindow();
   /** 启动目标只在首帧算一次。 */
@@ -841,6 +847,36 @@ export default function WorkspaceTabs({
     insideSelector: ".workspace-tabs",
   });
 
+  // 拖拽幽灵：拖起来之后有个小标签跟着指针，松手即消失。
+  // 纯视觉层，pointer-events:none，不影响落点判定。
+  useEffect(() => {
+    if (!tabDrag.dragId) {
+      setDragGhost(null);
+      return;
+    }
+    const tab = tabs.find((entry) => entry.id === tabDrag.dragId);
+    if (!tab) {
+      setDragGhost(null);
+      return;
+    }
+    const onMove = (event: PointerEvent) => {
+      setDragGhost({
+        x: event.clientX,
+        y: event.clientY,
+        title: tab.title,
+        glyph: TAB_GLYPH[tab.kind],
+      });
+      // 磁吸提示：指针还没离开导航栏 → 底边亮线（说明松手会落回栏内）
+      const bar = document.querySelector(".workspace-tabs")?.getBoundingClientRect();
+      setSnapActive(!!bar && event.clientY <= bar.bottom + 10);
+    };
+    window.addEventListener("pointermove", onMove, true);
+    return () => {
+      window.removeEventListener("pointermove", onMove, true);
+      setSnapActive(false);
+    };
+  }, [tabDrag.dragId, tabs]);
+
   // 独立窗：拖标签到窗口顶部时浮出接收条，给出「松手就合并」的实时反馈。
   // 这是把 Edge「拖标签回别的窗口导航栏」那种受控动画搬过来的替代方案——
   // 跨 HWND 的真实拖放做不到，但本窗内的拖拽可以做到所见即所得。
@@ -873,7 +909,7 @@ export default function WorkspaceTabs({
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100vh" }}>
       <div
-        className="workspace-tabs"
+        className={`workspace-tabs${snapActive ? " is-snap-active" : ""}`}
         style={{
           display: "flex",
           alignItems: "center",
@@ -953,11 +989,11 @@ export default function WorkspaceTabs({
                     cursor: "pointer",
                     fontSize: 12.5,
                     whiteSpace: "nowrap",
-                    // Edge 式：基准 200px，标签多了按比例压缩（最少 36px），
-                    // 不反向拉伸——剩余空间留给右侧窗口拖拽区。
-                    flex: "0 1 200px",
-                    minWidth: 36,
-                    maxWidth: 200,
+                    // Edge 式：基准 240px（未挤压时和 Edge 一致宽度），标签多了
+                    // 按比例压缩到最少 40px，不反向拉伸——剩余空间留给拖拽区。
+                    flex: "0 1 240px",
+                    minWidth: 40,
+                    maxWidth: 240,
                     overflow: "hidden",
                     background: active ? "var(--bg, #14141a)" : "rgba(255,255,255,0.035)",
                     color: active ? "var(--text, #e8e8ee)" : "var(--text-dim, #9a9aa4)",
@@ -1301,6 +1337,16 @@ export default function WorkspaceTabs({
             <strong>画匣已盖住</strong>
             <p>点击任意处继续</p>
           </div>
+        </div>
+      )}
+      {/* 拖拽幽灵（最顶层，纯展示） */}
+      {dragGhost && (
+        <div
+          className="tab-drag-ghost"
+          style={{ left: dragGhost.x, top: dragGhost.y }}
+        >
+          <span className="tab-drag-ghost-glyph">{dragGhost.glyph}</span>
+          <span className="tab-drag-ghost-title">{dragGhost.title}</span>
         </div>
       )}
     </div>

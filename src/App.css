@@ -9764,8 +9764,17 @@ body.reader-immersive .workspace-tabs { display: none !important; }
    实现方式与标签中心一致：拖动中的芯片降透明度（is-dragging），
    落点芯片高亮描边（is-drag-over）。
    注意芯片关键样式是行内的（background / borderTop），覆盖需 !important。 */
+/* 标签是「可抓取的控件」，不是文本：永远不许选中，否则一拖就变成划词复制。
+   （body.is-pointer-dragging 里那条 user-select:none 要等移动 6px 才生效，
+   按下瞬间就已经开始选字了，所以必须在标签自己身上禁掉。） */
+.workspace-tab {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-user-drag: none;
+}
+
 .workspace-tab.is-dragging {
-  opacity: 0.45;
+  opacity: 0.4;
   cursor: grabbing;
   /* 同上：指针拖拽判定落点时不能让拖动元素挡住下面的标签 */
   pointer-events: none;
@@ -9940,6 +9949,53 @@ body.is-pointer-dragging * {
 .window-control.is-close:hover {
   background: var(--hx-window-close-bg);
   color: #fff;
+}
+
+/* 拖拽时指针在导航栏范围内：底边亮线，示意松手会吸附回栏内 */
+.workspace-tabs.is-snap-active {
+  box-shadow: inset 0 -2px 0 var(--hx-tab-drop-hint);
+}
+
+/* 拖拽跟随幽灵：抓起来有个实体跟着指针，松手即消失 */
+.tab-drag-ghost {
+  position: fixed;
+  z-index: 9999;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 220px;
+  padding: 5px 12px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  color: #e8e8ee;
+  background: rgba(38, 42, 52, 0.97);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: 0 16px 36px -14px rgba(0, 0, 0, 0.95);
+  /* 抬到指针上方，不挡落点 */
+  transform: translate(-50%, -135%);
+  animation: tab-ghost-in 0.12s ease-out;
+}
+.tab-drag-ghost-glyph {
+  flex: 0 0 auto;
+  font-size: 12px;
+}
+.tab-drag-ghost-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@keyframes tab-ghost-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -115%) scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -135%) scale(1);
+  }
 }
 
 /* 独立窗：拖到顶部时浮出的「合并回主窗」接收条 */
