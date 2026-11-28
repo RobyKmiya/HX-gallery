@@ -454,6 +454,9 @@ export default function WorkspaceTabs({
   /** 原生拖拽影子：窗口位置/缩放缓存 + 是否已浮出（用于幂等收尾）。 */
   const ghostGeomRef = useRef<{ ox: number; oy: number; scale: number } | null>(null);
   const ghostShownRef = useRef(false);
+  /** 拖拽跟手：被拖标签按指针位移平移（起点 = 按下时的指针位置）。 */
+  const dragStartRef = useRef<{ x: number; y: number } | null>(null);
+  const [dragFollow, setDragFollow] = useState<{ dx: number; dy: number } | null>(null);
   /** 指针落在导航栏范围内：底边亮一条线，示意「松手就吸附到这里」。 */
   const [snapActive, setSnapActive] = useState(false);
   /** A4/A7：当前是否为拆出的独立窗（带 ?detach=token）。 */
@@ -755,13 +758,6 @@ export default function WorkspaceTabs({
     const tab = tabs.find((entry) => entry.id === id);
     if (!tab || tab.kind === "home") return;
 
-    // 独立窗里「把标签拖出标签栏」= 合并回主窗（Edge 式，替代常驻文字按钮）。
-    // 独立窗只有一个标签，再拆没有意义，所以任何拖出动作都解释成「送回去」。
-    if (isDetachedWindow) {
-      mergeBackToMain();
-      return;
-    }
-
     // A7/A8/A10：所有标签（含网页）统一走完整 App 窗。
     // 网页标签不再开独立浏览器引擎窗（那套 UI 与主窗不一致、双系统框、登录态割裂）；
     // 新窗里的 BrowserHost 会把引擎挂到自己身上（Rust 取发起调用的窗口），数据天然同源。
@@ -869,20 +865,20 @@ export default function WorkspaceTabs({
   });
 
   /**
-   * 拖拽影子：拖起来时浮出一个**原生小窗口**跟着鼠标走。
+   * 拖拽影子（仅主窗）：拖起来时浮出一个**原生小窗口**跟着鼠标走。
    *
    * 为什么不用 HTML：网页元素被 WebView2 窗口边界裁死，鼠标拖到窗口外影子就消失，
    * 而 Edge 的拖拽预览能跑到桌面任意位置。所以交给 Rust 建一个透明置顶小窗，
    * 这里只负责按鼠标位置驱动它（屏幕逻辑坐标 = 窗口位置/缩放 + 鼠标窗口内坐标）。
+   * 独立窗不建影子——独立窗拖标签是「移动窗口」，语义完全不同。
    */
   useEffect(() => {
-    if (!tabDrag.dragId) return;
+    if (!tabDrag.dragId || isDetachedWindow) return;
+    if (ghostShownRef.current) return;
     const tab = tabs.find((entry) => entry.id === tabDrag.dragId);
     if (!tab) return;
 
     let disposed = false;
-    let lastMove = 0;
-
     void (async () => {
       try {
         const win = getCurrentWindow();
@@ -901,36 +897,58 @@ export default function WorkspaceTabs({
       }
     })();
 
+    return () => {
+      disposed = true;
+      ghostGeomRef.current = null;
+    };
+  }, [tabDrag.dragId, tabs, isDetachedWindow]);
+
+  /**
+   * 拖拽跟手 + 磁吸提示 + 影子驱动（仅主窗）。
+   * 被拖标签按指针位移平移（纵向减幅，别跟着上下乱飘）；收尾时**无条件**
+   * 调一次 hide——它是幂等的，能兜住 show/hide 的各种竞态残留。
+   */
+  useEffect(() => {
+    if (!tabDrag.dragId || isDetachedWindow) {
+      setDragFollow(null);
+      setSnapActive(false);
+      return;
+    }
+    let lastMove = 0;
     const onMove = (event: PointerEvent) => {
+      const start = dragStartRef.current;
+      if (start) {
+        setDragFollow({
+          dx: event.clientX - start.x,
+          dy: (event.clientY - start.y) * 0.25,
+        });
+      }
       // 磁吸提示：指针还在导航栏范围内 → 底边亮线
       const bar = document.querySelector(".workspace-tabs")?.getBoundingClientRect();
       setSnapActive(!!bar && event.clientY <= bar.bottom + 10);
 
+      // 影子窗口跟随（30fps 节流：每次 pointermove 都跨 IPC 挪窗口会拖慢拖拽）
       const geom = ghostGeomRef.current;
-      if (!geom) return;
-      // 30fps 节流：每次 pointermove 都跨 IPC 挪窗口会拖慢拖拽。
-      const now = performance.now();
-      if (now - lastMove < 33) return;
-      lastMove = now;
-      // 影子位置 = 真实窗口将出现的位置（与 detachTab 的 -80/-24 完全一致），
-      // 所见即所得：虚线框在哪，松手后新窗就开在哪。
-      const screenX = geom.ox / geom.scale + event.clientX - 80;
-      const screenY = geom.oy / geom.scale + event.clientY - 24;
-      void api.dragGhostMove(screenX, screenY).catch(() => {});
-    };
-    window.addEventListener("pointermove", onMove, true);
-
-    return () => {
-      disposed = true;
-      window.removeEventListener("pointermove", onMove, true);
-      ghostGeomRef.current = null;
-      setSnapActive(false);
-      if (ghostShownRef.current) {
-        ghostShownRef.current = false;
-        void api.dragGhostHide().catch(() => {});
+      if (geom) {
+        const now = performance.now();
+        if (now - lastMove >= 33) {
+          lastMove = now;
+          // 影子位置 = 真实窗口将出现的位置（与 detachTab 的 -80/-24 完全一致）
+          const screenX = geom.ox / geom.scale + event.clientX - 80;
+          const screenY = geom.oy / geom.scale + event.clientY - 24;
+          void api.dragGhostMove(screenX, screenY).catch(() => {});
+        }
       }
     };
-  }, [tabDrag.dragId, tabs]);
+    window.addEventListener("pointermove", onMove, true);
+    return () => {
+      window.removeEventListener("pointermove", onMove, true);
+      setDragFollow(null);
+      setSnapActive(false);
+      ghostShownRef.current = false;
+      void api.dragGhostHide().catch(() => {});
+    };
+  }, [tabDrag.dragId, isDetachedWindow]);
 
   // 独立窗：拖标签到窗口顶部时浮出接收条，给出「松手就合并」的实时反馈。
   // 这是把 Edge「拖标签回别的窗口导航栏」那种受控动画搬过来的替代方案——
@@ -1023,7 +1041,19 @@ export default function WorkspaceTabs({
                 <div
                   key={tab.id}
                   data-drag-id={tab.id}
-                  onPointerDown={(event) => tabDrag.begin(event, tab.id)}
+                  onPointerDown={(event) => {
+                    if (isDetachedWindow) {
+                      // 单标签独立窗：拖标签 = 拖动整个窗口（抓标题栏的语义）。
+                      // 独立窗只有一个标签，排序/拆出都没有意义。
+                      if (event.button === 0 && !(event.target as HTMLElement).closest("button")) {
+                        event.preventDefault();
+                        void getCurrentWindow().startDragging();
+                      }
+                      return;
+                    }
+                    dragStartRef.current = { x: event.clientX, y: event.clientY };
+                    tabDrag.begin(event, tab.id);
+                  }}
                   onClick={() => {
                     if (tabDrag.shouldIgnoreClick()) return;
                     setActiveId(tab.id);
@@ -1044,6 +1074,11 @@ export default function WorkspaceTabs({
                     cursor: "pointer",
                     fontSize: 12.5,
                     whiteSpace: "nowrap",
+                    // 拖拽跟手：被拖标签按指针位移平移（纵向减幅）
+                    transform:
+                      dragging && dragFollow
+                        ? `translate(${dragFollow.dx}px, ${dragFollow.dy}px)`
+                        : undefined,
                     // Edge 标准：基准 240px。**必须用 width 而不是 flex-basis**——
                     // 浏览器算 flex 容器固有宽度时会忽略 flex-basis、按内容宽度算，
                     // 结果「新页」这种短标题的标签就只剩内容那么宽（2026-11-29 实测）。
@@ -1275,18 +1310,32 @@ export default function WorkspaceTabs({
               >
                 折叠/展开当前组
               </button>
-              {tab.kind !== "home" && (
+              {isDetachedWindow ? (
                 <button
                   type="button"
                   style={itemStyle}
-                  title="把标签拖出标签栏也可以拆窗"
+                  title="把这个标签送回主窗口（Ctrl+Shift+M）"
                   onClick={() => {
-                    detachTab(tab.id, 0, -1);
+                    mergeBackToMain();
                     setTabMenu(null);
                   }}
                 >
-                  ⤢ 拆出为独立窗口
+                  ⤓ 合并回主窗
                 </button>
+              ) : (
+                tab.kind !== "home" && (
+                  <button
+                    type="button"
+                    style={itemStyle}
+                    title="把标签拖出标签栏也可以拆窗"
+                    onClick={() => {
+                      detachTab(tab.id, 0, -1);
+                      setTabMenu(null);
+                    }}
+                  >
+                    ⤢ 拆出为独立窗口
+                  </button>
+                )
               )}
             </div>
           </div>
