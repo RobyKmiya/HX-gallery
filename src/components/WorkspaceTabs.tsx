@@ -746,13 +746,13 @@ export default function WorkspaceTabs({
   };
 
   /** M5③：把标签拆到独立窗口（后端命令见 lib.rs detach_tab）。 */
-  const detachTab = (id: string, _x: number, y: number) => {
+  const detachTab = (id: string, _x: number, _y: number) => {
     const tab = tabs.find((entry) => entry.id === id);
     if (!tab || tab.kind === "home") return;
 
-    // 独立窗里把标签拖到顶部松手 = 合并回主窗（Edge 式，替代常驻文字按钮）。
-    // y < 0 是「菜单/按钮触发的拆窗」，不是拖拽，不能误判成合并。
-    if (isDetachedWindow && y >= 0 && y < 64) {
+    // 独立窗里「把标签拖出标签栏」= 合并回主窗（Edge 式，替代常驻文字按钮）。
+    // 独立窗只有一个标签，再拆没有意义，所以任何拖出动作都解释成「送回去」。
+    if (isDetachedWindow) {
       mergeBackToMain();
       return;
     }
@@ -851,7 +851,9 @@ export default function WorkspaceTabs({
         setMergeHint(false);
         return;
       }
-      setMergeHint(event.clientY < 64);
+      // 指针离开标签栏（往下走）就提示「松手回主窗」，和 detachTab 的判定一致。
+      const bar = document.querySelector(".workspace-tabs")?.getBoundingClientRect();
+      setMergeHint(!!bar && event.clientY > bar.bottom + 8);
     };
     const onUp = () => setMergeHint(false);
     window.addEventListener("pointermove", onMove, true);
@@ -910,8 +912,13 @@ export default function WorkspaceTabs({
               }}
               title={`${group.title}（${members.length} 个标签）· 点击${collapsed ? "展开" : "折叠"} · 右键管理分组`}
             >
-              <span className="tab-group-chip-label">{group.title}</span>
-              <span className="tab-group-chip-count">{members.length}</span>
+              {/* Edge 规则：展开时只留一条纯色窄块（省空间），折叠时才展开成带名字的宽块 */}
+              {collapsed && (
+                <>
+                  <span className="tab-group-chip-label">{group.title}</span>
+                  <span className="tab-group-chip-count">{members.length}</span>
+                </>
+              )}
             </button>
           );
           if (collapsed) return [head];
@@ -946,8 +953,9 @@ export default function WorkspaceTabs({
                     cursor: "pointer",
                     fontSize: 12.5,
                     whiteSpace: "nowrap",
-                    // Edge 式：所有标签等权平分剩余宽度，最少 36px，最多 200px。
-                    flex: "1 1 0",
+                    // Edge 式：基准 200px，标签多了按比例压缩（最少 36px），
+                    // 不反向拉伸——剩余空间留给右侧窗口拖拽区。
+                    flex: "0 1 200px",
                     minWidth: 36,
                     maxWidth: 200,
                     overflow: "hidden",
@@ -999,10 +1007,12 @@ export default function WorkspaceTabs({
           ＋
         </button>
         {/* 自定义窗条拖拽区 + 窗口控制（原生标题栏已永久去除） */}
-        {/* 拖拽区不抢空间（flex-grow:0）：剩余宽度优先给标签平分，它只保底 40px */}
+        {/* 窗口拖拽区：给足 80px 基础宽度并允许增长，标签少时它就是右侧大片空白；
+            标签多时压缩到 24px 保底。上一版写成 flex:0 1 40px，标签一少它就被
+            挤成一条缝，用户点空白处拖不动窗口（2026-11-28 反馈）。 */}
         <div
           data-tauri-drag-region
-          style={{ flex: "0 1 40px", minWidth: 20, height: "100%", minHeight: 24, cursor: "default" }}
+          style={{ flex: "1 1 80px", minWidth: 24, height: "100%", minHeight: 24, cursor: "default" }}
         />
         {/* 独立窗：拖标签到顶部时浮出的「合并回主窗」接收条（实时反馈，不常驻） */}
         {isDetachedWindow && mergeHint && (

@@ -29,6 +29,11 @@ interface PointerDragOptions {
   onDropOutside?: (from: string, clientX: number, clientY: number) => void;
   /** 判定「还在容器内」的选择器；不传则不启用 onDropOutside。 */
   insideSelector?: string;
+  /**
+   * 落点要离开容器边界多少像素才算「真的拖出去了」（默认 72）。
+   * 防手抖：贴着容器边缘松手不触发拆窗。
+   */
+  outsideMargin?: number;
   /** 移动多少像素才算拖动，默认 6。 */
   threshold?: number;
   /** 判定方向：横向标签条传 "x"，纵向列表传 "y"，默认两者都算。 */
@@ -130,11 +135,22 @@ export function usePointerDrag(options: PointerDragOptions): PointerDrag {
             optionsRef.current.onDrop?.(start.id, target);
           } else if (start && optionsRef.current.insideSelector) {
             // 没落到任何 data-drag-id 上：判断是不是拖出了容器（拆窗热区）。
+            const selector = optionsRef.current.insideSelector;
             const under = document.elementFromPoint(
               upEvent.clientX,
               upEvent.clientY,
             ) as HTMLElement | null;
-            if (!under?.closest(optionsRef.current.insideSelector)) {
+            const outside = !under?.closest(selector);
+            // 「离开足够远」才认作拆窗：只是贴着标签栏下沿松手不算，
+            // 否则想排序时手一抖就冒出个新窗口（2026-11-28 反馈「一拖就建窗」）。
+            const margin = optionsRef.current.outsideMargin ?? 72;
+            const bar = document.querySelector(selector)?.getBoundingClientRect();
+            const farEnough =
+              !bar ||
+              upEvent.clientY > bar.bottom + margin ||
+              upEvent.clientX < bar.left - margin ||
+              upEvent.clientX > bar.right + margin;
+            if (outside && farEnough) {
               optionsRef.current.onDropOutside?.(
                 start.id,
                 upEvent.clientX,
@@ -157,15 +173,15 @@ export function usePointerDrag(options: PointerDragOptions): PointerDrag {
       };
 
       /**
-       * 指针直接离开本窗口（拖出去拆窗、切到别的窗口）时 pointerup 收不到，
-       * finish 永远不会跑——`is-pointer-dragging` 和拖拽 id 就永久留在状态里，
-       * 整个标签栏「点不动、拖不动」（2026-11-28 实机反馈）。
+       * 指针离开本窗口 / 窗口失焦：只做**状态清理**，绝不触发 onDropOutside。
        *
-       * 这里按「已拖动 + 指针已出界」判定为拖出拆窗，否则只做状态清理。
+       * 上一版在这里直接调了 onDropOutside，结果拖标签时指针刚移出标签栏
+       * 就立刻建一个新窗，连拖一下炸一堆窗口（2026-11-28 实机反馈）。
+       * 拆窗只该发生在「抬手时落点确实在容器外」——那是 finish 的职责。
+       * 这里兜底的目的是防止 `is-pointer-dragging` 永久残留把整条标签栏卡死。
        */
-      const finishOutside = (x: number, y: number) => {
-        const start = startRef.current;
-        const moved = movedRef.current;
+      const cancelOutside = () => {
+        if (!startRef.current) return;
         detach();
         startRef.current = null;
         overRef.current = null;
@@ -173,22 +189,9 @@ export function usePointerDrag(options: PointerDragOptions): PointerDrag {
         setDragId(null);
         setOverId(null);
         movedRef.current = false;
-        if (!start || !moved) return;
-        ignoreClickRef.current = true;
-        window.setTimeout(() => {
-          ignoreClickRef.current = false;
-        }, 300);
-        optionsRef.current.onDropOutside?.(start.id, x, y);
       };
-      const onBlur = () => {
-        if (startRef.current) finishOutside(0, 0);
-      };
-      const onPointerLeave = (leaveEvent: PointerEvent) => {
-        // 只有真的拖起来了才算「拖出窗口」；单纯按下后移出去不算。
-        if (startRef.current && movedRef.current) {
-          finishOutside(leaveEvent.clientX, leaveEvent.clientY);
-        }
-      };
+      const onBlur = () => cancelOutside();
+      const onPointerLeave = () => cancelOutside();
 
       // 捕获阶段监听：目标元素里若有 webview/输入框先吞掉事件也不影响排序。
       window.addEventListener("pointermove", move, true);

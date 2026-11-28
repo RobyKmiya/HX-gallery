@@ -9793,7 +9793,9 @@ body.is-pointer-dragging * {
   display: flex;
   align-items: center;
   gap: 2px;
-  flex: 1 1 auto;
+  /* 不 grow：标签少时只占内容宽度，右侧剩余全给窗口拖拽区。
+     （grow 的话标签区会吃掉空白，用户点向右空白处拖不动窗口。） */
+  flex: 0 1 auto;
   /* min-width:0 是关键：没有它 flex 子项不会收缩，标签一多就把控制键顶出去 */
   min-width: 0;
   overflow-x: auto;
@@ -9805,13 +9807,17 @@ body.is-pointer-dragging * {
   display: none;
 }
 
+/* 展开态：一条窄色块（16px），只当组记号，不占标签空间 */
 .tab-group-chip {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
   flex: 0 0 auto;
+  width: 16px;
+  min-width: 16px;
   height: 26px;
-  padding: 0 9px;
+  padding: 0;
   margin-left: 4px;
   border: none;
   border-radius: 7px;
@@ -9821,7 +9827,8 @@ body.is-pointer-dragging * {
   /* 组色块上的字用深色：蓝/紫/青这类中深底都能读 */
   color: #0c1020;
   user-select: none;
-  transition: filter 0.15s ease, transform 0.12s ease;
+  transition: width 0.16s ease, padding 0.16s ease, filter 0.15s ease,
+    transform 0.12s ease;
 }
 .tab-group-chip:hover {
   filter: brightness(1.12);
@@ -9829,8 +9836,11 @@ body.is-pointer-dragging * {
 .tab-group-chip:active {
   transform: scale(0.96);
 }
+/* 折叠态：展开成带组名 + 计数的宽块（此时它是这组唯一的代表） */
 .tab-group-chip.is-collapsed {
-  filter: saturate(0.85) brightness(0.92);
+  width: auto;
+  min-width: 0;
+  padding: 0 9px;
 }
 .tab-group-chip-label {
   max-width: 84px;
