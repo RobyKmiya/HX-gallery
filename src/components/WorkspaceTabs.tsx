@@ -451,10 +451,9 @@ export default function WorkspaceTabs({
   const [groupMenu, setGroupMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   /** 拖标签到独立窗顶部时，显示「松开合并回主窗」的接收条。 */
   const [mergeHint, setMergeHint] = useState(false);
-  /** 拖拽跟随幽灵：抓住标签时有个实体跟着指针走（Edge 手感）。 */
-  const [dragGhost, setDragGhost] = useState<
-    { x: number; y: number; title: string; glyph: string } | null
-  >(null);
+  /** 原生拖拽影子：窗口位置/缩放缓存 + 是否已浮出（用于幂等收尾）。 */
+  const ghostGeomRef = useRef<{ ox: number; oy: number; scale: number } | null>(null);
+  const ghostShownRef = useRef(false);
   /** 指针落在导航栏范围内：底边亮一条线，示意「松手就吸附到这里」。 */
   const [snapActive, setSnapActive] = useState(false);
   /** A4/A7：当前是否为拆出的独立窗（带 ?detach=token）。 */
@@ -869,33 +868,65 @@ export default function WorkspaceTabs({
     outsideMargin: 24,
   });
 
-  // 拖拽幽灵：拖起来之后有个小标签跟着指针，松手即消失。
-  // 纯视觉层，pointer-events:none，不影响落点判定。
+  /**
+   * 拖拽影子：拖起来时浮出一个**原生小窗口**跟着鼠标走。
+   *
+   * 为什么不用 HTML：网页元素被 WebView2 窗口边界裁死，鼠标拖到窗口外影子就消失，
+   * 而 Edge 的拖拽预览能跑到桌面任意位置。所以交给 Rust 建一个透明置顶小窗，
+   * 这里只负责按鼠标位置驱动它（屏幕逻辑坐标 = 窗口位置/缩放 + 鼠标窗口内坐标）。
+   */
   useEffect(() => {
-    if (!tabDrag.dragId) {
-      setDragGhost(null);
-      return;
-    }
+    if (!tabDrag.dragId) return;
     const tab = tabs.find((entry) => entry.id === tabDrag.dragId);
-    if (!tab) {
-      setDragGhost(null);
-      return;
-    }
+    if (!tab) return;
+
+    let disposed = false;
+    let lastMove = 0;
+
+    void (async () => {
+      try {
+        const win = getCurrentWindow();
+        const [outer, scale] = await Promise.all([win.outerPosition(), win.scaleFactor()]);
+        if (disposed) return;
+        ghostGeomRef.current = { ox: outer.x, oy: outer.y, scale };
+        await api.dragGhostShow(tab.title);
+        if (disposed) {
+          void api.dragGhostHide().catch(() => {});
+          return;
+        }
+        ghostShownRef.current = true;
+      } catch {
+        // 影子窗口起不来不影响拖拽本身，静默降级。
+        ghostGeomRef.current = null;
+      }
+    })();
+
     const onMove = (event: PointerEvent) => {
-      setDragGhost({
-        x: event.clientX,
-        y: event.clientY,
-        title: tab.title,
-        glyph: TAB_GLYPH[tab.kind],
-      });
-      // 磁吸提示：指针还没离开导航栏 → 底边亮线（说明松手会落回栏内）
+      // 磁吸提示：指针还在导航栏范围内 → 底边亮线
       const bar = document.querySelector(".workspace-tabs")?.getBoundingClientRect();
       setSnapActive(!!bar && event.clientY <= bar.bottom + 10);
+
+      const geom = ghostGeomRef.current;
+      if (!geom) return;
+      // 30fps 节流：每次 pointermove 都跨 IPC 挪窗口会拖慢拖拽。
+      const now = performance.now();
+      if (now - lastMove < 33) return;
+      lastMove = now;
+      const screenX = geom.ox / geom.scale + event.clientX - 110; // 影子宽 220，居中
+      const screenY = geom.oy / geom.scale + event.clientY + 14; // 落在指针下方
+      void api.dragGhostMove(screenX, screenY).catch(() => {});
     };
     window.addEventListener("pointermove", onMove, true);
+
     return () => {
+      disposed = true;
       window.removeEventListener("pointermove", onMove, true);
+      ghostGeomRef.current = null;
       setSnapActive(false);
+      if (ghostShownRef.current) {
+        ghostShownRef.current = false;
+        void api.dragGhostHide().catch(() => {});
+      }
     };
   }, [tabDrag.dragId, tabs]);
 
@@ -1011,11 +1042,11 @@ export default function WorkspaceTabs({
                     cursor: "pointer",
                     fontSize: 12.5,
                     whiteSpace: "nowrap",
-                    // 基准 480px（管理员 2026-11-29 要求「目前的两倍」），标签多了
-                    // 按比例压缩到最少 40px，不反向拉伸——剩余空间留给拖拽区。
-                    flex: "0 1 480px",
+                    // Edge 标准：基准 240px，标签多了按比例压缩到最少 40px，
+                    // 不反向拉伸——剩余空间留给拖拽区（480 试过一轮偏宽，收回）。
+                    flex: "0 1 240px",
                     minWidth: 40,
-                    maxWidth: 480,
+                    maxWidth: 240,
                     overflow: "hidden",
                     background: active ? "var(--bg, #14141a)" : "rgba(255,255,255,0.035)",
                     color: active ? "var(--text, #e8e8ee)" : "var(--text-dim, #9a9aa4)",
@@ -1359,16 +1390,6 @@ export default function WorkspaceTabs({
             <strong>画匣已盖住</strong>
             <p>点击任意处继续</p>
           </div>
-        </div>
-      )}
-      {/* 拖拽幽灵（最顶层，纯展示） */}
-      {dragGhost && (
-        <div
-          className="tab-drag-ghost"
-          style={{ left: dragGhost.x, top: dragGhost.y }}
-        >
-          <span className="tab-drag-ghost-glyph">{dragGhost.glyph}</span>
-          <span className="tab-drag-ghost-title">{dragGhost.title}</span>
         </div>
       )}
     </div>

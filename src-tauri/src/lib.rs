@@ -2486,6 +2486,61 @@ async fn detach_tab(
     }
 }
 
+/// 拖拽影子窗口的 label（同一时刻只允许一个）。
+const DRAG_GHOST_LABEL: &str = "hx-drag-ghost";
+
+/// 拖起来时浮出「半透明的标签影子」——一个**原生小窗口**，能跟着鼠标跑出主窗边界。
+///
+/// 为什么必须用原生窗口：HTML 元素被 WebView2 的窗口边界裁死，拖到窗口外就看不见了，
+/// 而 Edge 的拖拽预览是能跑到桌面任意位置的（2026-11-29 管理员对照截图要求）。
+/// 所以这里建一个透明、无边框、置顶、不抢焦点的小窗，由前端按鼠标位置驱动它的坐标。
+#[tauri::command]
+async fn drag_ghost_show(app: tauri::AppHandle, title: String) -> Result<(), String> {
+    use tauri::{WebviewUrl, WebviewWindowBuilder};
+    // 上一只没清干净的先关掉，避免叠窗口。
+    if let Some(existing) = app.get_webview_window(DRAG_GHOST_LABEL) {
+        let _ = existing.close();
+    }
+    let boot = format!(
+        "window.__HX_GHOST_TITLE__ = {};",
+        serde_json::to_string(&title).unwrap_or_else(|_| "\"标签\"".to_string())
+    );
+    let built = WebviewWindowBuilder::new(
+        &app,
+        DRAG_GHOST_LABEL,
+        WebviewUrl::App("drag-ghost.html".into()),
+    )
+    .initialization_script(&boot)
+    .inner_size(220.0, 38.0)
+    .decorations(false)
+    .transparent(true)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .resizable(false)
+    .focused(false)
+    .shadow(false)
+    .build();
+    built.map(|_| ()).map_err(|error| format!("拖拽影子创建失败：{error}"))
+}
+
+/// 影子窗口跟随鼠标（屏幕逻辑坐标）。
+#[tauri::command]
+fn drag_ghost_move(app: tauri::AppHandle, x: f64, y: f64) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window(DRAG_GHOST_LABEL) {
+        let _ = window.set_position(tauri::LogicalPosition::new(x, y));
+    }
+    Ok(())
+}
+
+/// 松手/取消：影子窗口销毁。
+#[tauri::command]
+fn drag_ghost_hide(app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window(DRAG_GHOST_LABEL) {
+        let _ = window.close();
+    }
+    Ok(())
+}
+
 /// 老板键呼回键的持久化路径（config/shortcuts.json）。
 fn boss_recall_path(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
     app.path()
@@ -2985,6 +3040,9 @@ pub fn run() {    // 单实例守卫必须在建窗口之前抢：抢不到说�
             hide_main_window,
             splash_finish,
             detach_tab,
+            drag_ghost_show,
+            drag_ghost_move,
+            drag_ghost_hide,
             get_boss_recall,
             set_boss_recall,
             copy_reader_page,

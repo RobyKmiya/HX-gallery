@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>拖拽标签</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: transparent;
+        overflow: hidden;
+        user-select: none;
+        cursor: grabbing;
+      }
+      .ghost {
+        display: flex;
+        align-items: center;
+        height: 100%;
+        padding: 0 14px;
+        border-radius: 9px;
+        background: rgba(30, 34, 42, 0.94);
+        border: 1px solid rgba(255, 255, 255, 0.17);
+        box-shadow: 0 20px 44px -18px rgba(0, 0, 0, 0.96);
+        color: #e8e8ee;
+        font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+        font-size: 13px;
+      }
+      .dot {
+        flex: 0 0 auto;
+        width: 7px;
+        height: 7px;
+        margin-right: 9px;
+        border-radius: 50%;
+        background: #4c8dff;
+      }
+      .title {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="ghost">
+      <span class="dot" aria-hidden="true"></span>
+      <span class="title" id="title">标签</span>
+    </div>
+    <script src="/drag-ghost.js"></script>
+  </body>
+</html>
