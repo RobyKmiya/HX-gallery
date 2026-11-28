@@ -9771,6 +9771,8 @@ body.reader-immersive .workspace-tabs { display: none !important; }
   user-select: none;
   -webkit-user-select: none;
   -webkit-user-drag: none;
+  /* 禁掉浏览器自己的平移/手势接管，否则拖拽会被当成「拖动画布」吃掉 */
+  touch-action: none;
 }
 
 .workspace-tab.is-dragging {

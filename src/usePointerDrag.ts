@@ -83,6 +83,22 @@ export function usePointerDrag(options: PointerDragOptions): PointerDrag {
       movedRef.current = false;
       overRef.current = null;
 
+      /**
+       * 指针捕获：把后续 pointermove/pointerup 锁到这个元素上。
+       *
+       * 这是「标签拖不动」的正解——之前靠 `pointerleave` 兜底，结果拖到一半
+       * 指针擦出 html（经过标题栏、窗口边缘）就触发 leave，把刚起来的拖拽
+       * 直接取消掉，表现就是「按下去能动一下，然后就没了」。
+       * 用 pointer capture 后指针移出窗口也能收到事件，不需要 leave 兜底。
+       */
+      const captureEl = event.currentTarget as HTMLElement | null;
+      const pointerId = event.pointerId;
+      try {
+        captureEl?.setPointerCapture?.(pointerId);
+      } catch {
+        // 某些合成指针不支持捕获，退化为 window 监听即可。
+      }
+
       const attribute = optionsRef.current.attribute ?? "data-drag-id";
       const threshold = optionsRef.current.threshold ?? 6;
       const axis = optionsRef.current.axis ?? "both";
@@ -191,20 +207,25 @@ export function usePointerDrag(options: PointerDragOptions): PointerDrag {
         movedRef.current = false;
       };
       const onBlur = () => cancelOutside();
-      const onPointerLeave = () => cancelOutside();
 
       // 捕获阶段监听：目标元素里若有 webview/输入框先吞掉事件也不影响排序。
       window.addEventListener("pointermove", move, true);
       window.addEventListener("pointerup", finish, true);
       window.addEventListener("pointercancel", cancel, true);
       window.addEventListener("blur", onBlur, true);
-      document.documentElement.addEventListener("pointerleave", onPointerLeave, true);
+      // **不再监听 pointerleave**：它在拖拽途中会被误触发（擦过标题栏/窗口边缘），
+      // 把拖拽直接取消 → 用户看到的就是「标签拖不动」。事件不丢靠上面的
+      // setPointerCapture 保证，不靠 leave 兜底。
       cleanupRef.current = () => {
         window.removeEventListener("pointermove", move, true);
         window.removeEventListener("pointerup", finish, true);
         window.removeEventListener("pointercancel", cancel, true);
         window.removeEventListener("blur", onBlur, true);
-        document.documentElement.removeEventListener("pointerleave", onPointerLeave, true);
+        try {
+          captureEl?.releasePointerCapture?.(pointerId);
+        } catch {
+          // 已经自动释放（pointerup 之后）时会抛错，忽略。
+        }
       };
     },
     [detach],
