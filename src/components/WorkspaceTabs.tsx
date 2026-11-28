@@ -912,8 +912,10 @@ export default function WorkspaceTabs({
       const now = performance.now();
       if (now - lastMove < 33) return;
       lastMove = now;
-      const screenX = geom.ox / geom.scale + event.clientX - 110; // 影子宽 220，居中
-      const screenY = geom.oy / geom.scale + event.clientY + 14; // 落在指针下方
+      // 影子位置 = 真实窗口将出现的位置（与 detachTab 的 -80/-24 完全一致），
+      // 所见即所得：虚线框在哪，松手后新窗就开在哪。
+      const screenX = geom.ox / geom.scale + event.clientX - 80;
+      const screenY = geom.oy / geom.scale + event.clientY - 24;
       void api.dragGhostMove(screenX, screenY).catch(() => {});
     };
     window.addEventListener("pointermove", onMove, true);
@@ -1042,11 +1044,13 @@ export default function WorkspaceTabs({
                     cursor: "pointer",
                     fontSize: 12.5,
                     whiteSpace: "nowrap",
-                    // Edge 标准：基准 240px，标签多了按比例压缩到最少 40px，
-                    // 不反向拉伸——剩余空间留给拖拽区（480 试过一轮偏宽，收回）。
-                    flex: "0 1 240px",
+                    // Edge 标准：基准 240px。**必须用 width 而不是 flex-basis**——
+                    // 浏览器算 flex 容器固有宽度时会忽略 flex-basis、按内容宽度算，
+                    // 结果「新页」这种短标题的标签就只剩内容那么宽（2026-11-29 实测）。
+                    // width 是确定值，参与固有宽度计算，240 才真正生效。
+                    width: 240,
+                    flex: "0 1 auto",
                     minWidth: 40,
-                    maxWidth: 240,
                     overflow: "hidden",
                     background: active ? "var(--bg, #14141a)" : "rgba(255,255,255,0.035)",
                     color: active ? "var(--text, #e8e8ee)" : "var(--text-dim, #9a9aa4)",

@@ -2511,7 +2511,9 @@ async fn drag_ghost_show(app: tauri::AppHandle, title: String) -> Result<(), Str
         WebviewUrl::App("drag-ghost.html".into()),
     )
     .initialization_script(&boot)
-    .inner_size(220.0, 38.0)
+    // 影子 = 新窗的「等身预览」：尺寸和真实拆窗完全一致，所见即所得——
+    // 影子框在哪，松手后真实窗口就开在哪（前端两处坐标换算用同一套偏移）。
+    .inner_size(1100.0, 760.0)
     .decorations(false)
     .transparent(true)
     .always_on_top(true)
@@ -2520,7 +2522,13 @@ async fn drag_ghost_show(app: tauri::AppHandle, title: String) -> Result<(), Str
     .focused(false)
     .shadow(false)
     .build();
-    built.map(|_| ()).map_err(|error| format!("拖拽影子创建失败：{error}"))
+    built
+        .map(|window| {
+            // 影子必须「点击穿透」：它就盖在鼠标下面，不穿透的话系统会把鼠标
+            // 消息发给影子而不是主窗，主窗的 pointer 拖拽立刻断流。
+            let _ = window.set_ignore_cursor_events(true);
+        })
+        .map_err(|error| format!("拖拽影子创建失败：{error}"))
 }
 
 /// 影子窗口跟随鼠标（屏幕逻辑坐标）。
