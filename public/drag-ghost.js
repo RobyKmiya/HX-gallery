@@ -1,11 +1,17 @@
 // 拖拽影子窗口（新窗等身预览）的渲染脚本。
 // 单独成文件是因为 tauri.conf.json 的 CSP 是 `script-src 'self'`，内联脚本会被挡。
 (function () {
-  // 标题由 Rust 建窗时的 initialization_script 注入（避免中文走 URL 编码）。
+  // 标题/徽标文案由 Rust 建窗时的 initialization_script 注入（避免中文走 URL 编码）。
   var title = window.__HX_GHOST_TITLE__;
+  var hint = window.__HX_GHOST_HINT__;
   var el = document.getElementById("title");
   if (el) {
     el.textContent = typeof title === "string" && title ? title : "标签";
+  }
+  var hintEl = document.getElementById("hint");
+  if (hintEl) {
+    hintEl.textContent =
+      typeof hint === "string" && hint ? hint : "松手打开新窗口";
   }
 
   // 虚线框与角标随窗口尺寸摆放。

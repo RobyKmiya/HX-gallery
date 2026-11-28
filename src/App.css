@@ -10000,7 +10000,7 @@ body.is-pointer-dragging * {
   }
 }
 
-/* 独立窗：拖到顶部时浮出的「合并回主窗」接收条 */
+/* 独立窗：拖拽悬到主窗上时亮起的「合并回主窗」接收条（常驻 DOM，is-visible 切换） */
 .merge-hint-bar {
   position: fixed;
   left: 50%;
@@ -10015,7 +10015,11 @@ body.is-pointer-dragging * {
   background: rgba(48, 100, 205, 0.94);
   box-shadow: 0 10px 26px -10px rgba(0, 0, 0, 0.9);
   pointer-events: none;
-  animation: merge-hint-in 0.16s ease-out;
+  opacity: 0;
+  transition: opacity 0.16s ease;
+}
+.merge-hint-bar.is-visible {
+  opacity: 1;
 }
 @keyframes merge-hint-in {
   from {

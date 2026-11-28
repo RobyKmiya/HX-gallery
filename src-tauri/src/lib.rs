@@ -2495,15 +2495,23 @@ const DRAG_GHOST_LABEL: &str = "hx-drag-ghost";
 /// 而 Edge 的拖拽预览是能跑到桌面任意位置的（2026-11-29 管理员对照截图要求）。
 /// 所以这里建一个透明、无边框、置顶、不抢焦点的小窗，由前端按鼠标位置驱动它的坐标。
 #[tauri::command]
-async fn drag_ghost_show(app: tauri::AppHandle, title: String) -> Result<(), String> {
+async fn drag_ghost_show(
+    app: tauri::AppHandle,
+    title: String,
+    hint: Option<String>,
+) -> Result<(), String> {
     use tauri::{WebviewUrl, WebviewWindowBuilder};
     // 上一只没清干净的先关掉，避免叠窗口。
     if let Some(existing) = app.get_webview_window(DRAG_GHOST_LABEL) {
         let _ = existing.close();
     }
     let boot = format!(
-        "window.__HX_GHOST_TITLE__ = {};",
-        serde_json::to_string(&title).unwrap_or_else(|_| "\"标签\"".to_string())
+        "window.__HX_GHOST_TITLE__ = {}; window.__HX_GHOST_HINT__ = {};",
+        serde_json::to_string(&title).unwrap_or_else(|_| "\"标签\"".to_string()),
+        serde_json::to_string(
+            &hint.unwrap_or_else(|| "松手打开新窗口".to_string())
+        )
+        .unwrap_or_else(|_| "\"松手打开新窗口\"".to_string())
     );
     let built = WebviewWindowBuilder::new(
         &app,
@@ -2531,13 +2539,39 @@ async fn drag_ghost_show(app: tauri::AppHandle, title: String) -> Result<(), Str
         .map_err(|error| format!("拖拽影子创建失败：{error}"))
 }
 
-/// 影子窗口跟随鼠标（屏幕逻辑坐标）。
+/// 影子窗口跟随鼠标（屏幕逻辑坐标），同时返回「鼠标是否悬在主窗上」。
+///
+/// 这是跨窗口合并判定的关键一环：独立窗的 pointer 事件出不了自己的 HWND，
+/// 但影子窗口的移动由 Rust 驱动，这里顺手用主窗的 outer rect 做一次命中测试，
+/// 前端拿到 true 就切「松手合并」预览、松手即合并——Edge 的拖回合并体验。
 #[tauri::command]
-fn drag_ghost_move(app: tauri::AppHandle, x: f64, y: f64) -> Result<(), String> {
+fn drag_hover(app: tauri::AppHandle, x: f64, y: f64) -> Result<bool, String> {
     if let Some(window) = app.get_webview_window(DRAG_GHOST_LABEL) {
         let _ = window.set_position(tauri::LogicalPosition::new(x, y));
     }
-    Ok(())
+    Ok(main_window_contains_physical(&app, x, y))
+}
+
+/// 屏幕逻辑坐标是否落在主窗矩形内（入参先按缩放比换算成物理像素再比）。
+fn main_window_contains_physical(app: &tauri::AppHandle, logical_x: f64, logical_y: f64) -> bool {
+    let Some(main) = app.get_webview_window("main") else {
+        return false;
+    };
+    let Ok(pos) = main.outer_position() else {
+        return false;
+    };
+    let Ok(size) = main.outer_size() else {
+        return false;
+    };
+    let Ok(scale) = main.scale_factor() else {
+        return false;
+    };
+    let px = logical_x * scale;
+    let py = logical_y * scale;
+    px >= pos.x as f64
+        && px <= pos.x as f64 + size.width as f64
+        && py >= pos.y as f64
+        && py <= pos.y as f64 + size.height as f64
 }
 
 /// 松手/取消：影子窗口销毁。
@@ -3049,7 +3083,7 @@ pub fn run() {    // 单实例守卫必须在建窗口之前抢：抢不到说�
             splash_finish,
             detach_tab,
             drag_ghost_show,
-            drag_ghost_move,
+            drag_hover,
             drag_ghost_hide,
             get_boss_recall,
             set_boss_recall,

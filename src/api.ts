@@ -399,8 +399,10 @@ export const api = {
     invoke<string>("detach_tab", { token, x: x ?? null, y: y ?? null }),
 
   /** 拖拽影子：原生小窗口，能跟着鼠标跑出主窗边界（HTML 元素做不到）。 */
-  dragGhostShow: (title: string) => invoke<void>("drag_ghost_show", { title }),
-  dragGhostMove: (x: number, y: number) => invoke<void>("drag_ghost_move", { x, y }),
+  dragGhostShow: (title: string, hint?: string) =>
+    invoke<void>("drag_ghost_show", { title, hint: hint ?? null }),
+  /** 影子跟随 + 主窗命中测试：返回 true 表示鼠标悬在主窗上（松手即合并）。 */
+  dragHover: (x: number, y: number) => invoke<boolean>("drag_hover", { x, y }),
   dragGhostHide: () => invoke<void>("drag_ghost_hide"),
 
   /** 读浏览器设置（settings.json；主设置/⚙面板/D2 面板共用一份真源）。 */
