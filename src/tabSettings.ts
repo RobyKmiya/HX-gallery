@@ -31,6 +31,8 @@ export interface TabSettings {
   clearTabsOnExit: boolean;
 }
 
+import { paletteColor } from "./theme";
+
 const SETTINGS_KEY = "huaxia.tabs.settings";
 const STATE_KEY = "huaxia.tabs.state";
 
@@ -160,11 +162,11 @@ export interface PersistedTabs {
   tabs?: PersistedWorkTab[];
 }
 
-/** 内置的默认分组方案：画匣功能页 / 阅读 / 工具，浏览器单独一组。 */
+/** 内置的默认分组方案：画匣功能页 / 阅读 / 网页（色值统一取自 theme.ts 的色板）。 */
 export const DEFAULT_TAB_GROUPS: TabGroup[] = [
-  { id: "grp-core", title: "画匣", color: "#7c93ff", collapsed: false },
-  { id: "grp-read", title: "阅读", color: "#e8a35c", collapsed: false },
-  { id: "grp-web", title: "网页", color: "#5cc8a0", collapsed: false },
+  { id: "grp-core", title: "画匣", color: paletteColor(0), collapsed: false },
+  { id: "grp-read", title: "阅读", color: paletteColor(1), collapsed: false },
+  { id: "grp-web", title: "网页", color: paletteColor(2), collapsed: false },
 ];
 
 /** 默认归属：home/tags/trash/release/settings/net → 画匣；gallery → 阅读；browser → 网页。 */

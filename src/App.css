@@ -16,6 +16,20 @@
   --danger: #e07263;
   --success: #7fbf8f;
   --radius: 12px;
+
+  /* ---- 色块 UI 归档（单一来源见 src/theme.ts，改主题先改那边再同步这里） ---- */
+  --hx-window-control: #e8a35c;
+  --hx-window-control-hover: #f0b574;
+  --hx-window-close-bg: #c4362f;
+  --hx-group-blue: #4c8dff;
+  --hx-group-pink: #e06c9f;
+  --hx-group-purple: #9d7cff;
+  --hx-group-green: #4bb88a;
+  --hx-group-teal: #3fb8d8;
+  --hx-group-orange: #f0b574;
+  --hx-group-yellow: #d4b24a;
+  --hx-group-gray: #8b8b93;
+  --hx-tab-drop-hint: #4c8dff;
   --font: "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
     system-ui, -apple-system, sans-serif;
 }
@@ -9771,46 +9785,232 @@ body.is-pointer-dragging * {
   cursor: grabbing !important;
 }
 
-/* ---- M5 标签 Edge 化：分组折叠 + 右键菜单 ----
-   组头与标签同在一条 flex 条上；折叠时只留组头。 */
-.workspace-tab-group-head {
+/* ---- 标签栏 Edge 化 ----
+   · tabs-scroll：标签区自己压缩，绝不把右侧控制三键挤出去
+   · tab-group-chip：纯色圆角矩形做组记号，点一下折叠/展开
+   · 组内标签头顶同一条组色横线，靠颜色归属 */
+.tabs-scroll {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 2px;
+  flex: 1 1 auto;
+  /* min-width:0 是关键：没有它 flex 子项不会收缩，标签一多就把控制键顶出去 */
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  padding-bottom: 0;
+}
+.tabs-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.tab-group-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   flex: 0 0 auto;
   height: 26px;
-  padding: 0 8px;
-  margin-left: 6px;
+  padding: 0 9px;
+  margin-left: 4px;
+  border: none;
   border-radius: 7px;
   cursor: pointer;
   font-size: 11.5px;
   font-weight: 700;
-  color: var(--text-dim, #9a9aa4);
-  background: rgba(255, 255, 255, 0.035);
+  /* 组色块上的字用深色：蓝/紫/青这类中深底都能读 */
+  color: #0c1020;
   user-select: none;
+  transition: filter 0.15s ease, transform 0.12s ease;
 }
-.workspace-tab-group-head:hover {
-  background: rgba(255, 255, 255, 0.07);
+.tab-group-chip:hover {
+  filter: brightness(1.12);
+}
+.tab-group-chip:active {
+  transform: scale(0.96);
+}
+.tab-group-chip.is-collapsed {
+  filter: saturate(0.85) brightness(0.92);
+}
+.tab-group-chip-label {
+  max-width: 84px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tab-group-chip-count {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 0 4px;
+  border-radius: 5px;
+  background: rgba(0, 0, 0, 0.22);
+}
+
+.workspace-tab.is-dragging {
+  opacity: 0.45;
+}
+/* 拖拽靠近目标标签：虚线框 + 呼吸动画，暗示「松手就合到这一组」 */
+.workspace-tab.is-drag-over {
+  background: rgba(76, 141, 255, 0.16) !important;
+  outline: 1.5px dashed var(--hx-tab-drop-hint);
+  outline-offset: -2px;
+  animation: tab-drop-pulse 1s ease-in-out infinite;
+}
+@keyframes tab-drop-pulse {
+  0%,
+  100% {
+    outline-color: rgba(76, 141, 255, 0.45);
+  }
+  50% {
+    outline-color: rgba(76, 141, 255, 1);
+  }
+}
+
+.tab-close {
+  flex: 0 0 auto;
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 0 2px;
+  line-height: 1;
+  font-size: 11px;
+  opacity: 0.62;
+  border-radius: 4px;
+}
+.tab-close:hover {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.new-tab-button {
+  flex: 0 0 auto;
+  border: none;
+  background: transparent;
+  color: var(--text-dim, #9a9aa4);
+  cursor: pointer;
+  font-size: 15px;
+  line-height: 1;
+  width: 28px;
+  height: 26px;
+  border-radius: 7px;
+  margin: 0 2px;
+}
+.new-tab-button:hover {
+  background: rgba(255, 255, 255, 0.08);
   color: var(--text, #e8e8ee);
 }
-.workspace-tab-group-head .group-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
+
+/* 窗口控制三键：橙色线条、等大、等间距；永远 flex:0 0 auto 不被挤掉 */
+.window-controls {
+  display: flex;
+  align-items: center;
+  gap: 1px;
   flex: 0 0 auto;
+  padding-right: 4px;
 }
-.workspace-tab-group-head .group-count {
-  font-size: 10px;
-  padding: 0 4px;
+.window-control {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  background: transparent;
   border-radius: 6px;
-  background: rgba(255, 255, 255, 0.09);
+  cursor: pointer;
+  color: var(--hx-window-control);
+  transition: background 0.13s ease, color 0.13s ease;
 }
-.workspace-tab-group-head .group-caret {
-  font-size: 10px;
-  opacity: 0.7;
+.window-control:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--hx-window-control-hover);
 }
-.workspace-tab-group-head.is-collapsed {
-  background: rgba(255, 255, 255, 0.06);
+.window-control.is-close:hover {
+  background: var(--hx-window-close-bg);
+  color: #fff;
+}
+
+/* 独立窗：拖到顶部时浮出的「合并回主窗」接收条 */
+.merge-hint-bar {
+  position: fixed;
+  left: 50%;
+  top: 46px;
+  transform: translateX(-50%);
+  z-index: 70;
+  padding: 7px 18px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #fff;
+  background: rgba(48, 100, 205, 0.94);
+  box-shadow: 0 10px 26px -10px rgba(0, 0, 0, 0.9);
+  pointer-events: none;
+  animation: merge-hint-in 0.16s ease-out;
+}
+@keyframes merge-hint-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -6px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+/* 分组菜单（Edge 式） */
+.group-menu .group-name-input {
+  width: 100%;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--hx-group-blue);
+  background: rgba(0, 0, 0, 0.28);
+  color: var(--text, #e8e8ee);
+  font-size: 12.5px;
+  outline: none;
+}
+.group-color-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 6px 8px;
+}
+.group-color-dot {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  cursor: pointer;
+  padding: 0;
+  transition: transform 0.12s ease;
+}
+.group-color-dot:hover {
+  transform: scale(1.15);
+}
+.group-color-dot.is-current {
+  border-color: rgba(255, 255, 255, 0.85);
+}
+.menu-sep {
+  height: 1px;
+  margin: 5px 2px;
+  background: var(--border, #2c2c34);
+}
+.menu-glyph {
+  display: inline-flex;
+  justify-content: center;
+  width: 16px;
+  opacity: 0.85;
+  font-size: 12px;
+}
+.group-menu button[disabled] {
+  opacity: 0.4;
+  cursor: default;
+}
+.group-menu button:not([disabled]):hover {
+  background: rgba(255, 255, 255, 0.07);
 }
 
 /* 标签右键菜单 backdrop：铺满、透明、点空白关闭。 */

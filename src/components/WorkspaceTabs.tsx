@@ -36,6 +36,7 @@ import {
   type TabSettings,
 } from "../tabSettings";
 import { EVENT_MODAL } from "../modalBus";
+import { GROUP_PALETTE } from "../theme";
 
 export interface WorkTab {
   id: string;
@@ -94,6 +95,47 @@ function hostOf(url: string): string {
   } catch {
     return url;
   }
+}
+
+/**
+ * 窗口控制三键图标：— □ ✕。
+ *
+ * 以前用文字字形（分别是破折号、空心方框字符、✕），三者粗细/基线各不相同，
+ * 排在一起明显不齐。改成同一 10×10 视口的描边路径，笔画统一 1.5，
+ * 大小一致、基线一致（2026-11-28 反馈「控制三键太丑」）。
+ */
+function WindowControlIcon({ kind }: { kind: "min" | "max" | "close" }) {
+  const common = {
+    width: 11,
+    height: 11,
+    viewBox: "0 0 10 10",
+    fill: "none",
+    stroke: "currentColor",
+    // 1.7：比系统默认（1px）粗一档，但不到「胖」的程度——用户要的「加粗不过粗」。
+    strokeWidth: 1.7,
+    strokeLinecap: "round" as const,
+    strokeLinejoin: "round" as const,
+    "aria-hidden": true,
+  };
+  if (kind === "min") {
+    return (
+      <svg {...common}>
+        <path d="M1 5h8" />
+      </svg>
+    );
+  }
+  if (kind === "max") {
+    return (
+      <svg {...common}>
+        <rect x="1.1" y="1.1" width="7.8" height="7.8" rx="0.9" />
+      </svg>
+    );
+  }
+  return (
+    <svg {...common}>
+      <path d="M1.6 1.6l6.8 6.8M8.4 1.6l-6.8 6.8" />
+    </svg>
+  );
 }
 
 /** M5③：拆窗数据在主窗写入 localStorage，新窗按 token 读回（避免中文标题走 URL 编码失真）。 */
@@ -405,6 +447,10 @@ export default function WorkspaceTabs({
   });
   /** 标签右键菜单：定位 + 目标 tab。 */
   const [tabMenu, setTabMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  /** 组色块右键菜单（Edge 式：改名/换色/新建/取消组合/关组/移窗/删组）。 */
+  const [groupMenu, setGroupMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  /** 拖标签到独立窗顶部时，显示「松开合并回主窗」的接收条。 */
+  const [mergeHint, setMergeHint] = useState(false);
   /** A4/A7：当前是否为拆出的独立窗（带 ?detach=token）。 */
   const isDetachedWindow = detectDetachedWindow();
   /** 启动目标只在首帧算一次。 */
@@ -535,6 +581,48 @@ export default function WorkspaceTabs({
       { id, kind: "browser", title, url: bing ? "https://www.bing.com/" : null },
     ]);
     setActiveId(id);
+    return id;
+  };
+
+  /** 分组菜单：改名。 */
+  const renameGroup = (id: string, title: string) => {
+    const next = title.trim();
+    if (!next) return;
+    setGroups((prev) => prev.map((group) => (group.id === id ? { ...group, title: next } : group)));
+  };
+
+  /** 分组菜单：换色（色值一律取自 theme.ts 的色板）。 */
+  const recolorGroup = (id: string, color: string) => {
+    setGroups((prev) => prev.map((group) => (group.id === id ? { ...group, color } : group)));
+  };
+
+  /** 分组菜单：在组内新建一个网页标签，并把它归到该组。 */
+  const addTabIntoGroup = (groupId: string) => {
+    const newId = addBrowserTab();
+    setGroupOf((prev) => ({ ...prev, [newId]: groupId }));
+    setGroups((prev) =>
+      prev.map((group) => (group.id === groupId ? { ...group, collapsed: false } : group)),
+    );
+  };
+
+  /** 分组菜单：把组内标签全部移回默认分组（等价 Edge 的「取消组合」）。 */
+  const ungroupAll = (groupId: string) => {
+    const members = tabs.filter((tab) => groupIdOf(tab) === groupId);
+    setGroupOf((prev) => {
+      const next = { ...prev };
+      for (const tab of members) {
+        const fallback = defaultGroupOf(tab.kind);
+        if (fallback === groupId) continue;
+        next[tab.id] = fallback;
+      }
+      return next;
+    });
+  };
+
+  /** 分组菜单：关闭组内全部标签（主页保留，它不可关）。 */
+  const closeGroupTabs = (groupId: string) => {
+    const members = tabs.filter((tab) => groupIdOf(tab) === groupId && tab.kind !== "home");
+    for (const tab of members) closeTab(tab.id);
   };
 
   /** 详情页「源链接」等外部请求：直接开一个带地址的网页标签。 */
@@ -658,9 +746,16 @@ export default function WorkspaceTabs({
   };
 
   /** M5③：把标签拆到独立窗口（后端命令见 lib.rs detach_tab）。 */
-  const detachTab = (id: string, _x: number, _y: number) => {
+  const detachTab = (id: string, _x: number, y: number) => {
     const tab = tabs.find((entry) => entry.id === id);
     if (!tab || tab.kind === "home") return;
+
+    // 独立窗里把标签拖到顶部松手 = 合并回主窗（Edge 式，替代常驻文字按钮）。
+    // y < 0 是「菜单/按钮触发的拆窗」，不是拖拽，不能误判成合并。
+    if (isDetachedWindow && y >= 0 && y < 64) {
+      mergeBackToMain();
+      return;
+    }
 
     // A7/A8/A10：所有标签（含网页）统一走完整 App 窗。
     // 网页标签不再开独立浏览器引擎窗（那套 UI 与主窗不一致、双系统框、登录态割裂）；
@@ -746,6 +841,27 @@ export default function WorkspaceTabs({
     insideSelector: ".workspace-tabs",
   });
 
+  // 独立窗：拖标签到窗口顶部时浮出接收条，给出「松手就合并」的实时反馈。
+  // 这是把 Edge「拖标签回别的窗口导航栏」那种受控动画搬过来的替代方案——
+  // 跨 HWND 的真实拖放做不到，但本窗内的拖拽可以做到所见即所得。
+  useEffect(() => {
+    if (!isDetachedWindow) return;
+    const onMove = (event: PointerEvent) => {
+      if (!tabDrag.dragId) {
+        setMergeHint(false);
+        return;
+      }
+      setMergeHint(event.clientY < 64);
+    };
+    const onUp = () => setMergeHint(false);
+    window.addEventListener("pointermove", onMove, true);
+    window.addEventListener("pointerup", onUp, true);
+    return () => {
+      window.removeEventListener("pointermove", onMove, true);
+      window.removeEventListener("pointerup", onUp, true);
+    };
+  }, [isDetachedWindow, tabDrag.dragId]);
+
   /** 面板里的「跳到该标签」走这里；home 关不掉，直接切过去。 */
   const activateTab = (kind: string) => {
     if (!isTabKind(kind)) return;
@@ -760,30 +876,43 @@ export default function WorkspaceTabs({
           display: "flex",
           alignItems: "center",
           gap: 4,
-          padding: "4px 8px 0",
+          padding: "4px 0 0 6px",
           background: "var(--bg-elev, #1c1c22)",
           borderBottom: "1px solid var(--border, #2c2c34)",
           flex: "0 0 auto",
-          overflowX: "auto",
+          // Edge 式：标签区自己压缩/滚动，绝不把右侧控制三键挤出去。
+          minWidth: 0,
+          overflow: "hidden",
         }}
       >
+        {/* 标签区：flex 平分剩余空间，min-width:0 允许压缩，超量时横向滚动 */}
+        <div className="tabs-scroll">
         {groups.flatMap((group) => {
           const members = tabs.filter((tab) => groupIdOf(tab) === group.id);
           if (members.length === 0) return [];
           const collapsed = group.collapsed;
+          // Edge 式组记号：纯色圆角矩形，点一下循环折叠/展开，右键出分组菜单。
           const head = (
-            <div
-              key={`head-${group.id}`}
-              className={`workspace-tab-group-head${collapsed ? " is-collapsed" : ""}`}
+            <button
+              key={`chip-${group.id}`}
+              type="button"
+              className={`tab-group-chip${collapsed ? " is-collapsed" : ""}`}
               data-group-id={group.id}
-              onClick={() => toggleGroup(group.id)}
-              title={collapsed ? `展开「${group.title}」组` : `折叠「${group.title}」组`}
+              style={{ background: group.color }}
+              onClick={(event) => {
+                event.stopPropagation();
+                toggleGroup(group.id);
+              }}
+              onContextMenu={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                setGroupMenu({ id: group.id, x: event.clientX, y: event.clientY });
+              }}
+              title={`${group.title}（${members.length} 个标签）· 点击${collapsed ? "展开" : "折叠"} · 右键管理分组`}
             >
-              <span className="group-dot" style={{ background: group.color }} />
-              <span>{group.title}</span>
-              <span className="group-count">{members.length}</span>
-              <span className="group-caret">{collapsed ? "▸" : "▾"}</span>
-            </div>
+              <span className="tab-group-chip-label">{group.title}</span>
+              <span className="tab-group-chip-count">{members.length}</span>
+            </button>
           );
           if (collapsed) return [head];
           return [
@@ -811,24 +940,25 @@ export default function WorkspaceTabs({
                   style={{
                     display: "flex",
                     alignItems: "center",
-                    gap: 6,
-                    padding: "5px 10px",
-                    borderRadius: "8px 8px 0 0",
+                    gap: 5,
+                    padding: "5px 8px",
+                    borderRadius: "7px 7px 0 0",
                     cursor: "pointer",
                     fontSize: 12.5,
                     whiteSpace: "nowrap",
-                    width: 148,
-                    flex: "0 0 148px",
+                    // Edge 式：所有标签等权平分剩余宽度，最少 36px，最多 200px。
+                    flex: "1 1 0",
+                    minWidth: 36,
+                    maxWidth: 200,
                     overflow: "hidden",
-                    background: active ? "var(--bg, #14141a)" : "transparent",
+                    background: active ? "var(--bg, #14141a)" : "rgba(255,255,255,0.035)",
                     color: active ? "var(--text, #e8e8ee)" : "var(--text-dim, #9a9aa4)",
-                    borderTop: active
-                      ? `2px solid ${group.color}`
-                      : "2px solid transparent",
+                    // 组内标签头顶同一条组色横线，一眼看出属于哪一组。
+                    borderTop: `2px solid ${group.color}`,
                   }}
                   title={tab.kind === "home" ? "库主目录（不可关闭）" : tab.title}
                 >
-                  <span style={{ flex: "0 0 auto" }}>{TAB_GLYPH[tab.kind]}</span>
+                  <span style={{ flex: "0 0 auto", fontSize: 12 }}>{TAB_GLYPH[tab.kind]}</span>
                   <span
                     style={{
                       flex: "1 1 auto",
@@ -836,6 +966,7 @@ export default function WorkspaceTabs({
                       textOverflow: "ellipsis",
                       whiteSpace: "nowrap",
                       textAlign: "left",
+                      minWidth: 0,
                     }}
                   >
                     {tab.title}
@@ -843,18 +974,10 @@ export default function WorkspaceTabs({
                   {tab.kind !== "home" && (
                     <button
                       type="button"
+                      className="tab-close"
                       onClick={(event) => {
                         event.stopPropagation();
                         closeTab(tab.id);
-                      }}
-                      style={{
-                        border: "none",
-                        background: "transparent",
-                        color: "inherit",
-                        cursor: "pointer",
-                        padding: "0 2px",
-                        lineHeight: 1,
-                        fontSize: 12,
                       }}
                       title="关闭标签"
                     >
@@ -866,83 +989,44 @@ export default function WorkspaceTabs({
             }),
           ];
         })}
+        </div>
         <button
           type="button"
           onClick={addBrowserTab}
-          style={{
-            border: "none",
-            background: "transparent",
-            color: "var(--text-dim, #9a9aa4)",
-            cursor: "pointer",
-            fontSize: 14,
-            padding: "4px 8px",
-          }}
+          className="new-tab-button"
           title="新建浏览器标签"
         >
           ＋
         </button>
-        {/* A7：独立窗的「合并回主窗」入口（指针事件不跨 HWND，用按钮/快捷键替代拖拽） */}
-        {isDetachedWindow && (
-          <button
-            type="button"
-            onClick={mergeBackToMain}
-            style={{
-              border: "none",
-              background: "transparent",
-              color: "var(--accent, #7c93ff)",
-              cursor: "pointer",
-              fontSize: 12,
-              padding: "4px 8px",
-              whiteSpace: "nowrap",
-            }}
-            title="把这个标签合并回主窗口（Ctrl+Shift+M）"
-          >
-            ⤓ 合并回主窗
-          </button>
-        )}
         {/* 自定义窗条拖拽区 + 窗口控制（原生标题栏已永久去除） */}
+        {/* 拖拽区不抢空间（flex-grow:0）：剩余宽度优先给标签平分，它只保底 40px */}
         <div
           data-tauri-drag-region
-          style={{ flex: "1 1 auto", height: "100%", minHeight: 24, cursor: "default" }}
+          style={{ flex: "0 1 40px", minWidth: 20, height: "100%", minHeight: 24, cursor: "default" }}
         />
+        {/* 独立窗：拖标签到顶部时浮出的「合并回主窗」接收条（实时反馈，不常驻） */}
+        {isDetachedWindow && mergeHint && (
+          <div className="merge-hint-bar">松开以合并回主窗</div>
+        )}
         <div
-          style={{ display: "flex", alignItems: "center", gap: 2, flex: "0 0 auto" }}
+          className="window-controls"
           onDoubleClick={(event) => event.stopPropagation()}
         >
           {(
             [
-              ["—", "最小化", () => void getCurrentWindow().minimize()],
-              ["□", "最大化/还原", () => void getCurrentWindow().toggleMaximize()],
-              ["✕", "关闭", () => void getCurrentWindow().close()],
-            ] as [string, string, () => void][]
-          ).map(([glyph, tip, act]) => (
+              ["min", "最小化", () => void getCurrentWindow().minimize()],
+              ["max", "最大化/还原", () => void getCurrentWindow().toggleMaximize()],
+              ["close", "关闭", () => void getCurrentWindow().close()],
+            ] as ["min" | "max" | "close", string, () => void][]
+          ).map(([kind, tip, act]) => (
             <button
-              key={tip}
+              key={kind}
               type="button"
               title={tip}
               onClick={act}
-              style={{
-                border: "none",
-                background: "transparent",
-                color: "var(--text-dim, #9a9aa4)",
-                cursor: "pointer",
-                fontSize: 13,
-                width: 34,
-                height: 26,
-                lineHeight: "26px",
-                padding: 0,
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.background =
-                  tip === "关闭" ? "#c4362f" : "var(--bg, #14141a)";
-                e.currentTarget.style.color = "#fff";
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.background = "transparent";
-                e.currentTarget.style.color = "var(--text-dim, #9a9aa4)";
-              }}
+              className={`window-control is-${kind}`}
             >
-              {glyph}
+              <WindowControlIcon kind={kind} />
             </button>
           ))}
         </div>
@@ -1094,13 +1178,102 @@ export default function WorkspaceTabs({
                   style={itemStyle}
                   title="把标签拖出标签栏也可以拆窗"
                   onClick={() => {
-                    detachTab(tab.id, 0, 0);
+                    detachTab(tab.id, 0, -1);
                     setTabMenu(null);
                   }}
                 >
                   ⤢ 拆出为独立窗口
                 </button>
               )}
+            </div>
+          </div>
+        );
+      })()}
+      {/* 分组菜单（Edge 式）：改名 / 换色 / 组内新建 / 取消组合 / 关闭组 / 移出新窗 */}
+      {groupMenu && (() => {
+        const group = groups.find((entry) => entry.id === groupMenu.id);
+        if (!group) return null;
+        const members = tabs.filter((tab) => groupIdOf(tab) === group.id);
+        const itemStyle: React.CSSProperties = {
+          display: "flex", alignItems: "center", gap: 9, width: "100%",
+          textAlign: "left", border: "none", background: "transparent",
+          color: "inherit", cursor: "pointer", padding: "7px 10px", fontSize: 12.5,
+          borderRadius: 6,
+        };
+        return (
+          <div className="tab-context-backdrop" onClick={() => setGroupMenu(null)}>
+            <div
+              className="tab-context-menu group-menu"
+              style={{
+                position: "fixed",
+                left: Math.min(groupMenu.x, window.innerWidth - 260),
+                top: Math.min(groupMenu.y, window.innerHeight - 380),
+                zIndex: 61,
+                width: 244,
+                padding: 8,
+                borderRadius: 12,
+                border: "1px solid var(--border, #2c2c34)",
+                background: "var(--bg-elev, #1c1c22)",
+                boxShadow: "0 18px 46px -18px rgba(0,0,0,0.92)",
+              }}
+              onClick={(event) => event.stopPropagation()}
+            >
+              <input
+                className="group-name-input"
+                defaultValue={group.title}
+                autoFocus
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    renameGroup(group.id, event.currentTarget.value);
+                    setGroupMenu(null);
+                  }
+                  if (event.key === "Escape") setGroupMenu(null);
+                }}
+                onBlur={(event) => renameGroup(group.id, event.target.value)}
+              />
+              <div className="group-color-row">
+                {GROUP_PALETTE.map((color) => (
+                  <button
+                    key={color.id}
+                    type="button"
+                    className={`group-color-dot${color.value === group.color ? " is-current" : ""}`}
+                    style={{ background: color.value }}
+                    title={color.label}
+                    onClick={() => recolorGroup(group.id, color.value)}
+                  />
+                ))}
+              </div>
+              <div className="menu-sep" />
+              <button type="button" style={itemStyle} onClick={() => { addTabIntoGroup(group.id); setGroupMenu(null); }}>
+                <span className="menu-glyph">＋</span>在组中新建标签页
+              </button>
+              <button type="button" style={itemStyle} onClick={() => { ungroupAll(group.id); setGroupMenu(null); }}>
+                <span className="menu-glyph">⌷</span>取消组合
+              </button>
+              <button
+                type="button"
+                style={itemStyle}
+                disabled={members.every((tab) => tab.kind === "home")}
+                onClick={() => { closeGroupTabs(group.id); setGroupMenu(null); }}
+              >
+                <span className="menu-glyph">⊗</span>关闭分组标签页
+              </button>
+              <button
+                type="button"
+                style={itemStyle}
+                disabled={!members.some((tab) => tab.kind !== "home")}
+                onClick={() => {
+                  const target = members.find((tab) => tab.kind !== "home");
+                  if (target) detachTab(target.id, 0, -1);
+                  setGroupMenu(null);
+                }}
+              >
+                <span className="menu-glyph">▣</span>移动到新窗口
+              </button>
+              <div className="menu-sep" />
+              <button type="button" style={itemStyle} onClick={() => { ungroupAll(group.id); setGroupMenu(null); }}>
+                <span className="menu-glyph">🗑</span>移回默认分组
+              </button>
             </div>
           </div>
         );
