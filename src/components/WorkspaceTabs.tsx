@@ -24,6 +24,7 @@ import BookmarkManager from "./BookmarkManager";
 import BookmarkMenu, { type BookmarkMenuCtx } from "./BookmarkMenu";
 import ContextMenu, { SEP, item as menuItem } from "./ContextMenu";
 import LibraryOverviewDialog from "./LibraryOverviewDialog";
+import VideoLibraryView from "./VideoLibraryView";
 import GalleryTab from "./GalleryTab";
 import {
   DEFAULT_TAB_GROUPS,
@@ -39,7 +40,7 @@ import {
   type TabGroup,
   type TabSettings,
 } from "../tabSettings";
-import { EVENT_MODAL } from "../modalBus";
+import { EVENT_MODAL, notifyModalClose, notifyModalOpen } from "../modalBus";
 import { GROUP_PALETTE } from "../theme";
 
 export interface WorkTab {
@@ -57,13 +58,14 @@ export type TabKind =
   | "gallery"
   | "browser"
   | "tags"
+  | "video"
   | "trash"
   | "release"
   | "settings"
   | "net";
 
 /** 单例标签：已存在时再开就召回，不重复开。其余（browser / net）可多开。 */
-const SINGLETON: TabKind[] = ["home", "tags", "trash", "release", "settings"];
+const SINGLETON: TabKind[] = ["home", "tags", "video", "trash", "release", "settings"];
 
 /**
  * 1.3.1：本窗口持有的引擎 label → 引擎占位矩形左上角（相对窗口的 CSS 像素）。
@@ -78,6 +80,7 @@ const TAB_GLYPH: Record<TabKind, string> = {
   gallery: "📖",
   browser: "🌐",
   tags: "#️⃣",
+  video: "🎬",
   trash: "🗑",
   release: "🚀",
   settings: "⚙️",
@@ -89,6 +92,7 @@ const TAB_TITLE: Record<TabKind, string> = {
   gallery: "阅读",
   browser: "新页",
   tags: "标签中心",
+  video: "视频库",
   trash: "回收站",
   release: "发版",
   settings: "设置",
@@ -492,7 +496,7 @@ export default function WorkspaceTabs({
   const hydratedRef = useRef(false);
 
   const activeTab = tabs.find((tab) => tab.id === activeId) ?? tabs[0];
-  const libraryVisible = activeTab?.kind !== "browser";
+  const libraryVisible = activeTab?.kind !== "browser" && activeTab?.kind !== "video";
   /** LibraryView 内部据此分发：browser 激活时它被隐藏，给个 home 占位即可。 */
   const reactKind = activeTab && activeTab.kind !== "browser" ? activeTab.kind : "home";
   const browserCount = tabs.filter((tab) => tab.kind === "browser").length;
@@ -766,6 +770,7 @@ export default function WorkspaceTabs({
   /** 1.3.1：bm-context 菜单开着时「管理收藏…」会接手隐藏中的引擎，防止双重恢复。 */
   const bmManagerRef = useRef<{ label: string; folderId: string | null } | null>(null);
   bmManagerRef.current = bmManager;
+  const [bmPanelOpen, setBmPanelOpen] = useState(false);
   const [bmCtx, setBmCtx] = useState<BookmarkMenuCtx | null>(null);
   const [bmBarVisible, setBmBarVisible] = useState(false);
   /** 1.3.2：外壳页面空白区统一右键菜单。 */
@@ -780,6 +785,15 @@ export default function WorkspaceTabs({
     window.addEventListener("huaxia:shell-context", onShellContext);
     return () => window.removeEventListener("huaxia:shell-context", onShellContext);
   }, []);
+
+  // 1.3.3：标签/分组/外壳右键菜单打开时让引擎让位——原生子 webview 永远盖在
+  // React 之上，不让位的话菜单下半截会被网页内容遮掉（管理员截图反馈）。
+  // 复用 modalBus：BrowserHost 收到 open=true 就 d2EmbedShow(false)。
+  useEffect(() => {
+    if (!tabMenu && !groupMenu && !shellMenu) return;
+    notifyModalOpen();
+    return () => notifyModalClose();
+  }, [tabMenu, groupMenu, shellMenu]);
   useEffect(() => {
     let dead = false;
     let unlisten: (() => void) | null = null;
@@ -834,14 +848,98 @@ export default function WorkspaceTabs({
     };
   }, []);
 
+  /** 1.3.3：最近关闭的标签栈（Ctrl+Shift+T 恢复，Edge 语义）。 */
+  const closedTabsRef = useRef<WorkTab[]>([]);
   const closeTab = (id: string) => {
     if (id === "home") return;
+    const closed = tabs.find((tab) => tab.id === id);
+    if (closed) {
+      closedTabsRef.current = [closed, ...closedTabsRef.current].slice(0, 20);
+    }
     setTabs((prev) => {
       const next = prev.filter((tab) => tab.id !== id);
       if (activeId === id) setActiveId(next[next.length - 1]?.id ?? "home");
       return next;
     });
   };
+
+  const restoreClosedTab = () => {
+    const tab = closedTabsRef.current.shift();
+    if (!tab) return;
+    if (tab.kind === "browser") {
+      if (tab.url) openUrlTab(tab.url);
+      else addBrowserTab();
+      return;
+    }
+    openTab(tab.kind, tab.title, true, tab.archiveId);
+  };
+
+  /** 1.3.3：Edge 常用快捷键（按官方文档补齐）。只在 React 外壳生效；
+   *  网页内容里的 Ctrl+Tab 等由引擎原生拦截器负责，不会双触发。 */
+  const shortcutActionsRef = useRef({ tabs, activeId, openTab, openUrlTab, addBrowserTab, setActiveId, closeTab, restoreClosedTab });
+  shortcutActionsRef.current = { tabs, activeId, openTab, openUrlTab, addBrowserTab, setActiveId, closeTab, restoreClosedTab };
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const mod = event.ctrlKey || event.metaKey;
+      if (!mod) return;
+      const key = event.key.toLowerCase();
+      const actions = shortcutActionsRef.current;
+      const target = event.target as HTMLElement | null;
+      const typing = target?.closest("input, textarea, select, [contenteditable='true']");
+
+      // Ctrl+1~8 切到第 n 个标签，Ctrl+9 切到最后一个（Edge 规则）。
+      if (/^[1-9]$/.test(event.key) && !event.shiftKey && !event.altKey) {
+        if (typing) return;
+        const index = event.key === "9" ? actions.tabs.length - 1 : Number(event.key) - 1;
+        const tab = actions.tabs[index];
+        if (tab) {
+          event.preventDefault();
+          actions.setActiveId(tab.id);
+        }
+        return;
+      }
+      // Ctrl+Shift+T 恢复最近关闭的标签。
+      if (event.shiftKey && key === "t") {
+        event.preventDefault();
+        actions.restoreClosedTab();
+        return;
+      }
+      // Ctrl+Shift+B 显示/隐藏收藏夹栏。
+      if (event.shiftKey && key === "b") {
+        event.preventDefault();
+        void (async () => {
+          const settings: Record<string, unknown> = await api
+            .browserSettingsGet()
+            .catch(() => ({} as Record<string, unknown>));
+          await api.browserSettingsSet({
+            bookmarkBarAlways: settings.bookmarkBarAlways !== true,
+          }).catch(() => {});
+        })();
+        return;
+      }
+      // Ctrl+Shift+O 打开收藏管理（Edge 语义）。
+      if (event.shiftKey && key === "o") {
+        event.preventDefault();
+        setBmPanelOpen(true);
+        return;
+      }
+      // Ctrl+D 收藏当前网页。
+      if (!event.shiftKey && key === "d") {
+        const active = actions.tabs.find((tab) => tab.id === actions.activeId);
+        if (active?.kind === "browser" && active.url) {
+          event.preventDefault();
+          void (async () => {
+            const { addBookmarkTo, refreshEngineBookmarks } = await import("../bookmarks");
+            await addBookmarkTo(active.url as string, active.title || "", null);
+            await refreshEngineBookmarks();
+          })();
+        }
+        return;
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
 
   /** M5：某标签所属组 id（未显式指定或组已不存在则回退到 kind 默认分组）。 */
   const groupIdOf = (tab: WorkTab) => {
@@ -1344,6 +1442,7 @@ export default function WorkspaceTabs({
             menuItem("回到画匣新页", () => setActiveId("home")),
             menuItem("新建浏览器标签", () => openTab("browser")),
             menuItem("标签中心", () => openTab("tags")),
+            menuItem("视频库（影匣同源）", () => openTab("video")),
             menuItem("链接下载", () => openTab("net")),
             SEP,
             menuItem("库概览（M7-B）", () => setOverviewOpen(true)),
@@ -1356,6 +1455,12 @@ export default function WorkspaceTabs({
         />
       ) : null}
       {overviewOpen ? <LibraryOverviewDialog onClose={() => setOverviewOpen(false)} /> : null}
+      {bmPanelOpen ? (
+        <BookmarkManager
+          onOpen={(url) => openUrlTab(url)}
+          onClose={() => setBmPanelOpen(false)}
+        />
+      ) : null}
       {bmCtx && (
         <BookmarkMenu
           ctx={bmCtx}
@@ -1466,6 +1571,22 @@ export default function WorkspaceTabs({
               }}
             >
               <GalleryTab archiveId={tab.archiveId ?? 0} onClose={() => closeTab(tab.id)} />
+            </div>
+          ))}
+        {/* 1.3.3：影匣视频库（同源只读，媒体文件不复制）。 */}
+        {tabs
+          .filter((tab) => tab.kind === "video")
+          .map((tab) => (
+            <div
+              key={tab.id}
+              style={{
+                position: "absolute",
+                inset: 0,
+                visibility: activeId === tab.id ? "visible" : "hidden",
+                contentVisibility: activeId === tab.id ? "visible" : "hidden",
+              }}
+            >
+              <VideoLibraryView active={activeId === tab.id} />
             </div>
           ))}
       </div>

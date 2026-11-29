@@ -1,0 +1,348 @@
+//! 1.3.3 M7-B：影匣（VideoVault）视频库同源只读接入。
+//!
+//! 铁律（管理员明令）：
+//! - **同一个库、同一份媒体**：只读打开 `库根\.vault\vault.db`，绝不复制视频、
+//!   绝不另建库、绝不动影匣的数据。
+//! - 条目信息管理照旧（影匣负责），画匣只做「看得见、找得到」的展示层。
+//! - 标签以影匣的 `tag_text`（tag 体系）为准；备注只做备注展示，不再把
+//!   note 里的「标签：…」当成唯一来源（影匣旧数据 tag 跑进备注的场景兜底解析）。
+
+use std::path::{Path, PathBuf};
+
+use rusqlite::{Connection, OpenFlags};
+use serde::Serialize;
+use tauri::AppHandle;
+
+#[derive(Serialize)]
+pub struct VideoItem {
+    pub id: i64,
+    pub path: String,
+    pub name: String,
+    pub duration: f64,
+    pub width: i64,
+    pub height: i64,
+    pub bytes: i64,
+    pub rating: i64,
+    pub progress: f64,
+    pub completed: bool,
+    pub favorite: bool,
+    pub note: String,
+    pub tags: Vec<String>,
+    pub thumb: String,
+    pub added_at: i64,
+}
+
+#[derive(Serialize)]
+pub struct VideoPage {
+    pub total: i64,
+    pub items: Vec<VideoItem>,
+    pub root: String,
+    pub tagged: i64,
+    pub with_thumb: i64,
+}
+
+#[derive(serde::Deserialize, Default)]
+pub struct VideoQuery {
+    #[serde(default)]
+    pub search: String,
+    #[serde(default)]
+    pub tag: String,
+    #[serde(default)]
+    pub sort: String,
+    #[serde(default)]
+    pub page: usize,
+    #[serde(default)]
+    pub page_size: usize,
+}
+
+/// 影匣库根：读它自己的 settings.json（唯一真源），读不到再看默认位置。
+pub fn library_root() -> Result<PathBuf, String> {
+    let appdata = std::env::var("APPDATA").map_err(|_| "找不到 APPDATA".to_string())?;
+    let settings = Path::new(&appdata)
+        .join("com.videovault.desktop")
+        .join("settings.json");
+    if let Ok(text) = std::fs::read_to_string(&settings) {
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
+            if let Some(root) = value.get("library_root").and_then(|v| v.as_str()) {
+                let root = PathBuf::from(root);
+                if root.join(".vault").join("vault.db").exists() {
+                    return Ok(root);
+                }
+            }
+        }
+    }
+    Err("没有找到影匣库（settings.json 的 library_root 或 .vault/vault.db 不存在）".to_string())
+}
+
+fn db_path(root: &Path) -> PathBuf {
+    root.join(".vault").join("vault.db")
+}
+
+fn open_db() -> Result<(Connection, PathBuf), String> {
+    let root = library_root()?;
+    let path = db_path(&root);
+    let conn = Connection::open_with_flags(
+        &path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|error| format!("只读打开影匣库失败：{error}"))?;
+    Ok((conn, root))
+}
+
+fn inside_root(root: &Path, path: &Path) -> bool {
+    let root = root.to_string_lossy().replace('/', "\\").to_lowercase();
+    let path = path.to_string_lossy().replace('/', "\\").to_lowercase();
+    path == root || path.starts_with(&(root + "\\"))
+}
+
+fn is_image(path: &Path) -> bool {
+    matches!(
+        path.extension()
+            .and_then(|ext| ext.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase()
+            .as_str(),
+        "jpg" | "jpeg" | "png" | "webp" | "bmp"
+    )
+}
+
+/// 解析封面：优先 video_covers，其次接触表 contact_sheet。只返回真实存在的文件。
+fn thumb_of(root: &Path, cover: Option<String>, contact: String) -> String {
+    for raw in [cover.unwrap_or_default(), contact] {
+        let raw = raw.trim();
+        if raw.is_empty() {
+            continue;
+        }
+        let path = PathBuf::from(raw.replace('/', "\\"));
+        if path.exists() && is_image(&path) {
+            return path.to_string_lossy().to_string();
+        }
+    }
+    let _ = root;
+    String::new()
+}
+
+fn parse_tags(tag_text: &str, note: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let source = if tag_text.trim().is_empty() {
+        // 影匣旧数据兜底：备注里若有「标签：a, b」段，取出来当标签展示。
+        note.split(['\n', '；', ';'])
+            .find_map(|part| part.trim().strip_prefix("标签：").or_else(|| part.trim().strip_prefix("标签:")))
+            .unwrap_or("")
+    } else {
+        tag_text
+    };
+    for piece in source.split(['，', ',', '、', '|']) {
+        let piece = piece.trim();
+        if !piece.is_empty() && piece.len() < 60 && !out.iter().any(|tag| tag == piece) {
+            out.push(piece.to_string());
+        }
+    }
+    out
+}
+
+fn clean_note(note: &str) -> String {
+    // 只展示备注正文；tags 已经单独成列，避免同一段信息在卡片里出现两遍。
+    note.split(['\n'])
+        .filter(|line| {
+            let line = line.trim();
+            !line.starts_with("标签：") && !line.starts_with("标签:")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_string()
+}
+
+#[tauri::command]
+pub fn video_library_page(query: VideoQuery) -> Result<VideoPage, String> {
+    let (conn, root) = open_db()?;
+    let page_size = query.page_size.clamp(12, 120);
+    let page = query.page.max(1);
+    let offset = (page - 1) * page_size;
+
+    let mut where_sql = String::from(" WHERE v.trashed = 0");
+    let mut params: Vec<String> = Vec::new();
+    let search = query.search.trim();
+    if !search.is_empty() {
+        where_sql.push_str(
+            " AND (v.file_name LIKE ? OR v.note LIKE ? OR v.tag_text LIKE ? OR v.source_author LIKE ?)",
+        );
+        for _ in 0..4 {
+            params.push(format!("%{search}%"));
+        }
+    }
+    let tag = query.tag.trim();
+    if !tag.is_empty() {
+        where_sql.push_str(
+            " AND EXISTS (SELECT 1 FROM video_tags vt JOIN tags t ON t.id = vt.tag_id WHERE vt.video_id = v.id AND t.name = ?)",
+        );
+        params.push(tag.to_string());
+    }
+    let order = match query.sort.as_str() {
+        "duration" => "v.duration_sec DESC",
+        "rating" => "v.rating DESC, v.added_at DESC",
+        "name" => "v.file_name COLLATE NOCASE ASC",
+        _ => "v.added_at DESC, v.id DESC",
+    };
+
+    let total: i64 = conn
+        .query_row(
+            &format!("SELECT COUNT(*) FROM videos v{where_sql}"),
+            rusqlite::params_from_iter(params.iter()),
+            |row| row.get(0),
+        )
+        .map_err(|error| format!("统计视频失败：{error}"))?;
+    let tagged: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM videos WHERE trashed = 0 AND TRIM(tag_text) <> ''",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap_or(0);
+    let with_thumb: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM videos v WHERE v.trashed = 0 AND (v.contact_sheet <> '' OR EXISTS (SELECT 1 FROM video_covers c WHERE c.video_id = v.id))",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap_or(0);
+
+    let sql = format!(
+        "SELECT v.id, v.path, v.file_name, v.duration_sec, v.width, v.height, v.size_bytes, \
+         v.rating, v.progress_sec, v.completed, v.favorite, v.note, v.tag_text, v.added_at, \
+         (SELECT c.path FROM video_covers c WHERE c.video_id = v.id LIMIT 1) AS cover, \
+         v.contact_sheet \
+         FROM videos v{where_sql} ORDER BY {order} LIMIT {page_size} OFFSET {offset}"
+    );
+    let mut statement = conn
+        .prepare(&sql)
+        .map_err(|error| format!("准备视频查询失败：{error}"))?;
+    let items = statement
+        .query_map(rusqlite::params_from_iter(params.iter()), |row| {
+            let note: String = row.get(11)?;
+            let tag_text: String = row.get(12)?;
+            let cover: Option<String> = row.get(14)?;
+            let contact: String = row.get(15)?;
+            Ok(VideoItem {
+                id: row.get(0)?,
+                path: row.get(1)?,
+                name: row.get(2)?,
+                duration: row.get(3)?,
+                width: row.get(4)?,
+                height: row.get(5)?,
+                bytes: row.get(6)?,
+                rating: row.get(7)?,
+                progress: row.get(8)?,
+                completed: row.get::<_, i64>(9)? != 0,
+                favorite: row.get::<_, i64>(10)? != 0,
+                tags: parse_tags(&tag_text, &note),
+                note: clean_note(&note),
+                thumb: thumb_of(&root, cover, contact),
+                added_at: row.get(13)?,
+            })
+        })
+        .map_err(|error| format!("查询视频失败：{error}"))?
+        .filter_map(Result::ok)
+        .collect();
+
+    Ok(VideoPage {
+        total,
+        items,
+        root: root.to_string_lossy().to_string(),
+        tagged,
+        with_thumb,
+    })
+}
+
+/// 1.3.3：在系统默认播放器打开视频（不复制、不转码；文件仍在影匣库原位）。
+#[tauri::command]
+pub fn video_open(path: String) -> Result<(), String> {
+    let root = library_root()?;
+    let target = PathBuf::from(&path);
+    if !inside_root(&root, &target) {
+        return Err("拒绝打开库外文件".to_string());
+    }
+    std::thread::spawn(move || {
+        let _ = open::that(&target);
+    });
+    Ok(())
+}
+
+/// 1.3.3：在资源管理器中定位视频文件。
+#[tauri::command]
+pub fn video_reveal(path: String) -> Result<(), String> {
+    let root = library_root()?;
+    let target = PathBuf::from(&path);
+    if !inside_root(&root, &target) {
+        return Err("拒绝定位库外文件".to_string());
+    }
+    std::thread::spawn(move || {
+        let _ = std::process::Command::new("explorer")
+            .arg(format!("/select,{}", target.display()))
+            .spawn();
+    });
+    Ok(())
+}
+
+/// 缩略图协议：`http://vhumb.localhost/<percent-encoded-path>`。
+/// 只允许库根下 `.vault` 目录里的图片，防止被当成任意文件读取通道。
+pub fn serve_thumb(
+    _app: &AppHandle,
+    request: tauri::http::Request<Vec<u8>>,
+) -> tauri::http::Response<Vec<u8>> {
+    use tauri::http::StatusCode;
+    let not_found = |code: StatusCode, message: &str| {
+        tauri::http::Response::builder()
+            .status(code)
+            .header("Content-Type", "text/plain; charset=utf-8")
+            .body(message.as_bytes().to_vec())
+            .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
+    };
+    let encoded = request.uri().path().trim_start_matches('/');
+    let path = percent_decode(encoded);
+    let root = match library_root() {
+        Ok(root) => root,
+        Err(error) => return not_found(StatusCode::NOT_FOUND, &error),
+    };
+    let cache = root.join(".vault");
+    let target = PathBuf::from(&path);
+    if !target.starts_with(&cache) || !is_image(&target) {
+        return not_found(StatusCode::FORBIDDEN, "缩略图路径不允许");
+    }
+    let bytes = match std::fs::read(&target) {
+        Ok(bytes) => bytes,
+        Err(_) => return not_found(StatusCode::NOT_FOUND, "缩略图不存在"),
+    };
+    let mime = crate::sniff_image_mime(&bytes).unwrap_or("image/jpeg");
+    tauri::http::Response::builder()
+        .status(StatusCode::OK)
+        .header("Content-Type", mime)
+        .body(bytes)
+        .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
+}
+
+fn percent_decode(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0usize;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'%' if index + 2 < bytes.len() => {
+                let hex = std::str::from_utf8(&bytes[index + 1..index + 3]).unwrap_or("");
+                if let Ok(byte) = u8::from_str_radix(hex, 16) {
+                    out.push(byte);
+                    index += 3;
+                    continue;
+                }
+                out.push(bytes[index]);
+                index += 1;
+            }
+            byte => {
+                out.push(byte);
+                index += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).to_string()
+}

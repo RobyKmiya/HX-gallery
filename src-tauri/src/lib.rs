@@ -29,6 +29,7 @@ pub mod series;
 pub mod site_login;
 pub mod translate;
 pub mod userscripts;
+mod videolib;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -3073,6 +3074,9 @@ pub fn run() {    // 单实例守卫必须在建窗口之前抢：抢不到说�
         .register_uri_scheme_protocol("wcache", |context, request| {
             serve_wallpaper_cache(context.app_handle(), request)
         })
+        .register_uri_scheme_protocol("vhumb", move |context, request| {
+            crate::videolib::serve_thumb(context.app_handle(), request)
+        })
         .setup(move |app| {
             // **manage 必须是 setup 闭包的第一件事**。Tauri 2 的窗口创建发生在
             // setup 闭包之前（tauri::app::setup(): 先 for window_config build()
@@ -3334,6 +3338,9 @@ pub fn run() {    // 单实例守卫必须在建窗口之前抢：抢不到说�
             scan_library,
             query_archives,
             library_overview,
+            videolib::video_library_page,
+            videolib::video_open,
+            videolib::video_reveal,
             set_rating,
             gallery_page_list,
             gallery_page_delete,

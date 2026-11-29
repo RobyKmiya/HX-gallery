@@ -441,6 +441,43 @@ export const api = {
   browserBookmarkExport: () => invoke<string>("browser_bookmark_export"),
   /** React 侧改完收藏后，刷新所有已开引擎工具栏的书签栏。 */
   browserBookmarkRefresh: () => invoke<void>("browser_bookmark_refresh"),
+  /** 1.3.3：影匣视频库同源只读列表（不复制媒体、不另建库）。 */
+  videoLibraryPage: (query: {
+    search?: string;
+    tag?: string;
+    sort?: string;
+    page?: number;
+    pageSize?: number;
+  }) =>
+    invoke<{
+      total: number;
+      root: string;
+      tagged: number;
+      with_thumb: number;
+      items: {
+        id: number;
+        path: string;
+        name: string;
+        duration: number;
+        width: number;
+        height: number;
+        bytes: number;
+        rating: number;
+        progress: number;
+        completed: boolean;
+        favorite: boolean;
+        note: string;
+        tags: string[];
+        thumb: string;
+        added_at: number;
+      }[];
+    }>("video_library_page", { query }),
+
+  /** 1.3.3：打开影匣库内视频（系统默认播放器，文件原位不动）。 */
+  videoOpen: (path: string) => invoke<void>("video_open", { path }),
+  /** 1.3.3：资源管理器定位影匣库内视频。 */
+  videoReveal: (path: string) => invoke<void>("video_reveal", { path }),
+
   /** 1.3.2 M7-B：库管理概览（总量 + 最近入库，只读）。 */
   libraryOverview: () =>
     invoke<{
@@ -650,4 +687,9 @@ export function readerPageUrl(
   if (token) params.set("t", String(token));
   const query = params.toString();
   return `${GALLERY_ORIGIN}/page/${archiveId}/${index}${query ? `?${query}` : ""}`;
+}
+
+/** 1.3.3：影匣缩略图协议 URL（只允许 .vault 缓存目录）。 */
+export function vhumbUrl(path: string): string {
+  return `http://vhumb.localhost/${encodeURIComponent(path)}`;
 }

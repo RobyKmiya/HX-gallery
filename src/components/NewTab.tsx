@@ -321,6 +321,10 @@ export default function NewTab({ libraryName, onNavigate, onOpenTab, onBrowse, o
               <span className="new-tab-glyph">#</span>
               <span>标签中心</span>
             </button>
+            <button type="button" onClick={() => onOpenTab("video")}>
+              <span className="new-tab-glyph">▶</span>
+              <span>视频库</span>
+            </button>
             <button type="button" onClick={() => onOpenTab("net")}>
               <span className="new-tab-glyph">↓</span>
               <span>链接下载</span>

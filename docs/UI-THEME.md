@@ -33,7 +33,19 @@
 7. `src-tauri/src/browser.rs` —— `apply_theme_accent` / 两个 `initialization_script`
 8. `src-tauri/src/d2.rs` —— `browser_settings_set` 里检测色值变化并下发
 
-## 4. 约束
+## 4. 右键菜单规范（1.3.2）
+
+- 所有 React 页面统一用 `src/components/ContextMenu.tsx`：面板底 `--panel-raised`、`--accent` 悬停高亮、`--danger` 危险项、11px 圆角 + backdrop blur。
+- 右键必须「有指向」：空白区至少给复制/导航/刷新；列表项给该条目的真实动作（打开/编辑/删除/复制链接）。
+- 引擎内容页右键由 `CONTEXT_MENU_SCRIPT` 提供，**不许出现原生菜单**（原生菜单含打印会模态堵死主线程）；输入框必须补剪切/复制/粘贴/全选。
+- 工具栏 webview（38/66px）里不允许画弹层：书签栏/标签栏右键一律转发宿主 React。
+
+## 5. 快捷键与视频库（1.3.3）
+
+- 浏览器快捷键按 Edge 官方文档补齐：Ctrl+1~8 切标签、Ctrl+9 最后一个、Ctrl+Shift+T 恢复关闭、Ctrl+D 收藏、Ctrl+Shift+B 收藏夹栏、Ctrl+Shift+O 收藏管理；设置 ⚙ 面板内同步列出。
+- 视频库沿用同一套橙色档案：卡片 11px 圆角、tag 胶囊 `--accent` 12% 底、时长/已看完/收藏徽标统一深色半透明。
+
+## 6. 约束
 
 - 引擎工具栏 webview 只有 38/66px 高：**任何弹层都不能做在里面**，一律移交宿主 React（历史踩坑见 `docs/匣浏览器经验.md`）。
 - 所有浮层挂 `document.documentElement`，不能挂 `body`（站点给 body 设 transform/filter 时 `position:fixed` 会退化）。
