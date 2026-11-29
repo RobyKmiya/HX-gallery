@@ -161,7 +161,21 @@ export default function LibraryOverviewDialog({ onClose }: { onClose: () => void
                           {group.items.map((collection) => (
                             <div className="lo-col-row" key={collection.id}>
                               <span className="lo-col-dot is-video" />
-                              <span className="lo-col-name">{collection.name}</span>
+                              <button
+                                type="button"
+                                className="lo-col-name lo-col-link"
+                                title="在视频库中打开这个收藏夹"
+                                onClick={() => {
+                                  window.dispatchEvent(
+                                    new CustomEvent("huaxia:open-video-collection", {
+                                      detail: collection.id,
+                                    }),
+                                  );
+                                  onClose();
+                                }}
+                              >
+                                {collection.name}
+                              </button>
                               <span className="lo-col-count">{collection.count}</span>
                             </div>
                           ))}

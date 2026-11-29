@@ -786,6 +786,16 @@ export default function WorkspaceTabs({
     return () => window.removeEventListener("huaxia:shell-context", onShellContext);
   }, []);
 
+  // 1.3.6 M7-B3：库概览点影匣收藏夹 → 开视频库并按它筛选（archiveId 借放收藏夹 id）。
+  useEffect(() => {
+    const onOpenVideoCollection = (event: Event) => {
+      const collectionId = Number((event as CustomEvent<number>).detail);
+      openTab("video", "视频库", true, collectionId > 0 ? collectionId : undefined);
+    };
+    window.addEventListener("huaxia:open-video-collection", onOpenVideoCollection);
+    return () => window.removeEventListener("huaxia:open-video-collection", onOpenVideoCollection);
+  }, [openTab]);
+
   // 1.3.3：标签/分组/外壳右键菜单打开时让引擎让位——原生子 webview 永远盖在
   // React 之上，不让位的话菜单下半截会被网页内容遮掉（管理员截图反馈）。
   // 复用 modalBus：BrowserHost 收到 open=true 就 d2EmbedShow(false)。
@@ -1600,7 +1610,10 @@ export default function WorkspaceTabs({
                 contentVisibility: activeId === tab.id ? "visible" : "hidden",
               }}
             >
-              <VideoLibraryView active={activeId === tab.id} />
+              <VideoLibraryView
+                active={activeId === tab.id}
+                initialCollection={tab.archiveId}
+              />
             </div>
           ))}
       </div>

@@ -49,6 +49,9 @@ pub struct VideoQuery {
     pub tag: String,
     #[serde(default)]
     pub sort: String,
+    /// 1.3.6 M7-B3：只看某个影匣收藏夹（0 = 全部）。
+    #[serde(default)]
+    pub collection: i64,
     #[serde(default)]
     pub page: usize,
     #[serde(default)]
@@ -76,8 +79,8 @@ pub struct VideoCollections {
 }
 
 /// 只读列出影匣收藏夹（含分组与条目数）。掉盘/库缺失只返回 error，不 panic。
-pub fn video_collections() -> VideoCollections {
-    let root = match library_root() {
+#[tauri::command]
+pub fn video_collections() -> VideoCollections {    let root = match library_root() {
         Ok(root) => root,
         Err(error) => {
             return VideoCollections {
@@ -245,6 +248,14 @@ pub fn video_library_page(query: VideoQuery) -> Result<VideoPage, String> {
             " AND EXISTS (SELECT 1 FROM video_tags vt JOIN tags t ON t.id = vt.tag_id WHERE vt.video_id = v.id AND t.name = ?)",
         );
         params.push(tag.to_string());
+    }
+    // 收藏夹筛选直接内联数字（已 parse 成 i64，无注入面），
+    // 避免 params 里字符串与 INTEGER 比较被 SQLite 类型亲和性判不等。
+    if query.collection > 0 {
+        where_sql.push_str(&format!(
+            " AND EXISTS (SELECT 1 FROM collection_videos cv WHERE cv.video_id = v.id AND cv.collection_id = {})",
+            query.collection
+        ));
     }
     let order = match query.sort.as_str() {
         "duration" => "v.duration_sec DESC",

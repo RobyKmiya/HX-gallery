@@ -3420,6 +3420,7 @@ pub fn run() {    // 单实例守卫必须在建窗口之前抢：抢不到说�
             library_overview,
             collections_overview,
             videolib::video_library_page,
+            videolib::video_collections,
             videolib::video_open,
             videolib::video_reveal,
             set_rating,

@@ -447,6 +447,8 @@ export const api = {
     search?: string;
     tag?: string;
     sort?: string;
+    /** 1.3.6 M7-B3：只看影匣某个收藏夹（0/不传 = 全部）。 */
+    collection?: number;
     page?: number;
     pageSize?: number;
   }) =>
@@ -473,6 +475,14 @@ export const api = {
         added_at: number;
       }[];
     }>("video_library_page", { query }),
+
+  /** 1.3.6 M7-B3：影匣收藏夹列表（只读，用于视频库筛选与库概览对照）。 */
+  videoCollections: () =>
+    invoke<{
+      root: string;
+      error: string;
+      items: { id: number; name: string; group: string; kind: string; count: number }[];
+    }>("video_collections"),
 
   /** 1.3.3：打开影匣库内视频（系统默认播放器，文件原位不动）。 */
   videoOpen: (path: string) => invoke<void>("video_open", { path }),

@@ -47,7 +47,14 @@ function humanDuration(seconds: number): string {
     : `${m}:${String(s).padStart(2, "0")}`;
 }
 
-export default function VideoLibraryView({ active }: { active: boolean }) {
+export default function VideoLibraryView({
+  active,
+  initialCollection = 0,
+}: {
+  active: boolean;
+  /** 1.3.6 M7-B3：从库概览带进来的影匣收藏夹 id（0 = 全部）。 */
+  initialCollection?: number;
+}) {
   const [items, setItems] = useState<VideoItem[]>([]);
   const [total, setTotal] = useState(0);
   const [root, setRoot] = useState("");
@@ -55,6 +62,11 @@ export default function VideoLibraryView({ active }: { active: boolean }) {
   const [withThumb, setWithThumb] = useState(0);
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState("added");
+  /** 1.3.6 M7-B3：按影匣收藏夹筛选（0 = 全部）。 */
+  const [collection, setCollection] = useState(initialCollection);
+  const [collections, setCollections] = useState<
+    { id: number; name: string; group: string; count: number }[]
+  >([]);
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -65,7 +77,13 @@ export default function VideoLibraryView({ active }: { active: boolean }) {
     setLoading(true);
     setError("");
     try {
-      const data = await api.videoLibraryPage({ search: overrideSearch ?? search, sort, page: nextPage, pageSize });
+      const data = await api.videoLibraryPage({
+        search: overrideSearch ?? search,
+        sort,
+        collection,
+        page: nextPage,
+        pageSize,
+      });
       setTotal(data.total);
       setRoot(data.root);
       setTagged(data.tagged);
@@ -83,10 +101,20 @@ export default function VideoLibraryView({ active }: { active: boolean }) {
   useEffect(() => {
     if (!active) return;
     notifyModalOpen();
-    void load(1, true);
+    // 收藏夹只读列表：掉盘时返回 error，筛选里就只剩「全部」。
+    void api
+      .videoCollections()
+      .then((data) => setCollections(data.items))
+      .catch(() => setCollections([]));
     return () => notifyModalClose();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, sort]);
+  }, [active]);
+
+  useEffect(() => {
+    if (!active) return;
+    void load(1, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, sort, collection]);
 
   const runSearch = () => void load(1, true);
 
@@ -163,6 +191,19 @@ export default function VideoLibraryView({ active }: { active: boolean }) {
             placeholder="搜索文件名 / tag / 备注，回车"
             spellCheck={false}
           />
+          <select
+            value={collection}
+            onChange={(e) => setCollection(Number(e.target.value))}
+            title="只看影匣的某个收藏夹（同源只读）"
+          >
+            <option value={0}>全部收藏夹</option>
+            {collections.map((entry) => (
+              <option key={entry.id} value={entry.id}>
+                {entry.group ? `${entry.group} / ` : ""}
+                {entry.name}（{entry.count}）
+              </option>
+            ))}
+          </select>
           <select value={sort} onChange={(e) => setSort(e.target.value)}>
             <option value="added">最近入库</option>
             <option value="duration">时长</option>
