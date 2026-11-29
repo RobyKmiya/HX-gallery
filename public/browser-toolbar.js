@@ -64,6 +64,21 @@
     }, 2400);
   };
 
+  // 标签文本：页面 title 优先；title 为空或就是纯域名时补 URL 路径末段——
+  // 18comic 这类站整站 title 都是「18comic.vip」，七个标签一模一样没法分
+  // （管理员 2026-11-29）。悬停 tooltip 仍是 title + 完整 URL。
+  function tabLabel(tab) {
+    var t = (tab.title || "").trim();
+    var domain = domainOf(tab.url);
+    if (t && t !== domain && !/^(loading|about:blank)$/i.test(t)) return t;
+    var m = /^[a-z]+:\/\/[^\/]+(\/[^?#]*)?/i.exec(tab.url || "");
+    var path = m && m[1] ? m[1].replace(/\/+$/, "") : "";
+    var seg = path.split("/").pop() || "";
+    try { seg = decodeURIComponent(seg); } catch (e) {}
+    if (seg && seg.length > 24) seg = seg.slice(0, 24) + "…";
+    return seg ? domain + " · " + seg : domain;
+  }
+
   function domainOf(url) {
     var m = /^[a-z]+:\/\/([^/]+)/i.exec(url || "");
     return m ? m[1].replace(/^www\./i, "") : (url || "空白页");
@@ -140,7 +155,7 @@
       // 窄标签只显示域名：一整排「Loading…」比域名更难认。
       label.textContent = settings.showTitles === false
         ? domainOf(tab.url)
-        : (tab.title || tab.url || "空白页");
+        : tabLabel(tab);
       chip.appendChild(label);
 
       var x = document.createElement("span");

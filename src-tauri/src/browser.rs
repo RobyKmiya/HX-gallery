@@ -2624,7 +2624,7 @@ const CONTENT_SHORTCUTS_SCRIPT: &str = r###"
         setTimeout(function () { tip.remove(); }, 2400);
       } catch (e) {}
     });
-    document.body.appendChild(btn);
+    document.documentElement.appendChild(btn);
     // 设置开关（引擎保存设置时调用）
     window.__hxQuickDlSet = function (enabled) {
       window.__hxQuickDl = enabled !== false;
@@ -2758,7 +2758,7 @@ const JM_LOGIN_HOOK: &str = r###"
         "background:" + (bad ? "#c0392b" : "#1f8a4c") + ";color:#fff;padding:9px 20px;" +
         "border-radius:8px;font:13px 'Segoe UI','Microsoft YaHei UI',sans-serif;" +
         "box-shadow:0 6px 18px rgba(0,0,0,.4);");
-      document.body.appendChild(t);
+      document.documentElement.appendChild(t);
       setTimeout(function () { t.remove(); }, 6000);
     } catch (e) {}
   }
@@ -2855,7 +2855,7 @@ const CONTEXT_MENU_SCRIPT: &str = r###"
         "z-index:2147483647;background:rgba(24,26,32,.94);color:#dfe3ea;" +
         "padding:7px 16px;border-radius:8px;font:12.5px 'Segoe UI','Microsoft YaHei UI',sans-serif;" +
         "box-shadow:0 6px 18px rgba(0,0,0,.4);pointer-events:none;");
-      document.body.appendChild(t);
+      document.documentElement.appendChild(t);
       setTimeout(function () { t.remove(); }, 1800);
     } catch (e) {}
   }
@@ -2979,7 +2979,7 @@ const CONTEXT_MENU_SCRIPT: &str = r###"
       if (sel) { sel.removeAllRanges(); sel.addRange(range); }
     }));
 
-    document.body.appendChild(menu);
+    document.documentElement.appendChild(menu);
     // 视口内收放
     var rect = menu.getBoundingClientRect();
     var maxX = window.innerWidth - rect.width - 4;
