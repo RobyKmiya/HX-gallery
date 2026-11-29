@@ -3453,6 +3453,23 @@ else if(window.__xkTip)window.__xkTip('这个页面没有元素屏蔽（脚本�
             }
             Ok(())
         }
+        // M6：书签栏右键/文件夹点击 → 移交宿主 React 弹管理面板。
+        // 引擎工具栏 webview 只有 38/66px 高，任何弹层都会被窗口边界裁掉
+        // （2026-11-29 反馈「右键菜单被网页内容遮挡完」）；宿主收到事件后
+        // 先 d2EmbedShow(label,false) 隐藏引擎再弹面板，关闭时恢复。
+        "bm-manage" => {
+            use tauri::Emitter;
+            let folder_id = req
+                .get("folderId")
+                .and_then(|value| value.as_str())
+                .unwrap_or("")
+                .to_string();
+            let _ = app.emit(
+                "huaxia://bm-manage",
+                serde_json::json!({ "label": label, "folderId": folder_id }),
+            );
+            Ok(())
+        }
         // M6：☆ 呼出/收起收藏夹栏（管理员 2026-11-29 拍板的 ☆ 新语义）。
         // 手动值覆盖常驻设置；翻转后 last_bar_visible 走 push_state 的
         // 翻转检测 → reposition 自动把内容区平移回来。

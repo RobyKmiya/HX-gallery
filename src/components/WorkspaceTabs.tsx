@@ -20,6 +20,7 @@ import { api } from "../api";
 import type { LibraryState, NavIntent } from "../types";
 import LibraryView from "./LibraryView";
 import NewTab from "./NewTab";
+import BookmarkManager from "./BookmarkManager";
 import GalleryTab from "./GalleryTab";
 import {
   DEFAULT_TAB_GROUPS,
@@ -716,6 +717,35 @@ export default function WorkspaceTabs({
   // navigate 闭包随渲染变化，用 ref 保证监听里拿到的是最新版本。
   const navigateRef = useRef(navigate);
   navigateRef.current = navigate;
+
+  /**
+   * M6：引擎书签栏右键/文件夹点击 → 宿主 React 管理面板。
+   *
+   * 为什么不在引擎里弹：工具栏 webview 只有 38/66px 高，任何弹层都会被
+   * 窗口边界裁掉（管理员 2026-11-29 反馈「右键菜单被网页内容遮挡完」）。
+   * 原生子 webview 永远画在 React 之上，所以弹面板前必须先 d2EmbedShow(false)
+   * 隐藏引擎，关闭时再恢复——和「切标签/模态让位」同一套机制。
+   */
+  const [bmManager, setBmManager] = useState<{ label: string; folderId: string | null } | null>(
+    null,
+  );
+  useEffect(() => {
+    let dead = false;
+    let unlisten: (() => void) | null = null;
+    void listen<{ label: string; folderId?: string }>("huaxia://bm-manage", (event) => {
+      const payload = event.payload;
+      if (!payload?.label) return;
+      void api.d2EmbedShow({ label: payload.label, visible: false }).catch(() => {});
+      setBmManager({ label: payload.label, folderId: payload.folderId || null });
+    }).then((un) => {
+      if (dead) un();
+      else unlisten = un;
+    });
+    return () => {
+      dead = true;
+      if (unlisten) unlisten();
+    };
+  }, []);
   useEffect(() => {
     let dead = false;
     let unlisten: (() => void) | null = null;
@@ -1226,6 +1256,20 @@ export default function WorkspaceTabs({
           ))}
         </div>
       </div>
+      {bmManager && (
+        <BookmarkManager
+          focusFolderId={bmManager.folderId}
+          onOpen={(url) => {
+            // 引擎书签栏场景：当前活动标签就是浏览器标签，直接导航
+            const active = tabs.find((tab) => tab.id === activeId);
+            if (active?.kind === "browser") setTabUrl(active.id, url);
+          }}
+          onClose={() => {
+            void api.d2EmbedShow({ label: bmManager.label, visible: true }).catch(() => {});
+            setBmManager(null);
+          }}
+        />
+      )}
       <div style={{ position: "relative", flex: "1 1 auto", minHeight: 0, overflow: "hidden" }}>
         {/* 非浏览器标签共用一份 LibraryView：切标签只换 activeKind，状态不丢。 */}
         <div
