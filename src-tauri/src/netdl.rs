@@ -23,7 +23,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, Url};
 
 /// 单本内部的图片并发上限：图站高峰期 8 路足够，再高只会触发限速。
 const CONCURRENCY: usize = 8;
@@ -48,6 +48,8 @@ pub struct NetDlStatus {
     pub title: String,
     pub tags: Vec<(String, String)>,
     pub path: String,
+    /// 1.3.0：作品第一张缩略图 URL（下载卡片默认预览；可关）。
+    pub cover: String,
 }
 
 /// 一个下载任务：进度 + 各自的取消/暂停标志 + 在途 curl 子进程。
@@ -910,6 +912,7 @@ pub async fn net_dl_preview(app: AppHandle, url: String) -> Result<NetDlStatus, 
         title,
         tags: flat,
         path: String::new(),
+        cover: parse_cover(&html, &url),
     })
 }
 
@@ -1007,7 +1010,134 @@ fn preview_nhentai(app: &AppHandle, url: &str) -> Result<NetDlStatus, String> {
         title,
         tags,
         path: String::new(),
+        cover: nhentai_cover(&value),
     })
+}
+
+/// nhentai v2 的 images.pages[0].path（如 `4354295/1t.webp`）直接拼图床缩略图。
+fn nhentai_cover(value: &serde_json::Value) -> String {
+    let media = value["media_id"]
+        .as_str()
+        .or_else(|| value["images"]["media_id"].as_str())
+        .unwrap_or("")
+        .trim();
+    if media.is_empty() {
+        return String::new();
+    }
+    let page = value["images"]["pages"]
+        .as_array()
+        .and_then(|list| list.first())
+        .or_else(|| value["pages"].as_array().and_then(|list| list.first()))
+        .and_then(|first| first["path"].as_str())
+        .unwrap_or("")
+        .trim_start_matches('/')
+        .to_string();
+    if page.is_empty() {
+        return String::new();
+    }
+    // v2 有的返回完整 `galleries/4354295/1.webp`，有的只给 `1.webp` + media_id。
+    if page.starts_with("galleries/") {
+        format!("https://i.nhentai.net/{page}")
+    } else {
+        format!("https://i.nhentai.net/galleries/{media}/{page}")
+    }
+}
+
+/// 从作品页 HTML 里取第一张缩略图（og:image → 站点封面容器 → 任意 img）。
+/// 只用作下载卡片的小预览，拿不到就退化成文字，不影响下载主流程。
+fn parse_cover(html: &str, page_url: &str) -> String {
+    let mut candidates: Vec<String> = Vec::new();
+    if let Some(pos) = html.find("property=\"og:image\"") {
+        let tail = &html[pos..];
+        if let Some(content) = between(tail, "content=\"", "\"") {
+            candidates.push(html_unescape(content));
+        }
+    }
+    for marker in ["id=\"gdt\"", "class=\"cover", "class=\"thumb", "id=\"cover\""] {
+        if let Some(pos) = html.find(marker) {
+            let tail = &html[pos..(pos + 20000).min(html.len())];
+            collect_img_src(tail, &mut candidates);
+        }
+    }
+    if candidates.is_empty() {
+        collect_img_src(html, &mut candidates);
+    }
+    for src in candidates {
+        let src = src.trim();
+        if src.is_empty() || src.starts_with("data:") {
+            continue;
+        }
+        return absolute_url(src, page_url);
+    }
+    String::new()
+}
+
+fn collect_img_src(html: &str, out: &mut Vec<String>) {
+    let mut rest = html;
+    while let Some(pos) = rest.find("<img") {
+        let tag = &rest[pos..];
+        let end = tag.find('>').unwrap_or(tag.len()).min(1200);
+        let tag = &tag[..end];
+        for attr in ["data-src", "data-original", "src"] {
+            let needle = format!("{attr}=");
+            if let Some(at) = tag.find(&needle) {
+                let after = &tag[at + needle.len()..];
+                let quote = after.chars().next().unwrap_or(' ');
+                if quote == '"' || quote == '\'' {
+                    let value = &after[1..];
+                    let end_quote = value.find(quote).unwrap_or(value.len());
+                    out.push(html_unescape(&value[..end_quote]));
+                    break;
+                }
+            }
+        }
+        rest = &rest[(pos + 4).min(rest.len())..];
+    }
+}
+
+fn absolute_url(src: &str, page_url: &str) -> String {
+    if src.starts_with("http://") || src.starts_with("https://") {
+        return src.to_string();
+    }
+    let Ok(base) = Url::parse(page_url) else {
+        return String::new();
+    };
+    if src.starts_with("//") {
+        return format!("https:{src}");
+    }
+    base.join(src).map(|u| u.to_string()).unwrap_or_default()
+}
+
+/// 只清任务列表：取消/移除所有已结束任务，绝不碰已入库的 zip 与原图。
+#[tauri::command]
+pub fn net_dl_clear_finished() -> usize {
+    let guard = match TASKS.lock() {
+        Ok(guard) => guard,
+        Err(error) => error.into_inner(),
+    };
+    let Some(map) = guard.as_ref() else {
+        return 0;
+    };
+    let ids: Vec<String> = map
+        .iter()
+        .filter(|(_, task)| {
+            task.status
+                .lock()
+                .map(|status| !status.running && (status.finished || !status.error.is_empty()))
+                .unwrap_or(false)
+        })
+        .map(|(id, _)| id.clone())
+        .collect();
+    let count = ids.len();
+    drop(guard);
+    if let Ok(mut guard) = TASKS.lock() {
+        if let Some(map) = guard.as_mut() {
+            for id in ids {
+                map.remove(&id);
+            }
+        }
+    }
+    count
 }
 
 /// 开始下载整本并入库（多任务版：每项有自己的 task_id，可独立启停）。
@@ -1967,5 +2097,42 @@ mod parse_tags_tests {
         let html = r#"<div id="taglist"><table><tr><td><a href="/tag/full%20color">full color</a></td></tr></table></div>"#;
         let tags = parse_tags(html);
         assert_eq!(tags.get("misc").unwrap(), &vec!["full color".to_string()]);
+    }
+
+    /// 1.3.0：下载卡片默认预览从作品页第一张缩略图来，不是一串 URL。
+    #[test]
+    fn parse_cover_prefers_og_image_and_resolves_relative() {
+        let html = r#"<html><head><meta property="og:image" content="/cover/1.jpg"></head>
+        <body><div id="gdt"><a><img src="/thumb/2.jpg"></a></div></body></html>"#;
+        assert_eq!(
+            parse_cover(html, "https://exhentai.org/g/123/abc/"),
+            "https://exhentai.org/cover/1.jpg"
+        );
+        let html = r#"<div class="cover"><img data-src="https://img.example/a.jpg"></div>"#;
+        assert_eq!(
+            parse_cover(html, "https://18comic.vip/album/1"),
+            "https://img.example/a.jpg"
+        );
+    }
+
+    /// nhentai v2 两种 pages.path 形态都能拼出缩略图。
+    #[test]
+    fn nhentai_cover_handles_both_path_shapes() {
+        let full = serde_json::json!({
+            "media_id": "4354295",
+            "images": { "pages": [{ "path": "galleries/4354295/1t.webp" }] }
+        });
+        assert_eq!(
+            nhentai_cover(&full),
+            "https://i.nhentai.net/galleries/4354295/1t.webp"
+        );
+        let short = serde_json::json!({
+            "media_id": "4354295",
+            "pages": [{ "path": "1.webp" }]
+        });
+        assert_eq!(
+            nhentai_cover(&short),
+            "https://i.nhentai.net/galleries/4354295/1.webp"
+        );
     }
 }

@@ -12,7 +12,7 @@
     --line: #2c313c;
     --text: #e8eaf0;
     --muted: #8b93a7;
-    --accent: #7c93ff;
+    --accent: #e8a35c;
     --danger: #ff6b6b;
     --ok: #52c08a;
   }
@@ -106,8 +106,8 @@
     color: var(--text); font: inherit; cursor: pointer;
   }
   button.btn:hover { border-color: #3d4353; }
-  button.primary { background: #34428f; border-color: #4556b8; }
-  button.primary:hover { background: #3d4da5; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #201509; font-weight: 600; }
+  button.primary:hover { filter: brightness(1.12); }
 </style>
 </head>
 <body>
@@ -203,6 +203,31 @@
         <input type="checkbox" id="quickDownloadBtn" />
         <b>一键下载悬浮按钮<span>已适配站点（exhentai / nhentai / 18comic / wnacg…）页面右下角显示橙色 ↓ 圆钮，点击即用本机链接下载管线解析、下载、打包、带 tag 入库</span></b>
       </label>
+    </div>
+
+    <div class="row">
+      <label class="check">
+        <input type="checkbox" id="loginKeepalive" />
+        <b>隐藏标签维持登录态<span>在白名单站点后台保留一个不可见标签，网络掉线重连后不必重新登录（默认只开 18comic）</span></b>
+      </label>
+      <input id="loginKeepaliveHosts" type="text" spellcheck="false" placeholder="18comic.vip, jmcomic.me" />
+      <div class="hint">逗号分隔域名；改动后下次访问对应站点按新名单重建。最多保留一个隐藏标签。</div>
+    </div>
+
+    <div class="row">
+      <label class="check">
+        <input type="checkbox" id="downloadPreview" />
+        <b>下载项显示第一张缩略图<span>链接下载卡片用作品首页图作预览；关闭后只显示标题与链接</span></b>
+      </label>
+    </div>
+
+    <div class="row">
+      <label for="themeAccent">主题强调色</label>
+      <div class="inline">
+        <input id="themeAccent" type="color" value="#e8a35c" />
+        <span class="val" id="themeAccentVal">橙</span>
+      </div>
+      <div class="hint">主窗、工具栏、设置浮层共用同一颜色（1.3.0 UI 档案）。</div>
     </div>
 
     <div class="row">

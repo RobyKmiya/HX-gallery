@@ -98,6 +98,8 @@ export const api = {
     invoke<void>("net_dl_pause_task", { taskId, paused }),
   /** 从列表移除某一项（会先取消）。 */
   netDlRemoveTask: (taskId: string) => invoke<void>("net_dl_remove_task", { taskId }),
+  /** 1.3.0：只清已完成/失败的任务列表，不删已入库文件。 */
+  netDlClearFinished: () => invoke<number>("net_dl_clear_finished"),
 
   /** 打开独立的下载面板（范围 / 并发 / 打包都在那儿定）。 */
   dlOpenPanel: () => invoke<void>("dl_open_panel"),

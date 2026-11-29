@@ -115,6 +115,17 @@ export default function App() {
     return () => document.removeEventListener("contextmenu", onContextMenu, true);
   }, []);
 
+  // 1.3.0：主题色真源 settings.json → React 侧 CSS 变量（引擎 webview 由 Rust
+  // 在 document-start 注入同一份值，两边永远同色）。
+  useEffect(() => {
+    void api.browserSettingsGet().then((settings) => {
+      const color = typeof settings.themeAccent === "string" ? settings.themeAccent : "";
+      if (/^#[\da-fA-F]{3,8}$/.test(color)) {
+        document.documentElement.style.setProperty("--accent", color);
+      }
+    }).catch(() => {});
+  }, []);
+
   useEffect(() => {
     // 浏览器引擎（嵌入网页标签）要求开新标签：转发给 WorkspaceTabs 已有的
     // open-url-tab 桥，开成一个真正独立的工作台网页标签（有自己的历史栈）。

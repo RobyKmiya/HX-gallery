@@ -90,6 +90,20 @@ pub fn css_for(app: &AppHandle, host: &str) -> String {
         .join("\n")
 }
 
+/// 1.3.0：全部站点规则的合并 CSS，供 document-start 注入用。
+/// 页面加载完成再注入时广告早已渲染出来了；提前注入让元素从第一帧就不显示。
+/// 规则本身是用户逐个元素选出来的具体选择器，跨站误伤概率极低。
+pub fn all_css(app: &AppHandle) -> String {
+    let data = load(app);
+    let mut out = Vec::new();
+    for list in data.values() {
+        for selector in list {
+            out.push(format!("{selector}{{display:none !important}}"));
+        }
+    }
+    out.join("\n")
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BlockedEntry {

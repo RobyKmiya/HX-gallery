@@ -2,7 +2,7 @@
 // @name         画匣盾 · 弹窗/广告跳转过滤
 // @name:zh-CN   画匣盾 · 弹窗/广告跳转过滤
 // @namespace    huaxia://shield
-// @version      1.4.0
+// @version      1.4.1
 // @description  画匣内置：挡广告弹窗/广告弹层、静默 alert/confirm、清明显广告位；轻量无依赖
 // @author       画匣
 // @match        https://*/*
@@ -186,20 +186,25 @@
     clean(document);
     sweep();
     var observer = new MutationObserver(function (mutations) {
+      // 1.3.0 性能修复：旧版每次 DOM 变动都对整个文档做 querySelectorAll
+      // （AD_SELECTORS 十几条 + div/section 全扫描），广告站高频插入节点时
+      // 直接把 WebView2 主线程吃满。现在只看新增节点本身，全文档扫描合并到
+      // sweep() 的 300ms 节流里。
+      var dirty = false;
       for (var i = 0; i < mutations.length; i++) {
         var added = mutations[i].addedNodes;
-        if (added && added.length) {
-          clean(mutations[i].target.parentNode || document);
-          for (var j = 0; j < added.length; j++) {
-            var node = added[j];
-            if (node.nodeType === 1) {
-              checkLayer(node);
-              if (node.querySelectorAll) scanLayers(node);
-            }
+        if (!added || !added.length) continue;
+        dirty = true;
+        for (var j = 0; j < added.length; j++) {
+          var node = added[j];
+          if (node.nodeType === 1) {
+            clean(node);
+            checkLayer(node);
+            if (node.querySelectorAll) scanLayers(node);
           }
-          sweep();
         }
       }
+      if (dirty) sweep();
     });
     observer.observe(document.documentElement || document, {
       childList: true,
@@ -210,9 +215,16 @@
     window.setTimeout(sweep, 3000);
   }
 
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", start, { once: true });
-  } else {
+  // 1.3.0：@run-at document-start 真正在文档开头生效。旧版等 DOMContentLoaded
+  // 才挂观察器，广告早已插入并渲染；现在 documentElement 一出现就立刻挂上，
+  // 极端情况下用 readystatechange 兜底（绝不推迟到 DOMContentLoaded）。
+  if (document.documentElement) {
     start();
+  } else {
+    document.addEventListener("readystatechange", function onReady() {
+      if (!document.documentElement) return;
+      document.removeEventListener("readystatechange", onReady);
+      start();
+    });
   }
 })();

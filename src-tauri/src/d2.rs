@@ -1429,7 +1429,8 @@ pub fn browser_settings_get() -> Result<serde_json::Value, String> {
 /// 避免壳侧某个开关把主页/缩放等其它项冲掉。
 #[tauri::command]
 pub fn browser_settings_set(patch: serde_json::Value) -> Result<(), String> {
-    let mut current = crate::browser::load_settings_with_fallback(None);
+    let old = crate::browser::load_settings_with_fallback(None);
+    let mut current = old.clone();
     let merged = merge_json(serde_json::to_value(&current).map_err(|e| e.to_string())?, patch);
     current = serde_json::from_value(merged).map_err(|e| format!("设置格式不对: {e}"))?;
     current = current.sanitized();
@@ -1437,6 +1438,16 @@ pub fn browser_settings_set(patch: serde_json::Value) -> Result<(), String> {
     // 立即作用到运行中的浏览器（开着的话）：广告拦截全局开关 + 圆点显隐。
     crate::browser::set_adblock_enabled(current.adblock);
     crate::browser::apply_picker_to_tabs(current.picker);
+    // 1.3.0：保活关闭/名单变更 → 撤掉旧标签，下次访问白名单站点按新配置重建。
+    if !current.login_keepalive
+        || current.login_keepalive_hosts != old.login_keepalive_hosts
+    {
+        crate::browser::remove_login_keepalive();
+    }
+    // 主题色：主窗读 settings.json，引擎独立 webview 立即改 CSS 变量。
+    if current.theme_accent != old.theme_accent {
+        crate::browser::apply_theme_accent(&current.theme_accent);
+    }
     Ok(())
 }
 

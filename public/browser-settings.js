@@ -5,6 +5,9 @@
 // 当前值由引擎在创建后 eval 写入 `window.__xkSettings`，可能晚于本脚本执行，
 // 所以这里轮询等它出现再填充表单。
 (function () {
+  if (window.__xkTheme) {
+    document.documentElement.style.setProperty("--accent", window.__xkTheme);
+  }
   var $ = function (id) { return document.getElementById(id); };
   var filled = false;
   var saving = false;
@@ -39,6 +42,11 @@
     $("saveAskDir").checked = s.saveAskDir === true;
     $("bookmarkBarAlways").checked = s.bookmarkBarAlways === true;
     $("quickDownloadBtn").checked = s.quickDownloadBtn !== false;
+    $("loginKeepalive").checked = s.loginKeepalive !== false;
+    $("loginKeepaliveHosts").value = (s.loginKeepaliveHosts || []).join(", ");
+    $("downloadPreview").checked = s.downloadPreview !== false;
+    $("themeAccent").value = s.themeAccent || "#e8a35c";
+    $("themeAccentVal").textContent = s.themeAccent || "#e8a35c";
     $("saveDir").value = s.saveDir || "";
   }
 
@@ -135,7 +143,12 @@
         picker: $("picker").checked,
         adblock: $("adblock").checked,
         bookmarkBarAlways: $("bookmarkBarAlways").checked,
-        quickDownloadBtn: $("quickDownloadBtn").checked
+        quickDownloadBtn: $("quickDownloadBtn").checked,
+        loginKeepalive: $("loginKeepalive").checked,
+        loginKeepaliveHosts: $("loginKeepaliveHosts").value
+          .split(/[,，]/).map(function (h) { return h.trim(); }).filter(Boolean),
+        downloadPreview: $("downloadPreview").checked,
+        themeAccent: $("themeAccent").value
       }
     });
     // 引擎没回话就别永远转：4 秒后放开按钮。

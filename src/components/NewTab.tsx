@@ -3,6 +3,7 @@ import { api } from "../api";
 import type { Collection, NavIntent, WallpaperLockConfig } from "../types";
 import { wallpaperPreviewUrl } from "../wallpapers";
 import TabBookmarkBar from "./TabBookmarkBar";
+import { notifyModalClose, notifyModalOpen } from "../modalBus";
 import {
   bookmarkIcon,
   loadBookmarkStore,
@@ -36,7 +37,13 @@ function normalizeAddress(value: string): string | null {
   return `https://www.bing.com/search?q=${encodeURIComponent(trimmed)}`;
 }
 
-function NewTabToolbar({ onBrowse }: { onBrowse: (url: string) => void }) {
+function NewTabToolbar({
+  onBrowse,
+  onSettings,
+}: {
+  onBrowse: (url: string) => void;
+  onSettings: () => void;
+}) {
   const [address, setAddress] = useState("");
 
   const submit = () => {
@@ -66,6 +73,130 @@ function NewTabToolbar({ onBrowse }: { onBrowse: (url: string) => void }) {
           spellCheck={false}
         />
       </form>
+      {/* 1.3.0：新页也要有设置入口，和网页工具栏 ⚙ 对齐（同一份 settings.json）。 */}
+      <button type="button" className="new-tab-settings-btn" title="浏览器设置" onClick={onSettings}>
+        ⚙
+      </button>
+    </div>
+  );
+}
+
+/** 新页的浏览器设置面板：与 ⚙ 浮层共用 settings.json，橙色主题档案见 docs/UI-THEME.md。 */
+function NewTabSettings({ onClose }: { onClose: () => void }) {
+  const [form, setForm] = useState<Record<string, unknown> | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    notifyModalOpen();
+    void api.browserSettingsGet().then(setForm).catch(() => setForm({}));
+    return () => notifyModalClose();
+  }, []);
+
+  const bool = (key: string, fallback: boolean) =>
+    form?.[key] === undefined ? fallback : form[key] === true;
+  const set = (key: string, value: unknown) =>
+    setForm((old) => ({ ...(old ?? {}), [key]: value }));
+
+  const save = async () => {
+    if (!form || saving) return;
+    setSaving(true);
+    try {
+      await api.browserSettingsSet(form);
+      const color = form.themeAccent;
+      if (typeof color === "string" && /^#[\da-fA-F]{3,8}$/.test(color)) {
+        document.documentElement.style.setProperty("--accent", color);
+      }
+      onClose();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal new-tab-settings" onClick={(event) => event.stopPropagation()}>
+        <header className="modal-title-row">
+          <h2>浏览器设置</h2>
+          <button type="button" className="icon-button" onClick={onClose} aria-label="关闭">
+            ×
+          </button>
+        </header>
+        <div className="new-tab-settings-body">
+          <label>
+            <input
+              type="checkbox"
+              checked={bool("loginKeepalive", true)}
+              onChange={(event) => set("loginKeepalive", event.target.checked)}
+            />
+            隐藏标签维持登录态（后台保活，减少掉线重登）
+          </label>
+          <label className="new-tab-settings-text">
+            保活站点域名（逗号分隔）
+            <input
+              value={
+                Array.isArray(form?.loginKeepaliveHosts)
+                  ? (form.loginKeepaliveHosts as string[]).join(", ")
+                  : "18comic.vip"
+              }
+              onChange={(event) =>
+                set(
+                  "loginKeepaliveHosts",
+                  event.target.value.split(/[,，]/).map((h) => h.trim()).filter(Boolean),
+                )
+              }
+              spellCheck={false}
+            />
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={bool("downloadPreview", true)}
+              onChange={(event) => set("downloadPreview", event.target.checked)}
+            />
+            下载项显示第一张缩略图预览
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={bool("bookmarkBarAlways", false)}
+              onChange={(event) => set("bookmarkBarAlways", event.target.checked)}
+            />
+            收藏夹栏常驻展示
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={bool("quickDownloadBtn", true)}
+              onChange={(event) => set("quickDownloadBtn", event.target.checked)}
+            />
+            一键下载悬浮按钮
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={bool("adblock", true)}
+              onChange={(event) => set("adblock", event.target.checked)}
+            />
+            广告拦截
+          </label>
+          <label className="new-tab-settings-text">
+            主题强调色
+            <input
+              type="color"
+              value={typeof form?.themeAccent === "string" ? form.themeAccent : "#e8a35c"}
+              onChange={(event) => set("themeAccent", event.target.value)}
+            />
+          </label>
+        </div>
+        <footer className="modal-actions">
+          <button type="button" className="btn" onClick={onClose}>
+            取消
+          </button>
+          <button type="button" className="btn btn-primary" disabled={!form || saving} onClick={() => void save()}>
+            {saving ? "保存中…" : "保存"}
+          </button>
+        </footer>
+      </div>
     </div>
   );
 }
@@ -77,6 +208,7 @@ export default function NewTab({ libraryName, onNavigate, onOpenTab, onBrowse }:
   const [index, setIndex] = useState(0);
 
   const [bookmarks, setBookmarks] = useState<BookmarkItem[]>([]);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [adding, setAdding] = useState(false);
   const [draftName, setDraftName] = useState("");
   const [draftUrl, setDraftUrl] = useState("");
@@ -152,7 +284,8 @@ export default function NewTab({ libraryName, onNavigate, onOpenTab, onBrowse }:
 
   return (
     <div className="new-tab-wrap">
-      <NewTabToolbar onBrowse={onBrowse} />
+      <NewTabToolbar onBrowse={onBrowse} onSettings={() => setSettingsOpen(true)} />
+      {settingsOpen ? <NewTabSettings onClose={() => setSettingsOpen(false)} /> : null}
       {/* M6：收藏夹栏统一到「导航在上、收藏在下」（与引擎侧一致，管理员 2026-11-29）。
           放 NewTabToolbar 之后而不是外层标签条下面，就是为了让两边顺序完全相同。 */}
       <TabBookmarkBar onBrowse={onBrowse} />

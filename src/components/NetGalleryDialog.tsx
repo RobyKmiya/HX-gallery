@@ -37,6 +37,7 @@ const EMPTY: NetDlStatus = {
   title: "",
   tags: [],
   path: "",
+  cover: "",
 };
 
 function shortUrl(url: string): string {
@@ -93,6 +94,8 @@ export default function NetGalleryDialog({
   const [items, setItems] = useState<DownloadItem[]>([]);
   const [error, setError] = useState("");
   const [expanded, setExpanded] = useState<string | null>(null);
+  /** 1.3.0：下载项缩略图预览开关（settings.json 唯一真源）。 */
+  const [previewOn, setPreviewOn] = useState(false);
   const pollRef = useRef<number | null>(null);
   const doneNotified = useRef(false);
   /** 本轮任务里至少有一项下载完成过（关对话框时据此补刷库）。 */
@@ -101,6 +104,8 @@ export default function NetGalleryDialog({
   const [celebratingIds, setCelebratingIds] = useState<Set<string>>(() => new Set());
   const prevStatesRef = useRef<Map<string, ReturnType<typeof itemState>>>(new Map());
   const celebrationTimersRef = useRef<Map<string, number>>(new Map());
+  /** 1.3.0：已自动补过封面预览的任务（避免轮询反复解析同一作品页）。 */
+  const autoPreviewedRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     if (!embedded) notifyModalOpen();
@@ -109,6 +114,46 @@ export default function NetGalleryDialog({
       if (pollRef.current !== null) window.clearInterval(pollRef.current);
     };
   }, [embedded]);
+
+  // 1.3.0：完成的任务自动补一次封面解析（只一次），这样默认就是第一张缩略图，
+  // 而不是一串 URL。解析失败也不影响已入库的文件。
+  useEffect(() => {
+    if (!previewOn) return;
+    for (const item of items) {
+      if (!item.status.finished || item.status.cover || autoPreviewedRef.current.has(item.id)) {
+        continue;
+      }
+      autoPreviewedRef.current.add(item.id);
+      void api.netDlPreview(item.url)
+        .then((info) => {
+          if (!info.cover && !info.title) return;
+          setItems((prev) =>
+            prev.map((it) =>
+              it.id === item.id
+                ? {
+                    ...it,
+                    previewed: true,
+                    status: {
+                      ...it.status,
+                      cover: info.cover || it.status.cover,
+                      title: it.status.title || info.title,
+                      tags: it.status.tags.length ? it.status.tags : info.tags,
+                    },
+                  }
+                : it,
+            ),
+          );
+        })
+        .catch(() => {});
+    }
+  }, [items, previewOn]);
+
+  // 1.3.0：读一次「下载项缩略图预览」设置；用户可在 ⚙ 浏览器设置里关。
+  useEffect(() => {
+    void api.browserSettingsGet().then((settings) => {
+      setPreviewOn(settings.downloadPreview !== false);
+    }).catch(() => {});
+  }, []);
 
   // 卸载时清掉未放完的礼炮定时器。
   useEffect(
@@ -297,6 +342,22 @@ export default function NetGalleryDialog({
     }
   }, []);
 
+  /** 1.3.0：一键清理已完成/失败任务，只动任务列表，源文件与入库记录不碰。 */
+  const clearFinished = async () => {
+    try {
+      const removed = await api.netDlClearFinished();
+      setItems((prev) =>
+        prev.filter((item) => {
+          const state = itemState(item.status);
+          return state === "running" || state === "paused" || state === "idle";
+        }),
+      );
+      setError(removed > 0 ? `已清理 ${removed} 条任务记录（源文件保留）` : "");
+    } catch (e) {
+      setError(`清理任务列表失败：${String(e)}`);
+    }
+  };
+
   const cancelAll = async () => {
     for (const item of items) {
       if (item.status.running) await cancelOne(item.id);
@@ -309,6 +370,10 @@ export default function NetGalleryDialog({
     return state === "failed" || state === "canceled";
   });
   const failedCount = failedItems.length;
+  const clearableCount = items.filter((item) => {
+    const state = itemState(item.status);
+    return state === "done" || state === "failed" || state === "canceled";
+  }).length;
 
   /** 一键重试所有失败/取消项：逐个换新 id 重排，失败的继续留在列表里。 */
   const retryAllFailed = async () => {
@@ -447,6 +512,17 @@ export default function NetGalleryDialog({
                       {isOpen ? "▾" : "▸"}
                     </button>
                     <div className="net-dl-item-body">
+                      {previewOn && item.status.cover ? (
+                        <img
+                          className="net-dl-item-cover"
+                          src={item.status.cover}
+                          alt="作品预览"
+                          loading="lazy"
+                          onError={(event) => {
+                            event.currentTarget.style.display = "none";
+                          }}
+                        />
+                      ) : null}
                       <div className="net-dl-item-line1">
                         <span className="net-dl-item-title">
                           {item.status.title || shortUrl(item.url)}
@@ -564,6 +640,16 @@ export default function NetGalleryDialog({
           {failedCount > 0 ? (
             <button type="button" className="btn" onClick={() => void retryAllFailed()}>
               重试失败项（{failedCount}）
+            </button>
+          ) : null}
+          {clearableCount > 0 ? (
+            <button
+              type="button"
+              className="btn net-dl-clear"
+              onClick={() => void clearFinished()}
+              title="只清任务列表，已下载的文件和入库记录不受影响"
+            >
+              一键清理已完成（{clearableCount}）
             </button>
           ) : null}
           <span className="net-dl-footer-hint">

@@ -109,6 +109,26 @@ pub struct BrowserSettings {
     /// 默认开。
     #[serde(default = "default_true")]
     pub quick_download_btn: bool,
+    /// 1.3.0：下载任务卡片第一张缩略图预览（可关，关掉只显示标题/URL）。
+    #[serde(default = "default_true")]
+    pub download_preview: bool,
+    /// 1.3.0：维护隐藏登录态标签（后台保活站点会话，降低频繁掉线重登）。
+    #[serde(default = "default_true")]
+    pub login_keepalive: bool,
+    /// 1.3.0：允许保活的站点域名（逗号分隔；默认只开 18comic 试点）。
+    #[serde(default = "default_keepalive_hosts")]
+    pub login_keepalive_hosts: Vec<String>,
+    /// 1.3.0：主题强调色（hex）。React 主窗与引擎独立 webview 共用同一份真源。
+    #[serde(default = "default_accent")]
+    pub theme_accent: String,
+}
+
+fn default_keepalive_hosts() -> Vec<String> {
+    vec!["18comic.vip".to_string()]
+}
+
+fn default_accent() -> String {
+    "#e8a35c".to_string()
 }
 
 fn default_true() -> bool {
@@ -131,6 +151,10 @@ impl Default for BrowserSettings {
             adblock: true,
             bookmark_bar_always: false,
             quick_download_btn: true,
+            download_preview: true,
+            login_keepalive: true,
+            login_keepalive_hosts: default_keepalive_hosts(),
+            theme_accent: default_accent(),
         }
     }
 }
@@ -255,6 +279,12 @@ struct BrowserState {
     /// Some(true/false) = 用户手动呼出/收起，优先于设置（管理员 2026-11-29：
     /// ☆ 语义改为「呼出收藏夹栏」，不再只是收藏当前页）。
     bar_manual: Option<bool>,
+    /// 1.3.0：整个内嵌引擎当前是否被宿主隐藏。隐藏时轮询器直接跳过所有 WebView2
+    /// IPC（原来的 200ms × 2~3 eval 在后台标签里白烧 CPU）。
+    visible: bool,
+    /// 1.3.0：上次摆位的 (x,y,w,h,bar_total)。矩形没变就不碰 webview —— 800ms
+    /// 兜底 sync 每轮 4×N 次 set_position/set_size 是切走标签后 CPU 居高不下的主因。
+    last_rect: Option<(f64, f64, f64, f64, f64)>,
 }
 
 struct TabRecord {
@@ -268,7 +298,14 @@ struct TabRecord {
     loading: bool,
     /// favicon（内容页脚本上报 link[rel~=icon]，M6②收藏时随条目落盘）。
     icon: Option<String>,
+    /// 1.3.0：隐藏登录态保活标签。不进工具栏列表、不参与激活切换、永远 hide。
+    keep_alive: bool,
+    /// 1.3.0：已发过后台休眠指令（避免每次切标签重复 eval）。
+    suspended: bool,
 }
+
+/// 1.3.0：隐藏登录态保活标签只允许一个实例持有，避免多窗重复开同一站点。
+static KEEPALIVE_OWNER: Mutex<Option<String>> = Mutex::new(None);
 
 /// 所有存活浏览器实例的状态表。
 ///
@@ -522,6 +559,43 @@ pub fn apply_picker_to_tabs(picker: bool) {
                     "window.__hxSetPicker && window.__hxSetPicker({picker});"
                 ));
             }
+        }
+    }
+}
+
+/// 1.3.0：把主题强调色即时推给所有已开的引擎 webview（工具栏/内容/设置浮层）。
+/// 主窗 React 侧读 settings.json 自己设 CSS 变量，二者共用同一份真源。
+pub fn apply_theme_accent(color: &str) {
+    // 只接受 hex，避免设置文件被写坏后拼出可执行 JS。
+    let safe = color.trim();
+    if !safe.starts_with('#')
+        || !safe[1..].chars().all(|c| c.is_ascii_hexdigit())
+        || (safe.len() != 7 && safe.len() != 4)
+    {
+        return;
+    }
+    let script = format!(
+        "document.documentElement.style.setProperty('--accent', {});",
+        serde_json::to_string(safe).unwrap_or_else(|_| "\"#e8a35c\"".to_string())
+    );
+    let labels: Vec<String> = {
+        BROWSERS
+            .lock()
+            .map(|map| map.keys().cloned().collect())
+            .unwrap_or_default()
+    };
+    for label in labels {
+        let parts = with_state(&label, |state| {
+            let mut views = vec![state.toolbar.clone()];
+            views.extend(state.tabs.iter().map(|tab| tab.webview.clone()));
+            if let Some(view) = &state.settings_view {
+                views.push(view.clone());
+            }
+            views
+        })
+        .unwrap_or_default();
+        for view in parts {
+            let _ = view.eval(&script);
         }
     }
 }
@@ -1269,12 +1343,17 @@ fn open_hosted(
                     WebviewBuilder::new(
                         format!("{label}-toolbar"),
                         // 内嵌模式：外壳工作台标签条接管多标签，内层标签条收掉。
-                        WebviewUrl::App(if embedded {
-                            "browser-toolbar.html?embedded=1".into()
-                        } else {
-                            "browser-toolbar.html".into()
-                        }),
-                    ),
+                    WebviewUrl::App(if embedded {
+                        "browser-toolbar.html?embedded=1".into()
+                    } else {
+                        "browser-toolbar.html".into()
+                    }),
+                )
+                .initialization_script(format!(
+                    "window.__xkTheme = {};",
+                    serde_json::to_string(&settings_loaded.theme_accent)
+                        .unwrap_or_else(|_| "\"#e8a35c\"".to_string())
+                )),
                     LogicalPosition::new(origin_x, origin_y),
                     LogicalSize::new(width, TOOLBAR_HEIGHT),
                 )
@@ -1333,6 +1412,8 @@ fn open_hosted(
                     zoom: 1.0,
                     loading: false,
                     icon: None,
+                    keep_alive: false,
+                    suspended: false,
                 }],
                 active: first_tab_id,
                 // 设置以落盘文件为准：面板改过的主页/步进/快捷键，重开窗口即生效。
@@ -1348,6 +1429,8 @@ fn open_hosted(
                 accel_queue: std::collections::VecDeque::new(),
                 last_bar_visible: false,
                 bar_manual: None,
+                visible: true,
+                last_rect: None,
             };
             crumb("注册浏览器状态");
             register_browser(&label, state, &app_for_window);
@@ -1478,6 +1561,18 @@ pub fn history_action(label: &str, action: &str) -> Result<(), String> {
 
 /// 新建标签（弹窗接管与工具栏「+」共用）。返回标签 id。
 pub fn new_tab(app: &AppHandle, label: &str, url: &str, activate: bool) -> Result<String, String> {
+    new_tab_with(app, label, url, activate, false)
+}
+
+/// `internal=true` 供隐藏登录态保活标签使用：跳过「内嵌模式转宿主开前台标签」
+/// 的分支，直接在当前引擎里开后台 webview。
+fn new_tab_with(
+    app: &AppHandle,
+    label: &str,
+    url: &str,
+    activate: bool,
+    internal: bool,
+) -> Result<String, String> {
     let parsed = Url::parse(url).map_err(|e| format!("网址格式不正确: {e}"))?;
 
     // 内嵌模式（工作台里的网页标签）：引擎内部再加 webview 只会叠在**同一个
@@ -1486,7 +1581,7 @@ pub fn new_tab(app: &AppHandle, label: &str, url: &str, activate: bool) -> Resul
     // 真正的网页标签（huaxia://open-url-tab → WorkspaceTabs.openUrlTab），
     // 每个网页标签有自己独立的引擎与历史栈，后退/前进天然可用。
     let embedded = with_state(label, |state| state.embedded).unwrap_or(false);
-    if embedded {
+    if embedded && !internal {
         use tauri::Emitter;
         // about:blank / 画匣新页 → 通知外壳开它自己的「新页」标签。
         // 以前发 about:blank 被外壳的 http(s) 白名单丢弃 = Ctrl+T 呼不出新签
@@ -1576,6 +1671,8 @@ pub fn new_tab(app: &AppHandle, label: &str, url: &str, activate: bool) -> Resul
                     zoom: 1.0,
                     loading: false,
                     icon: None,
+                    keep_alive: false,
+                    suspended: false,
                 };
                 if activate_for_thread {
                     let olds: Vec<_> = state.tabs.iter().map(|tab| tab.webview.clone()).collect();
@@ -1621,6 +1718,108 @@ pub fn new_tab(app: &AppHandle, label: &str, url: &str, activate: bool) -> Resul
         let _ = focus_tab_webview(&tab_id);
     }
     Ok(tab_id)
+}
+
+/// 1.3.0 隐藏登录态保活：访问的站点在白名单里时，若还没有保活标签，就开一个
+/// 永远隐藏的该站首页标签。会话 cookie 留在 WebView2 内存里，新标签/下载请求
+/// 能直接复用；网络频繁掉线时不必反复登录。默认只开 18comic，可在 ⚙ 设置改。
+/// 只在页面加载完成回调里调用（幂等），不阻塞用户操作。
+pub fn ensure_login_keepalive(app: &AppHandle, label: &str, url: &str) {
+    let settings = load_settings_with_fallback(None);
+    if !settings.login_keepalive {
+        return;
+    }
+    let Ok(parsed) = Url::parse(url) else {
+        return;
+    };
+    let Some(host) = parsed.host_str() else {
+        return;
+    };
+    let host = host.trim_start_matches("www.").to_lowercase();
+    let matched = settings.login_keepalive_hosts.iter().any(|item| {
+        let item = item.trim().trim_start_matches("www.").to_lowercase();
+        !item.is_empty() && (host == item || host.ends_with(&format!(".{item}")))
+    });
+    if !matched {
+        return;
+    }
+
+    let mut owner = match KEEPALIVE_OWNER.lock() {
+        Ok(guard) => guard,
+        Err(error) => error.into_inner(),
+    };
+    if let Some(owner_label) = owner.clone() {
+        let alive = with_state(&owner_label, |state| {
+            state.tabs.iter().any(|tab| tab.keep_alive)
+        })
+        .unwrap_or(false);
+        if alive {
+            return;
+        }
+        *owner = None;
+    }
+    if with_state(label, |state| state.tabs.iter().any(|tab| tab.keep_alive)).unwrap_or(false) {
+        return;
+    }
+    *owner = Some(label.to_string());
+    drop(owner);
+
+    let keep_url = format!("https://{host}/");
+    match new_tab_with(app, label, &keep_url, false, true) {
+        Ok(tab_id) => {
+            with_state(label, |state| {
+                if let Some(tab) = state.tabs.iter_mut().find(|tab| tab.id == tab_id) {
+                    tab.keep_alive = true;
+                }
+            });
+            log_for(label, &format!("隐藏登录态标签已建立：{host}"));
+        }
+        Err(error) => {
+            if let Ok(mut guard) = KEEPALIVE_OWNER.lock() {
+                if guard.as_deref() == Some(label) {
+                    *guard = None;
+                }
+            }
+            log_for(label, &format!("隐藏登录态标签建立失败：{error}"));
+        }
+    }
+}
+
+/// 关掉全部隐藏登录态标签（⚙ 设置关闭/改站点名单时调用）。
+/// 只关 webview，不动 Cookie 快照文件——下次开启直接复用站点登录态。
+pub fn remove_login_keepalive() -> usize {
+    let targets: Vec<(String, Webview)> = {
+        let guard = match BROWSERS.lock() {
+            Ok(guard) => guard,
+            Err(error) => error.into_inner(),
+        };
+        guard
+            .iter()
+            .flat_map(|(label, state)| {
+                state
+                    .tabs
+                    .iter()
+                    .filter(|tab| tab.keep_alive)
+                    .map(move |tab| (label.clone(), tab.webview.clone()))
+            })
+            .collect()
+    };
+    for (_, webview) in &targets {
+        let _ = webview.close();
+    }
+    if !targets.is_empty() {
+        let mut guard = match BROWSERS.lock() {
+            Ok(guard) => guard,
+            Err(error) => error.into_inner(),
+        };
+        for state in guard.values_mut() {
+            state.tabs.retain(|tab| !tab.keep_alive);
+        }
+        if let Ok(mut owner) = KEEPALIVE_OWNER.lock() {
+            *owner = None;
+        }
+    }
+    targets.len()
 }
 
 /// 切换标签：全部隐藏后显示目标（隐藏的标签保持进程与状态存活）。
@@ -1670,7 +1869,12 @@ pub fn open_settings_window(app: &AppHandle, label: &str) -> Result<(), String> 
                 WebviewUrl::App("browser-settings.html".into()),
             )
             .background_color(tauri::window::Color(0x17, 0x1a, 0x21, 0xff))
-            .initialization_script(&format!("window.__xkSettings = {payload};"));
+            .initialization_script(&format!("window.__xkSettings = {payload};"))
+            .initialization_script(format!(
+                "window.__xkTheme = {};",
+                serde_json::to_string(&settings.theme_accent)
+                    .unwrap_or_else(|_| "\"#e8a35c\"".to_string())
+            ));
             let view = window
                 .add_child(
                     builder,
@@ -1768,26 +1972,65 @@ fn start_settings_poller(label: &str, app: &AppHandle) {
     });
 }
 
+/// 1.3.0 后台休眠：给页面一次「进入/离开后台」的信号。页面侧 CONTENT_IDLE_SCRIPT
+/// 会暂停视频/动画并让站点自己的 visibilitychange 处理逻辑停下来；切回来再恢复。
+fn set_tab_suspended(webview: &Webview, suspend: bool) {
+    let script = if suspend {
+        "window.__hxSuspend && window.__hxSuspend();"
+    } else {
+        "window.__hxResume && window.__hxResume();"
+    };
+    let _ = webview.eval(script);
+}
+
 pub fn switch_tab(label: &str, tab_id: &str) -> Result<(), String> {
     // 死锁修复（2026-11-24）：navigate/eval/reload/set_zoom/set_position/hide/close 这类
     // 调用会同步派发到主线程并阻塞等结果；主线程的页面回调此时可能正等着拿
     // BROWSERS 锁 → 两边互等，整窗白屏卡死。铁律：持锁期间绝不碰 webview，
     // 锁内只把句柄/数据拿出来，动作全部放到锁外执行。
-    let ops = with_state(label, |state| {
+    #[allow(clippy::type_complexity)]
+    let ops: Vec<(Webview, bool, bool, bool, bool)> = with_state(label, |state| {
         state.active = tab_id.to_string();
         state
             .tabs
-            .iter()
-            .map(|tab| (tab.webview.clone(), tab.id == tab_id))
-            .collect::<Vec<_>>()
+            .iter_mut()
+            .map(|tab| {
+                let target = tab.id == tab_id;
+                let suspend = !target && !tab.keep_alive && !tab.suspended;
+                let resume = target && tab.suspended;
+                if suspend {
+                    tab.suspended = true;
+                }
+                if resume {
+                    tab.suspended = false;
+                }
+                (
+                    tab.webview.clone(),
+                    target,
+                    suspend,
+                    resume,
+                    tab.keep_alive,
+                )
+            })
+            .collect()
     })
     .ok_or_else(|| "浏览器不存在".to_string())?;
-    for (webview, target) in ops {
+    for (webview, target, suspend, resume, keep_alive) in ops {
+        if keep_alive {
+            let _ = webview.hide();
+            continue;
+        }
         if target {
             let _ = webview.show();
             let _ = webview.set_focus();
         } else {
             let _ = webview.hide();
+        }
+        if suspend {
+            set_tab_suspended(&webview, true);
+        }
+        if resume {
+            set_tab_suspended(&webview, false);
         }
     }
     push_state(label);
@@ -1931,6 +2174,20 @@ fn attach_tab_hooks(
     tab_id: &str,
 ) -> tauri::WebviewBuilder<tauri::Wry> {
     let builder = attach_adblock(builder);
+    // 1.3.0：元素屏蔽从 document-start 生效——以前在 on_page_load(Finished) 才
+    // 注入 CSS，广告已经画出来又被藏掉，观感上等于没屏蔽。这里把现有的全部
+    // 规则烘焙进 initialization_script；导航后的新规则仍由 on_page_load 补。
+    let early_css = crate::blocked_elements::all_css(app);
+    let builder = if early_css.is_empty() {
+        builder
+    } else {
+        let css_json = serde_json::to_string(&early_css).unwrap_or_else(|_| "\"\"".to_string());
+        builder.initialization_script(format!(
+            "(function(){{var css={css_json};function inject(){{var root=document.documentElement||document.head;\
+             if(!root){{setTimeout(inject,0);return;}}\
+             var s=document.createElement('style');s.id='__xkBlockedEarly';s.textContent=css;root.appendChild(s);}}inject();}})();"
+        ))
+    };
     let label_for_new = label.to_string();
     let label_for_dl = label.to_string();
     let label_for_nav = label.to_string();
@@ -1978,9 +2235,21 @@ fn attach_tab_hooks(
             true
         })
         // 页面加载完成：自动快照该站登录态；库里有快照但浏览器没有时回填一次。
-        .on_page_load(|webview, payload| {
-            if payload.event() == tauri::webview::PageLoadEvent::Finished {
-                notify_page_loaded(&webview, payload.url().as_str());
+        .on_page_load({
+            let app_for_keepalive = app.clone();
+            let label_for_keepalive = label.to_string();
+            move |webview, payload| {
+                if payload.event() == tauri::webview::PageLoadEvent::Finished {
+                    notify_page_loaded(&webview, payload.url().as_str());
+                    // 1.3.0：站点白名单命中时补一个隐藏保活标签（幂等）。
+                    // 回调在主线程，建 webview 必须另起线程，否则死锁。
+                    let app_for_thread = app_for_keepalive.clone();
+                    let label_for_thread = label_for_keepalive.clone();
+                    let url_for_thread = payload.url().to_string();
+                    std::thread::spawn(move || {
+                        ensure_login_keepalive(&app_for_thread, &label_for_thread, &url_for_thread);
+                    });
+                }
             }
         })
         .on_download({
@@ -2161,6 +2430,8 @@ fn attach_tab_hooks(
             }
         })
         .initialization_script(CONTENT_SHORTCUTS_SCRIPT)
+        // 1.3.0：后台休眠信号（切走标签/宿主隐藏时由 Rust 调 __hxSuspend）。
+        .initialization_script(CONTENT_IDLE_SCRIPT)
         // 元素选择器（恒注入，Alt+E 等依赖 __hxPickerApi）。
         .initialization_script(CONTENT_PICKER_SCRIPT)
         // 登录框自动填充：探测到密码框就问账号簿要凭据（账号簿里没这站就什么都不做）。
@@ -2534,6 +2805,36 @@ const CONTENT_PICKER_SCRIPT: &str = include_str!("../../public/huaxia-picker.js"
 /// 内嵌 WebView2 里，焦点在网页上时工具栏收不到键盘事件，所以快捷键必须
 /// 在内容页捕获、写成 `__xkReqQ` 交给引擎执行。`window.__xkShortcuts` 是
 /// 开关（设置面板可关，避免和站点自己的 Ctrl+W 之类冲突）。
+/// 1.3.0 后台休眠：WebView2 的 hide() 只停绘制，页面 JS/定时器照跑。这个脚本
+/// 在 document-start 注册一对钩子，切走标签时暂停媒体、把 visibilityState 报告成
+/// hidden 并派发事件——站点（尤其漫画站的轮播/动画）据此自己停下来，切回来恢复。
+/// 不碰 COM、不改 Cookie/登录态，风险可控。
+const CONTENT_IDLE_SCRIPT: &str = r###"
+(function () {
+  if (window.__hxIdleScript) return;
+  window.__hxIdleScript = true;
+  function fire() {
+    try { document.dispatchEvent(new Event("visibilitychange")); } catch (e) {}
+  }
+  window.__hxSuspend = function () {
+    var media = document.querySelectorAll("video, audio");
+    for (var i = 0; i < media.length; i++) {
+      try { if (!media[i].paused) media[i].pause(); } catch (e) {}
+    }
+    try {
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true, get: function () { return "hidden"; }
+      });
+    } catch (e) {}
+    fire();
+  };
+  window.__hxResume = function () {
+    try { delete document.visibilityState; } catch (e) {}
+    fire();
+  };
+})();
+"###;
+
 const CONTENT_SHORTCUTS_SCRIPT: &str = r###"
 (function () {
   if (window.__xkKeys) return;
@@ -3090,6 +3391,12 @@ fn start_toolbar_poller(label: &str, app: AppHandle) {
                 log_for(&label, "工具栏轮询器退场（浏览器已关闭）");
                 return;
             }
+            // 1.3.0：内嵌引擎被宿主隐藏（切走标签/模态挡住）时，页面里的队列没人
+            // 看得到，继续 eval 纯属白烧 CPU——任务管理器里十几个 WebView2 一起
+            // 空转就是这么来的。这里直接跳过整轮 IPC，恢复可见后下一轮自动续上。
+            if with_state(&label, |state| state.embedded && !state.visible).unwrap_or(false) {
+                continue;
+            }
             // 工具栏 webview 偶尔会在重建/隐藏时短暂取不到；原来直接 return
             // 会让轮询线程永久退出（刷新/地址栏从此全失效），改为跳过本轮。
             let Some(toolbar) = toolbar_of(&label) else {
@@ -3431,7 +3738,16 @@ else if(window.__xkTip)window.__xkTip('这个页面没有元素屏蔽（脚本�
             let parsed: BrowserSettings = serde_json::from_value(incoming)
                 .map_err(|error| format!("设置格式不对：{error}"))?;
             let settings = parsed.sanitized();
+            let old = load_settings_with_fallback(None);
             save_settings(&settings)?;
+            if !settings.login_keepalive
+                || settings.login_keepalive_hosts != old.login_keepalive_hosts
+            {
+                remove_login_keepalive();
+            }
+            if settings.theme_accent != old.theme_accent {
+                apply_theme_accent(&settings.theme_accent);
+            }
             let shortcuts = settings.shortcuts;
             let picker = settings.picker;
             let adblock = settings.adblock;
@@ -3797,6 +4113,9 @@ fn start_gm_poller(label: &str, app: AppHandle) {
         let mut cursor = 0usize;
         loop {
             std::thread::sleep(GM_XHR_POLL_INTERVAL);
+            if with_state(&label, |state| state.embedded && !state.visible).unwrap_or(false) {
+                continue;
+            }
             let Some(webviews) = tab_webviews(&label) else {
                 return;
             };
@@ -3823,7 +4142,12 @@ fn start_gm_poller(label: &str, app: AppHandle) {
 
 fn tab_webviews(label: &str) -> Option<Vec<Webview>> {
     with_state(label, |state| {
-        state.tabs.iter().map(|tab| tab.webview.clone()).collect()
+        state
+            .tabs
+            .iter()
+            .filter(|tab| !tab.keep_alive)
+            .map(|tab| tab.webview.clone())
+            .collect()
     })
 }
 
@@ -4567,6 +4891,7 @@ fn push_state(label: &str) {
         let tabs: Vec<serde_json::Value> = state
             .tabs
             .iter()
+            .filter(|tab| !tab.keep_alive)
             .map(|tab| {
                 serde_json::json!({
                     "id": tab.id,
@@ -4652,18 +4977,31 @@ pub fn embed_sync(label: &str, x: f64, y: f64, w: f64, h: f64) -> Result<(), Str
 
 /// 内置模式：整体显/隐（切标签、开模态时用；原生子 webview 盖不住 React 模态）。
 pub fn embed_show(label: &str, visible: bool) -> Result<(), String> {
-    let parts = with_state(label, |state| {
-        (
-            state.toolbar.clone(),
-            state
-                .tabs
-                .iter()
-                .map(|tab| tab.webview.clone())
-                .collect::<Vec<_>>(),
-            state.settings_view.clone(),
-        )
-    })
-    .ok_or_else(|| "浏览器不存在".to_string())?;
+    #[allow(clippy::type_complexity)]
+    let parts: (Webview, Vec<(Webview, bool, bool, bool)>, Option<Webview>) =
+        with_state(label, |state| {
+            state.visible = visible;
+            (
+                state.toolbar.clone(),
+                state
+                    .tabs
+                    .iter_mut()
+                    .map(|tab| {
+                        let suspend = !visible && !tab.keep_alive && !tab.suspended;
+                        let resume = visible && tab.suspended;
+                        if suspend {
+                            tab.suspended = true;
+                        }
+                        if resume {
+                            tab.suspended = false;
+                        }
+                        (tab.webview.clone(), tab.keep_alive, suspend, resume)
+                    })
+                    .collect(),
+                state.settings_view.clone(),
+            )
+        })
+        .ok_or_else(|| "浏览器不存在".to_string())?;
     let (toolbar, tabs, settings_view) = parts;
     let apply = |webview: &Webview| {
         if visible {
@@ -4673,8 +5011,18 @@ pub fn embed_show(label: &str, visible: bool) -> Result<(), String> {
         }
     };
     apply(&toolbar);
-    for webview in &tabs {
+    for (webview, keep_alive, suspend, resume) in &tabs {
+        if *keep_alive {
+            let _ = webview.hide();
+            continue;
+        }
         apply(webview);
+        if *suspend {
+            set_tab_suspended(webview, true);
+        }
+        if *resume {
+            set_tab_suspended(webview, false);
+        }
     }
     if let Some(view) = &settings_view {
         apply(view);
@@ -4707,6 +5055,11 @@ pub fn embed_close(label: &str) -> Result<(), String> {
     }
     if let Ok(mut map) = BROWSERS.lock() {
         map.remove(label);
+    }
+    if let Ok(mut owner) = KEEPALIVE_OWNER.lock() {
+        if owner.as_deref() == Some(label) {
+            *owner = None;
+        }
     }
     // 通知外壳：内嵌浏览器整个拆掉了（最后一个内容标签被 Ctrl+W 关掉等）。
     // 壳的 BrowserHost 收到后把对应的网页标签一并关掉——不然标签还在、
@@ -4790,6 +5143,22 @@ fn reposition(label: &str) {
     };
     // M6：书签栏可见时工具栏多占一行，内容区 top/高同步平移。
     let bar_total = toolbar_height(label);
+    // 1.3.0 性能核心：Rect 没变就一个原生调用都不发。前端 800ms 兜底 sync
+    // 每轮都会走到这里，原来对每条 webview 做 set_position + set_size（4 次
+    // 主线程派发 × N 标签），这是多开后 CPU 一直下不来的主要来源。
+    let key = (origin_x, origin_y, width, height, bar_total);
+    if with_state(label, |state| {
+        if state.last_rect == Some(key) {
+            true
+        } else {
+            state.last_rect = Some(key);
+            false
+        }
+    })
+    .unwrap_or(false)
+    {
+        return;
+    }
     let _ = toolbar.set_position(LogicalPosition::new(origin_x, origin_y));
     let _ = toolbar.set_size(LogicalSize::new(width, bar_total));
     for webview in tabs {
@@ -5162,6 +5531,10 @@ mod tests {
             adblock: false,
             bookmark_bar_always: true,
             quick_download_btn: false,
+            download_preview: false,
+            login_keepalive: false,
+            login_keepalive_hosts: vec!["18comic.vip".to_string()],
+            theme_accent: "#e8a35c".to_string(),
         }
         .sanitized();
         assert_eq!(broken.home, BrowserSettings::default().home, "空主页回退默认");

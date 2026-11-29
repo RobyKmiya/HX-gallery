@@ -362,6 +362,8 @@ export interface NetDlStatus {
   title: string;
   tags: [string, string][];
   path: string;
+  /** 1.3.0：第一张缩略图（作品卡片预览，可关）。 */
+  cover: string;
 }
 
 /** 站点登录态快照一条（Cookie 密文不下发，只显示站点与保存时间）。 */

@@ -3313,7 +3313,8 @@ pub fn run() {    // 单实例守卫必须在建窗口之前抢：抢不到说�
             netdl::net_dl_cancel,
             netdl::net_dl_cancel_task,
             netdl::net_dl_pause_task,
-            netdl::net_dl_remove_task
+            netdl::net_dl_remove_task,
+            netdl::net_dl_clear_finished
         ])
         .on_window_event(|window, event| {
             if matches!(

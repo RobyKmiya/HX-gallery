@@ -8124,8 +8124,9 @@ body.is-splitting {
   align-items: center;
   gap: 4px;
   padding: 0 8px;
-  background: var(--bg-elev, #1c1c22);
-  border-bottom: 1px solid var(--border, #2c2c34);
+  /* 1.3.0 UI 档案：新页工具栏与引擎工具栏统一橙色底 */
+  background: linear-gradient(180deg, #241d16, #17151a);
+  border-bottom: 1px solid rgba(232, 163, 92, .2);
 }
 
 .new-tab-toolbar button {
@@ -8145,8 +8146,12 @@ body.is-splitting {
   cursor: default;
 }
 
-.new-tab-toolbar button.is-active {
-  color: #7c93ff;
+.new-tab-toolbar button.is-active,
+.new-tab-toolbar .new-tab-settings-btn {
+  color: var(--accent);
+}
+.new-tab-toolbar .new-tab-settings-btn:hover {
+  background: rgba(232, 163, 92, .16);
 }
 
 .new-tab-toolbar-addr {
@@ -8167,7 +8172,48 @@ body.is-splitting {
 }
 
 .new-tab-toolbar-addr input:focus {
-  border-color: #7c93ff;
+  border-color: var(--accent);
+}
+
+/* 1.3.0：新页 ⚙ 设置面板（与引擎 ⚙ 浮层共用 settings.json） */
+.new-tab-settings {
+  width: min(520px, 94vw);
+  max-height: 86vh;
+  overflow: auto;
+}
+.new-tab-settings-body {
+  display: grid;
+  gap: 12px;
+  padding: 4px 2px 12px;
+}
+.new-tab-settings-body label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-soft, var(--text));
+}
+.new-tab-settings-body label.new-tab-settings-text {
+  display: grid;
+  gap: 5px;
+}
+.new-tab-settings-body input[type="text"],
+.new-tab-settings-body input:not([type]) {
+  width: 100%;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--bg-soft);
+  color: var(--text);
+  font: inherit;
+}
+.new-tab-settings-body input[type="color"] {
+  width: 64px;
+  height: 30px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: transparent;
 }
 
 .new-tab {
@@ -8768,7 +8814,17 @@ img.new-tab-bookmark-glyph {
   border-radius: 6px;
 }
 .net-dl-item-toggle:hover { background: var(--panel-raised); color: var(--text); }
-.net-dl-item-body { flex: 1 1 auto; min-width: 0; }
+.net-dl-item-body { flex: 1 1 auto; min-width: 0; display: flex; gap: 11px; align-items: flex-start; }
+/* 1.3.0：第一张缩略图默认预览；图挂了由 onError 隐藏，文字信息照常展示。 */
+.net-dl-item-cover {
+  flex: 0 0 auto;
+  width: 58px; height: 76px;
+  object-fit: cover;
+  border-radius: 7px;
+  border: 1px solid var(--border-strong, var(--border));
+  background: var(--panel-raised);
+}
+.net-dl-item-body > :not(.net-dl-item-cover) { flex: 1 1 auto; min-width: 0; }
 .net-dl-item-line1 {
   display: flex;
   align-items: center;
@@ -8854,6 +8910,7 @@ img.new-tab-bookmark-glyph {
 .net-dl-tags { max-height: 100px; overflow-y: auto; }
 
 .net-dl-footer { justify-content: flex-start; }
+.net-dl-clear { color: var(--accent); border-color: rgba(232, 163, 92, .4); }
 .net-dl-footer-hint {
   margin-left: auto;
   font-size: 11px;
