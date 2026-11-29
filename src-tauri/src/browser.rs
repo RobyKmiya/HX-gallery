@@ -5144,6 +5144,7 @@ mod tests {
             picker: false,
             adblock: false,
             bookmark_bar_always: true,
+            quick_download_btn: false,
         }
         .sanitized();
         assert_eq!(broken.home, BrowserSettings::default().home, "空主页回退默认");
