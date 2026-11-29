@@ -421,6 +421,27 @@ fn extension_for_mime(mime: &str) -> &'static str {
     }
 }
 
+/// 命名空间 → 画匣标签分类（中文）。旧实现直接把英文 key 当分类，
+/// 下载回来的标签会出现 `uploader / category / tag` 这类对不上号的分类。
+fn tag_category_label(namespace: &str) -> String {
+    let key = namespace.trim().to_ascii_lowercase();
+    let label = match key.as_str() {
+        "author" | "artist" => "作者",
+        "circle" | "group" | "maker" => "社团",
+        "parody" | "series" | "works" => "作品",
+        "character" | "actors" => "角色",
+        "language" => "语言",
+        "category" => "分类",
+        "uploader" => "上传者",
+        "female" => "女性",
+        "male" => "男性",
+        "mixed" => "混合",
+        "other" => "其他",
+        _ => "tag",
+    };
+    label.to_string()
+}
+
 fn tag_drafts(tags: &HashMap<String, Vec<String>>) -> Vec<TagDraft> {
     let mut drafts = Vec::new();
     let mut keys: Vec<&String> = tags.keys().collect();
@@ -435,7 +456,7 @@ fn tag_drafts(tags: &HashMap<String, Vec<String>>) -> Vec<TagDraft> {
             }
             drafts.push(TagDraft {
                 name: value.trim().to_string(),
-                category: Some(key.clone()),
+                category: Some(tag_category_label(key)),
             });
         }
     }
@@ -1845,8 +1866,8 @@ mod tests {
         tags.insert("tag:女仆".to_string(), vec!["女仆".to_string(), "".to_string()]);
         tags.insert("category".to_string(), vec!["Manga".to_string()]);
         let drafts = tag_drafts(&tags);
-        assert!(drafts.iter().any(|d| d.name == "女仆" && d.category.as_deref() == Some("tag:女仆")));
-        assert!(drafts.iter().any(|d| d.name == "Manga" && d.category.as_deref() == Some("category")));
+        assert!(drafts.iter().any(|d| d.name == "女仆" && d.category.as_deref() == Some("tag")));
+        assert!(drafts.iter().any(|d| d.name == "Manga" && d.category.as_deref() == Some("分类")));
         assert!(drafts.iter().any(|d| d.name == "D2下载" && d.category.as_deref() == Some("来源")));
     }
 }

@@ -78,6 +78,8 @@ const READER_KEY_HINTS: ShortcutAction[] = [
 interface ReaderProps {
   card: ArchiveCardData;
   onClose: () => void;
+  /** 1.3.4：鼠标侧键/系统后退——画廊标签里应回主页并展示详情，而不是普通关闭。 */
+  onSideBack?: () => void;
   onNotify: (message: string, kind?: "info" | "success" | "error") => void;
   onProgress?: (archiveId: number, lastPage: number) => void;
   /**
@@ -257,6 +259,7 @@ const ReaderThumb = memo(ReaderThumbView);
 export default function Reader({
   card,
   onClose,
+  onSideBack,
   onNotify,
   onProgress,
   onSwitchArchive,
@@ -431,14 +434,14 @@ export default function Reader({
   // 事件由 LibraryView 的侧键处理器派发，避免两边抢同一个 mouseup。
   useEffect(() => {
     const exitImmersive = () => setImmersive(false);
-    const closeReader = () => onClose();
+    const closeReader = () => (onSideBack ?? onClose)();
     window.addEventListener("huaxia:exit-immersive", exitImmersive);
     window.addEventListener("huaxia:close-reader", closeReader);
     return () => {
       window.removeEventListener("huaxia:exit-immersive", exitImmersive);
       window.removeEventListener("huaxia:close-reader", closeReader);
     };
-  }, [onClose]);
+  }, [onClose, onSideBack]);
   /** 当前本每页的动画元数据（帧数/总时长），按页号缓存。播放模式用它决定动图页停留多久。 */
   const [animMetas, setAnimMetas] = useState<Record<number, AnimMeta>>({});
   /** 收藏到散图夹的弹层与目标区（null = 关闭）。 */

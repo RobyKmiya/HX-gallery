@@ -1570,7 +1570,21 @@ export default function WorkspaceTabs({
                 contentVisibility: activeId === tab.id ? "visible" : "hidden",
               }}
             >
-              <GalleryTab archiveId={tab.archiveId ?? 0} onClose={() => closeTab(tab.id)} />
+              <GalleryTab
+                archiveId={tab.archiveId ?? 0}
+                onClose={() => closeTab(tab.id)}
+                onBack={() => {
+                  const archiveId = tab.archiveId ?? 0;
+                  closeTab(tab.id);
+                  setActiveId("home");
+                  // 等主页可见后再弹详情，避免 LibraryView 还没切回来就丢事件。
+                  window.setTimeout(() => {
+                    window.dispatchEvent(
+                      new CustomEvent("huaxia:open-detail", { detail: archiveId }),
+                    );
+                  }, 60);
+                }}
+              />
             </div>
           ))}
         {/* 1.3.3：影匣视频库（同源只读，媒体文件不复制）。 */}

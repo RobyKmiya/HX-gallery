@@ -2199,6 +2199,28 @@ export default function LibraryView({
     return () => window.removeEventListener("huaxia:refresh-library", onRefresh);
   }, [refreshLibrary]);
 
+  // 1.3.4：阅读器侧键返回 → 回主页并直接打开这本的详情（方便评分）。
+  useEffect(() => {
+    const onOpenDetail = (event: Event) => {
+      const archiveId = Number((event as CustomEvent<number>).detail);
+      if (!archiveId) return;
+      const hit = items.find((item) => item.id === archiveId);
+      if (hit) {
+        setSelected(hit);
+        return;
+      }
+      void api
+        .queryArchives({ archiveIds: [archiveId], pageSize: 1 })
+        .then((page) => {
+          const card = page.items.find((item) => item.id === archiveId) ?? page.items[0];
+          if (card) setSelected(card);
+        })
+        .catch(() => {});
+    };
+    window.addEventListener("huaxia:open-detail", onOpenDetail);
+    return () => window.removeEventListener("huaxia:open-detail", onOpenDetail);
+  }, [items]);
+
   // 管理员 2026-11-27：每次进主界面检测一次新画廊——轻量扫描目录，
   // 只在真的 added>0 时刷新列表并提示，没新增就零打扰（资源消耗低）。
   const autoScannedRef = useRef(false);

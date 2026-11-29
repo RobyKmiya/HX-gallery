@@ -886,6 +886,30 @@ pub async fn net_dl_preview(app: AppHandle, url: String) -> Result<NetDlStatus, 
     if url.contains("nhentai.net") {
         return preview_nhentai(&app, &url);
     }
+    // 1.3.4：18comic 走移动 API 的源数据（标题/作者/作品/角色/标签），
+    // 通用 HTML 解析拿不到作者，也不再靠 /tag/ 链接硬抠。
+    if url.contains("18comic") || url.contains("jmcomic") || url.contains("comic18") {
+        if let Some(aid) = jm_aid_from_url(&url) {
+            if let Ok(album) = crate::jm_api::fetch_album(&app, aid) {
+                let total: usize = album.chapters.iter().map(|chapter| chapter.pages.len()).sum();
+                return Ok(NetDlStatus {
+                    running: false,
+                    finished: false,
+                    error: String::new(),
+                    stage: format!("已解析：{} 章 / {total} 页", album.chapters.len()),
+                    done: 0,
+                    total,
+                    pack_done: 0,
+                    pack_total: 0,
+                    title: album.title,
+                    tags: album.tags,
+                    path: String::new(),
+                    cover: String::new(),
+                    site: "18comic".to_string(),
+                });
+            }
+        }
+    }
     let html = fetch_text(&app, &url)?;
     let title = parse_title(&html);
     let tags = parse_tags(&html);

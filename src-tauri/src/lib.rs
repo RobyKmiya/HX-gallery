@@ -118,9 +118,27 @@ impl AppState {
     }
 
     fn lock(&self) -> Result<MutexGuard<'_, AppInner>, String> {
-        self.inner
-            .lock()
-            .map_err(|_| "应用状态已损坏，请重启应用".to_string())
+        // 1.3.4：外接盘掉盘时，SQLite 的读会把库锁持有到系统 I/O 超时（几十秒），
+        // 其它命令全部跟着排队 → 界面看起来卡死/白屏。这里改成最多等 2 秒：
+        // 拿不到锁就立刻返回明确错误，UI 显示错误横幅而不是永远转圈。
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        loop {
+            match self.inner.try_lock() {
+                Ok(guard) => return Ok(guard),
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    if std::time::Instant::now() >= deadline {
+                        return Err(
+                            "库没有响应：外接盘可能已断开或正忙。请检查磁盘后点重试。"
+                                .to_string(),
+                        );
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                Err(std::sync::TryLockError::Poisoned(_)) => {
+                    return Err("应用状态已损坏，请重启应用".to_string());
+                }
+            }
+        }
     }
 }
 

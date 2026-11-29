@@ -423,6 +423,20 @@ pub fn fetch_album(app: &tauri::AppHandle, aid: u64) -> Result<JmAlbumData, Stri
         if name.is_empty() { alt } else { name }
     };
     let mut tags: Vec<(String, String)> = Vec::new();
+    // 1.3.4 修复：作者/作品/角色是 API 的独立数组，旧实现只读 tags，
+    // 导致「下载后没有作者 tag」（管理员 2026-11-29 实测 256433）。
+    // 统一并进标签，命名空间用中文，入库分类才不会是一串英文 key。
+    for (field, label) in [("author", "作者"), ("works", "作品"), ("actors", "角色")] {
+        if let Some(list) = album.get(field).and_then(|v| v.as_array()) {
+            for value in list {
+                let Some(value) = value.as_str() else { continue };
+                let value = value.trim();
+                if !value.is_empty() && !tags.iter().any(|(_, existing)| existing == value) {
+                    tags.push((label.to_string(), value.to_string()));
+                }
+            }
+        }
+    }
     if let Some(list) = album.get("tags").and_then(|v| v.as_array()) {
         for tag in list {
             let Some(tag) = tag.as_str() else { continue };

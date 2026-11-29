@@ -20,9 +20,12 @@ import DetailDrawer from "./DetailDrawer";
 export default function GalleryTab({
   archiveId,
   onClose,
+  onBack,
 }: {
   archiveId: number;
   onClose: () => void;
+  /** 鼠标侧键返回：回主页 + 展示详情（与普通关闭区分开）。 */
+  onBack?: () => void;
 }) {
   const [card, setCard] = useState<ArchiveCardData | null>(null);
   const [collections, setCollections] = useState<Collection[]>([]);
@@ -85,6 +88,7 @@ export default function GalleryTab({
       <Reader
         card={card}
         onClose={onClose}
+        onSideBack={onBack}
         onNotify={notify}
         enterMode="normal"
         onOpenDetail={() => setDetailOpen(true)}
