@@ -20,7 +20,6 @@ import { api } from "../api";
 import type { LibraryState, NavIntent } from "../types";
 import LibraryView from "./LibraryView";
 import NewTab from "./NewTab";
-import TabBookmarkBar from "./TabBookmarkBar";
 import GalleryTab from "./GalleryTab";
 import {
   DEFAULT_TAB_GROUPS,
@@ -1227,14 +1226,6 @@ export default function WorkspaceTabs({
           ))}
         </div>
       </div>
-      {/* M6：新页上的收藏夹栏（React 侧）。新页没有引擎 webview，1.2.23 的
-          引擎书签栏在它上面永远不出现——书签栏默认「只在新页展示」就落空了。
-          网页场景由引擎工具栏的书签栏负责（仅常驻模式）。 */}
-      {(() => {
-        const active = tabs.find((tab) => tab.id === activeId);
-        if (!active || active.kind !== "browser" || active.url) return null;
-        return <TabBookmarkBar onBrowse={(url) => setTabUrl(active.id, url)} />;
-      })()}
       <div style={{ position: "relative", flex: "1 1 auto", minHeight: 0, overflow: "hidden" }}>
         {/* 非浏览器标签共用一份 LibraryView：切标签只换 activeKind，状态不丢。 */}
         <div

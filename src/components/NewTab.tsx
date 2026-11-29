@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import type { Collection, NavIntent, WallpaperLockConfig } from "../types";
 import { wallpaperPreviewUrl } from "../wallpapers";
+import TabBookmarkBar from "./TabBookmarkBar";
 import {
   bookmarkIcon,
   loadBookmarkStore,
@@ -152,6 +153,9 @@ export default function NewTab({ libraryName, onNavigate, onOpenTab, onBrowse }:
   return (
     <div className="new-tab-wrap">
       <NewTabToolbar onBrowse={onBrowse} />
+      {/* M6：收藏夹栏统一到「导航在上、收藏在下」（与引擎侧一致，管理员 2026-11-29）。
+          放 NewTabToolbar 之后而不是外层标签条下面，就是为了让两边顺序完全相同。 */}
+      <TabBookmarkBar onBrowse={onBrowse} />
       <div className="new-tab">
         {/* 壁纸单独一层、不跟着滚动：以前 background-image 挂在这个 overflow 容器上，
             滚动时每帧都要重绘整张放大图，新页滑动明显掉帧（管理员 2026-11-27）。 */}

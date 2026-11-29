@@ -1012,8 +1012,8 @@ fn preview_nhentai(app: &AppHandle, url: &str) -> Result<NetDlStatus, String> {
 
 /// 开始下载整本并入库（多任务版：每项有自己的 task_id，可独立启停）。
 /// 前端传 task_id（uuid）；同一 id 重复调用会先取消旧任务。
-#[tauri::command]
-pub async fn net_dl_start_task(app: AppHandle, task_id: String, url: String) -> Result<(), String> {
+/// M6+ 一键下载（引擎悬浮按钮）与本任务启动共用的核心：注册任务 + 起线程。
+pub fn start_task_core(app: &AppHandle, task_id: &str, url: &str) -> Result<(), String> {
     let task = Arc::new(DownloadTask::new());
     {
         let mut guard = match TASKS.lock() {
@@ -1022,7 +1022,7 @@ pub async fn net_dl_start_task(app: AppHandle, task_id: String, url: String) -> 
         };
         let map = guard.get_or_insert_with(HashMap::new);
         // 同 id 已存在：先取消旧的（防重复下载）。
-        if let Some(old) = map.get(&task_id) {
+        if let Some(old) = map.get(task_id) {
             old.cancel();
         }
         if let Ok(mut status) = task.status.lock() {
@@ -1032,11 +1032,12 @@ pub async fn net_dl_start_task(app: AppHandle, task_id: String, url: String) -> 
                 ..Default::default()
             };
         }
-        map.insert(task_id.clone(), task.clone());
+        map.insert(task_id.to_string(), task.clone());
     }
 
     let handle = app.clone();
     let task_for_thread = task.clone();
+    let url_owned = url.to_string();
     std::thread::spawn(move || {
         // 绑定当前线程的任务身份：之后所有 set_status / cookie_for / fetch_file
         // 都自动认领这一项，不用改几百处调用签名。
@@ -1044,7 +1045,7 @@ pub async fn net_dl_start_task(app: AppHandle, task_id: String, url: String) -> 
         // 真实下载用时：从任务线程启动算到打包入库完成（管理员 2026-11-27：
         // 以前显示的「用时 0.1s」其实是后面的入库耗时，不是下载用时）。
         let started = std::time::Instant::now();
-        let result = run_download(&handle, &url);
+        let result = run_download(&handle, &url_owned);
         match result {
             Ok(path) => set_status(|s| {
                 s.running = false;
@@ -1080,6 +1081,28 @@ pub async fn net_dl_start_task(app: AppHandle, task_id: String, url: String) -> 
 #[tauri::command]
 pub async fn net_dl_start(app: AppHandle, url: String) -> Result<(), String> {
     net_dl_start_task(app, "__legacy__".to_string(), url).await
+}
+
+/// 开始下载整本并入库（多任务版：每项有自己的 task_id，可独立启停）。
+/// 前端传 task_id（uuid）；同一 id 重复调用会先取消旧任务。
+#[tauri::command]
+pub async fn net_dl_start_task(app: AppHandle, task_id: String, url: String) -> Result<(), String> {
+    start_task_core(&app, &task_id, &url)
+}
+
+/// M6+ 一键下载（引擎悬浮按钮）：完全走本机链接下载管线
+/// （解析作品页 → 并发下原图 → zip 打包 → 备注带标签 → 入库），
+/// 只是任务 id 由引擎侧生成（quick-<ts>），进度在「链接下载」标签里可见。
+pub fn quick_download_start(app: &AppHandle, url: &str) -> Result<String, String> {
+    let task_id = format!(
+        "quick-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0)
+    );
+    start_task_core(app, &task_id, url)?;
+    Ok(task_id)
 }
 
 fn run_download(app: &AppHandle, url: &str) -> Result<String, String> {

@@ -38,6 +38,7 @@
     $("picker").checked = s.picker !== false;
     $("saveAskDir").checked = s.saveAskDir === true;
     $("bookmarkBarAlways").checked = s.bookmarkBarAlways === true;
+    $("quickDownloadBtn").checked = s.quickDownloadBtn !== false;
     $("saveDir").value = s.saveDir || "";
   }
 
@@ -133,7 +134,8 @@
         saveDir: $("saveDir").value.trim(),
         picker: $("picker").checked,
         adblock: $("adblock").checked,
-        bookmarkBarAlways: $("bookmarkBarAlways").checked
+        bookmarkBarAlways: $("bookmarkBarAlways").checked,
+        quickDownloadBtn: $("quickDownloadBtn").checked
       }
     });
     // 引擎没回话就别永远转：4 秒后放开按钮。

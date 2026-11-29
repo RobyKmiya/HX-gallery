@@ -33,6 +33,9 @@ export default function TabBookmarkBar({ onBrowse }: TabBookmarkBarProps) {
     | null
   >(null);
   const [edit, setEdit] = useState<BookmarkItem | null>(null);
+  /** M6 收官：管理面板（全列表分组管理）+ 其搜索词。 */
+  const [manager, setManager] = useState(false);
+  const [managerQuery, setManagerQuery] = useState("");
 
   const reload = () => {
     void loadBookmarkStore().then(setStore).catch(() => {});
@@ -215,8 +218,150 @@ export default function TabBookmarkBar({ onBrowse }: TabBookmarkBarProps) {
                 })();
               }}
             />
+            <MenuAct label="管理收藏…" onClick={() => { setMenu(null); setManager(true); }} />
             <MenuAct label="导入收藏（Edge 导出的 HTML）…" onClick={() => { setMenu(null); pickImport(); }} />
             <MenuAct label="导出收藏（Edge 兼容 HTML）" onClick={() => { setMenu(null); exportHtml(); }} />
+          </div>
+        );
+      })()
+    : null;
+
+  // ---- 收藏管理面板（Edge 图5）：全列表分组管理 / 搜索 / 清理重复 / 导入导出 ----
+  const managerPanel = manager
+    ? (() => {
+        const groups: { key: string; name: string; items: BookmarkItem[] }[] = [
+          { key: "", name: "收藏夹栏（根）", items: [] },
+          ...folders.map((f) => ({ key: f.id, name: f.name, items: [] })),
+        ];
+        const query = managerQuery.trim().toLowerCase();
+        for (const item of store.items || []) {
+          const group = groups.find((g) => g.key === (item.folder_id || ""));
+          if (!group) continue;
+          if (
+            query &&
+            !item.title.toLowerCase().includes(query) &&
+            !item.url.toLowerCase().includes(query)
+          ) {
+            continue;
+          }
+          group.items.push(item);
+        }
+        // 按 URL 找重复（同 URL 只留最新一条）
+        const dupIds = new Set<string>();
+        const seen = new Map<string, string>();
+        for (const item of [...(store.items || [])].sort((a, b) => b.ts - a.ts)) {
+          if (seen.has(item.url)) dupIds.add(item.id);
+          else seen.set(item.url, item.id);
+        }
+        const rowStyle: React.CSSProperties = {
+          display: "flex", alignItems: "center", gap: 8,
+          padding: "6px 10px", borderRadius: 7, cursor: "default",
+        };
+        const actBtn: React.CSSProperties = {
+          flex: "0 0 auto", width: 24, height: 24, borderRadius: 6,
+          border: "1px solid var(--border, #2c2c34)", background: "transparent",
+          color: "var(--text-dim, #9a9aa4)", cursor: "pointer", fontSize: 12,
+        };
+        return (
+          <div
+            style={{ position: "fixed", inset: 0, zIndex: 96, background: "rgba(0,0,0,.55)" }}
+            onMouseDown={(e) => { if (e.target === e.currentTarget) setManager(false); }}
+          >
+            <div
+              style={{
+                position: "absolute", left: "50%", top: "50%", transform: "translate(-50%,-50%)",
+                width: "min(720px, 92vw)", maxHeight: "84vh", display: "flex", flexDirection: "column",
+                borderRadius: 14, border: "1px solid var(--border, #2c2c34)",
+                background: "var(--bg-elev, #1c1c22)", boxShadow: "0 24px 60px rgba(0,0,0,.65)",
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "12px 16px 8px" }}>
+                <strong style={{ fontSize: 14, color: "var(--text,#e8e8ee)" }}>管理收藏</strong>
+                <span style={{ color: "var(--text-dim,#9a9aa4)", fontSize: 11.5 }}>
+                  共 {(store.items || []).length} 条 · {folders.length} 个文件夹
+                </span>
+                <input
+                  value={managerQuery}
+                  onChange={(e) => setManagerQuery(e.target.value)}
+                  placeholder="搜索标题或网址…"
+                  style={{ ...editInput, flex: 1, marginLeft: "auto" }}
+                />
+                {dupIds.size > 0 && (
+                  <button
+                    type="button"
+                    title={`按网址去重：保留每组最新一条，删除其余 ${dupIds.size} 条`}
+                    onClick={() => {
+                      void (async () => {
+                        const { api } = await import("../api");
+                        for (const id of dupIds) {
+                          await api.browserBookmarkRemove(id).catch(() => {});
+                        }
+                        reload();
+                      })();
+                    }}
+                    style={actBtn}
+                  >
+                    清{dupIds.size}
+                  </button>
+                )}
+                <button type="button" onClick={pickImport} style={actBtn} title="导入 Edge 收藏 HTML">⤓</button>
+                <button type="button" onClick={exportHtml} style={actBtn} title="导出 Edge 兼容 HTML">⤒</button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void (async () => {
+                      const { api } = await import("../api");
+                      const name = window.prompt("文件夹名称：");
+                      if (name && name.trim()) {
+                        await api.browserBookmarkAddFolder(name.trim()).catch(() => {});
+                        reload();
+                      }
+                    })();
+                  }}
+                  style={actBtn}
+                  title="新建文件夹"
+                >
+                  ＋
+                </button>
+                <button type="button" onClick={() => setManager(false)} style={{ ...actBtn, width: 28 }} title="关闭">
+                  ✕
+                </button>
+              </div>
+              <div style={{ flex: 1, overflowY: "auto", padding: "4px 12px 14px" }}>
+                {groups.map((group) => (
+                  <div key={group.key || "__root"}>
+                    <div style={{ margin: "12px 0 4px", color: "var(--text-dim,#9a9aa4)", fontSize: 11.5, fontWeight: 600 }}>
+                      📁 {group.name} · {group.items.length} 条
+                    </div>
+                    {group.items.length === 0 ? (
+                      <div style={{ padding: "4px 10px", color: "var(--text-dim,#9a9aa4)", fontSize: 11.5 }}>（空）</div>
+                    ) : (
+                      group.items.map((item) => (
+                        <div key={item.id} style={{ ...rowStyle, background: dupIds.has(item.id) ? "rgba(255,107,107,.08)" : "transparent" }}>
+                          <img src={bookmarkIcon(item.icon, item.url)} alt="" style={{ width: 16, height: 16, borderRadius: 3, flex: "0 0 auto" }} />
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div style={{ color: "var(--text,#e8e8ee)", fontSize: 12.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                              {item.title || item.url}
+                            </div>
+                            <div style={{ color: "var(--text-dim,#9a9aa4)", fontSize: 10.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                              {item.url}
+                            </div>
+                          </div>
+                          <button type="button" style={actBtn} title="打开" onClick={() => { setManager(false); open(item); }}>↗</button>
+                          <button type="button" style={actBtn} title="编辑" onClick={() => { setEdit(item); }}>✎</button>
+                          <button type="button" style={actBtn} title="删除" onClick={() => { void removeBookmarkById(item.id).then(reload); }}>🗑</button>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                ))}
+                {(store.items || []).length === 0 && (
+                  <div style={{ padding: 24, color: "var(--text-dim,#9a9aa4)", textAlign: "center" }}>
+                    还没有任何收藏
+                  </div>
+                )}
+              </div>
+            </div>
           </div>
         );
       })()
@@ -239,7 +384,7 @@ export default function TabBookmarkBar({ onBrowse }: TabBookmarkBarProps) {
         };
         return (
           <div
-            style={{ position: "fixed", inset: 0, zIndex: 95, background: "rgba(0,0,0,.45)" }}
+            style={{ position: "fixed", inset: 0, zIndex: 100, background: "rgba(0,0,0,.45)" }}
             onMouseDown={(e) => {
               if (e.target === e.currentTarget) setEdit(null);
             }}
@@ -326,6 +471,7 @@ export default function TabBookmarkBar({ onBrowse }: TabBookmarkBarProps) {
       )}
       {pop}
       {editPanel}
+      {managerPanel}
     </div>
   );
 }

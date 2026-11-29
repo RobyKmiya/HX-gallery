@@ -105,6 +105,14 @@ pub struct BrowserSettings {
     /// settings.json 是唯一真源，旧文件没有该字段时按 false（仅新页）。
     #[serde(default)]
     pub bookmark_bar_always: bool,
+    /// M6+：已适配站点页面的「一键下载」悬浮按钮（右下角织机圆点上方）。
+    /// 默认开。
+    #[serde(default = "default_true")]
+    pub quick_download_btn: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for BrowserSettings {
@@ -122,6 +130,7 @@ impl Default for BrowserSettings {
             picker: true,
             adblock: true,
             bookmark_bar_always: false,
+            quick_download_btn: true,
         }
     }
 }
@@ -2568,6 +2577,60 @@ const CONTENT_SHORTCUTS_SCRIPT: &str = r###"
   })();
   // 默认开；引擎在每次「加载完成」和「保存设置」后写入真实开关值。
   if (window.__xkShortcuts === undefined) window.__xkShortcuts = true;
+
+  // ------------------------------------------------------------------
+  // M6+：「一键下载」悬浮按钮（管理员 2026-11-29）。
+  // · 只在已适配站点（supported_site 同名单）显示
+  // · 位置：右下角织机圆点（⊘）上方——「跟随漫画织机按钮，在其上方一些」
+  // · 形式：圆形橙色背景板 + 白色向下箭头
+  // · 点击 → __xkReqQ {action:"quick-download", url} → 本机链接下载管线
+  //   （解析作品页 → 并发下原图 → zip 打包 → 备注带 tag 入库）
+  // · 显隐由设置控制（quick_download_btn），引擎保存设置时 eval __hxQuickDlSet
+  // ------------------------------------------------------------------
+  (function () {
+    if (window.__hxQuickDlBtn) return;
+    window.__hxQuickDlBtn = true;
+    if (window.__hxQuickDl === undefined) window.__hxQuickDl = true;
+    // 与 d2.rs supported_site() 保持同一份名单
+    var QUICK_HOSTS = /(^|\\.)(exhentai\\.org|e-hentai\\.org|nhentai\\.[a-z]+|18comic\\.[a-z]+|jmcomic\\.[a-z]+|comic18\\.[a-z]+|wnacg\\.[a-z]+|wn\\d{2}\\.[a-z]+)$/i;
+    var host = location.hostname.replace(/^www\\./, "");
+    if (!QUICK_HOSTS.test(host)) return;
+    var btn = document.createElement("button");
+    btn.setAttribute("style",
+      "position:fixed;right:22px;bottom:70px;z-index:2147483646;" +
+      "width:46px;height:46px;border-radius:50%;border:none;" +
+      "background:linear-gradient(180deg,#f5a623,#e8890c);color:#fff;" +
+      "font-size:20px;line-height:1;cursor:pointer;" +
+      "box-shadow:0 6px 18px rgba(0,0,0,.5);transition:transform .12s ease;" +
+      "display:" + (window.__hxQuickDl ? "block" : "none") + ";");
+    btn.title = "一键下载本作品（解析 → 下载 → 打包 → 带 tag 入库）";
+    btn.textContent = "↓";
+    btn.addEventListener("mouseenter", function () { btn.style.transform = "scale(1.1)"; });
+    btn.addEventListener("mouseleave", function () { btn.style.transform = ""; });
+    btn.addEventListener("click", function () {
+      (window.__xkReqQ = window.__xkReqQ || []).push({
+        action: "quick-download",
+        url: location.href,
+      });
+      try {
+        var tip = document.createElement("div");
+        tip.textContent = "✓ 已发送一键下载（进度见「链接下载」标签）";
+        tip.setAttribute("style",
+          "position:fixed;right:22px;bottom:124px;z-index:2147483646;" +
+          "background:rgba(24,26,32,.94);color:#dfe3ea;padding:7px 14px;" +
+          "border-radius:8px;font:12.5px 'Segoe UI','Microsoft YaHei UI',sans-serif;" +
+          "box-shadow:0 6px 18px rgba(0,0,0,.4);pointer-events:none;");
+        document.body.appendChild(tip);
+        setTimeout(function () { tip.remove(); }, 2400);
+      } catch (e) {}
+    });
+    document.body.appendChild(btn);
+    // 设置开关（引擎保存设置时调用）
+    window.__hxQuickDlSet = function (enabled) {
+      window.__hxQuickDl = enabled !== false;
+      btn.style.display = window.__hxQuickDl ? "block" : "none";
+    };
+  })();
   function push(action, extra) {
     var item = { action: action };
     if (extra) for (var k in extra) item[k] = extra[k];
@@ -3382,8 +3445,9 @@ else if(window.__xkTip)window.__xkTip('这个页面没有元素屏蔽（脚本�
             // 快捷键 / 圆点开关要立刻作用到已经打开的标签（它们早就注入完脚本了）。
             if let Some(views) = tab_webviews(label) {
                 for view in views {
+                    let quick = settings.quick_download_btn;
                     let _ = view.eval(&format!(
-                        "window.__xkShortcuts = {shortcuts}; window.__hxSetPicker && window.__hxSetPicker({picker});"
+                        "window.__xkShortcuts = {shortcuts}; window.__hxSetPicker && window.__hxSetPicker({picker}); window.__hxQuickDlSet && window.__hxQuickDlSet({quick});"
                     ));
                 }
             }
@@ -3503,6 +3567,29 @@ else if(window.__xkTip)window.__xkTip('这个页面没有元素屏蔽（脚本�
                         "window.__xkToast && window.__xkToast({}, 'bad');",
                         serde_json::to_string(&format!("导入失败：{error}"))
                             .unwrap_or_else(|_| "\"导入失败\"".to_string())
+                    ));
+                }
+            }
+            Ok(())
+        }
+        // M6+ 一键下载：已适配站点悬浮按钮 → 完全走本机链接下载管线
+        // （解析→并发下原图→打包→备注带 tag 入库），进度在「链接下载」标签可见。
+        "quick-download" => {
+            let url = arg.trim().to_string();
+            if url.trim().is_empty() || !url.starts_with("http") {
+                return Ok(());
+            }
+            match crate::netdl::quick_download_start(app, &url) {
+                Ok(_) => {
+                    let _ = toolbar.eval(
+                        "window.__xkToast && window.__xkToast('已开始一键下载（进度见链接下载标签）', 'ok');",
+                    );
+                }
+                Err(error) => {
+                    let _ = toolbar.eval(&format!(
+                        "window.__xkToast && window.__xkToast({}, 'bad');",
+                        serde_json::to_string(&format!("一键下载启动失败：{error}"))
+                            .unwrap_or_else(|_| "\"启动失败\"".to_string())
                     ));
                 }
             }
