@@ -1846,6 +1846,17 @@ const archiveEpochRef = useRef(0);
       hint: "Ctrl+1~9",
       onClick: toggleSlideshow,
     },
+    // 1.3.2（借鉴 VLC 的播放速度控制）：幻灯间隔就地加减，不用记快捷键。
+    {
+      label: "幻灯加快（-1s）",
+      onClick: () => setSlideSeconds((value) => Math.max(1, value - 1)),
+      disabled: slideSeconds <= 1,
+    },
+    {
+      label: "幻灯减慢（+1s）",
+      onClick: () => setSlideSeconds((value) => Math.min(30, value + 1)),
+      disabled: slideSeconds >= 30,
+    },
     { label: spread ? "关闭双页" : "双页", hint: "D", dividerBefore: true, onClick: toggleSpread },
     {
       label: immersive ? "退出沉浸模式" : "沉浸模式",

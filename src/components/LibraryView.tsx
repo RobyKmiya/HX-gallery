@@ -2192,6 +2192,13 @@ export default function LibraryView({
     await onLibraryChanged();
   }, [loadTags, loadCollections, loadPage, onLibraryChanged]);
 
+  // 1.3.2：外壳右键「刷新库列表」事件（所有页面右键都要有指向）。
+  useEffect(() => {
+    const onRefresh = () => void refreshLibrary();
+    window.addEventListener("huaxia:refresh-library", onRefresh);
+    return () => window.removeEventListener("huaxia:refresh-library", onRefresh);
+  }, [refreshLibrary]);
+
   // 管理员 2026-11-27：每次进主界面检测一次新画廊——轻量扫描目录，
   // 只在真的 added>0 时刷新列表并提示，没新增就零打扰（资源消耗低）。
   const autoScannedRef = useRef(false);

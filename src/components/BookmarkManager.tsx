@@ -9,6 +9,7 @@
  *   关闭时再 `d2EmbedShow(label,true)` 恢复。
  */
 import { useEffect, useState } from "react";
+import ContextMenu, { SEP, item as menuItem } from "./ContextMenu";
 import {
   bookmarkIcon,
   loadBookmarkStore,
@@ -30,6 +31,8 @@ export default function BookmarkManager({ focusFolderId, onOpen, onClose }: Book
   const [store, setStore] = useState<BookmarkStore>({ version: 2, folders: [], items: [] });
   const [query, setQuery] = useState("");
   const [edit, setEdit] = useState<BookmarkItem | null>(null);
+  /** 1.3.2：行右键菜单。 */
+  const [ctx, setCtx] = useState<{ x: number; y: number; item: BookmarkItem } | null>(null);
 
   const reload = () => {
     void loadBookmarkStore().then(setStore).catch(() => {});
@@ -295,6 +298,11 @@ export default function BookmarkManager({ focusFolderId, onOpen, onClose }: Book
                 group.items.map((item) => (
                   <div
                     key={item.id}
+                    onContextMenu={(event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      setCtx({ x: event.clientX, y: event.clientY, item });
+                    }}
                     style={{
                       ...rowStyle,
                       background: dupIds.has(item.id) ? "rgba(255,107,107,.08)" : "transparent",
@@ -409,6 +417,27 @@ export default function BookmarkManager({ focusFolderId, onOpen, onClose }: Book
           </div>
         </div>
       )}
+      {ctx ? (
+        <ContextMenu
+          x={ctx.x}
+          y={ctx.y}
+          entries={[
+            menuItem("打开", () => {
+              if (onOpen) onOpen(ctx.item.url);
+              onClose();
+            }, { disabled: !onOpen }),
+            menuItem("复制链接地址", () => {
+              void navigator.clipboard?.writeText(ctx.item.url).catch(() => {});
+            }),
+            SEP,
+            menuItem("编辑…", () => setEdit(ctx.item)),
+            menuItem("删除", () => {
+              void removeBookmarkById(ctx.item.id).then(reload);
+            }, { danger: true }),
+          ]}
+          onClose={() => setCtx(null)}
+        />
+      ) : null}
     </div>
   );
 }

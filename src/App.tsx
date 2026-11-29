@@ -103,16 +103,22 @@ export default function App() {
   // 关掉 WebView2 的原生右键菜单（返回/刷新/另存为/打印/检查）。
   // 网页内容由内嵌的原生引擎自己管，这里只管 React 外壳；输入框保留原生菜单，
   // 否则输入网址时没法复制粘贴。
+  // 1.3.2：所有页面右键都要有指向——没人接的空白区派发统一外壳菜单
+  //（WorkspaceTabs 渲染），页面自己的右键菜单已 preventDefault 的不会再重复弹。
   useEffect(() => {
     const onContextMenu = (event: MouseEvent) => {
       const target = event.target as HTMLElement | null;
-      if (target?.closest("input, textarea, [contenteditable='true']")) return;
+      if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
+      if (event.defaultPrevented) return;
       event.preventDefault();
+      window.dispatchEvent(
+        new CustomEvent("huaxia:shell-context", {
+          detail: { x: event.clientX, y: event.clientY },
+        }),
+      );
     };
-    // 捕获阶段：WebView2 判断「要不要弹原生菜单」看的是事件的 defaultPrevented，
-    // 放在冒泡阶段容易被 React 的委托处理晚一步，捕获阶段最稳。
-    document.addEventListener("contextmenu", onContextMenu, true);
-    return () => document.removeEventListener("contextmenu", onContextMenu, true);
+    document.addEventListener("contextmenu", onContextMenu, false);
+    return () => document.removeEventListener("contextmenu", onContextMenu, false);
   }, []);
 
   // 1.3.0：主题色真源 settings.json → React 侧 CSS 变量（引擎 webview 由 Rust

@@ -50,6 +50,9 @@ pub struct NetDlStatus {
     pub path: String,
     /// 1.3.0：作品第一张缩略图 URL（下载卡片默认预览；可关）。
     pub cover: String,
+    /// 1.3.2 M7-A：归一化来源（exhentai / nhentai / 18comic / wnacg），
+    /// 统一意图模型的站点字段，前端据此显示来源与分类建议。
+    pub site: String,
 }
 
 /// 一个下载任务：进度 + 各自的取消/暂停标志 + 在途 curl 子进程。
@@ -913,7 +916,30 @@ pub async fn net_dl_preview(app: AppHandle, url: String) -> Result<NetDlStatus, 
         tags: flat,
         path: String::new(),
         cover: parse_cover(&html, &url),
+        site: site_of_url(&url),
     })
+}
+
+/// 1.3.2 M7-A：URL → 归一化站点名。非适配站点返回空串。
+fn site_of_url(url: &str) -> String {
+    let host = url
+        .split("://")
+        .nth(1)
+        .and_then(|rest| rest.split('/').next())
+        .unwrap_or("")
+        .trim_start_matches("www.")
+        .to_lowercase();
+    if host.contains("exhentai") || host.contains("e-hentai") {
+        "exhentai".to_string()
+    } else if host.contains("nhentai") {
+        "nhentai".to_string()
+    } else if host.contains("18comic") || host.contains("jmcomic") || host.contains("comic18") {
+        "18comic".to_string()
+    } else if host.contains("wnacg") {
+        "wnacg".to_string()
+    } else {
+        String::new()
+    }
 }
 
 /// 取 nhentai v2 作品 JSON。
@@ -1011,6 +1037,7 @@ fn preview_nhentai(app: &AppHandle, url: &str) -> Result<NetDlStatus, String> {
         tags,
         path: String::new(),
         cover: nhentai_cover(&value),
+        site: "nhentai".to_string(),
     })
 }
 

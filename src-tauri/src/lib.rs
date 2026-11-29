@@ -2929,6 +2929,77 @@ async fn query_archives(
     .await
 }
 
+#[derive(serde::Serialize)]
+struct OverviewArchive {
+    id: i64,
+    title: String,
+    pages: i64,
+    bytes: i64,
+}
+
+#[derive(serde::Serialize)]
+struct LibraryOverview {
+    archives: i64,
+    pages: i64,
+    bytes: i64,
+    tags: i64,
+    collections: i64,
+    recent: Vec<OverviewArchive>,
+}
+
+/// 1.3.2 M7-B：库管理概览（总量 + 最近入库）。只读，不扫描不修改任何文件。
+#[tauri::command]
+async fn library_overview(state: State<'_, AppState>) -> Result<LibraryOverview, String> {
+    run_blocking(state, move |state| {
+        with_library(state, |library| {
+            let conn = &library.conn;
+            let count = |sql: &str| -> Result<i64, String> {
+                conn.query_row(sql, [], |row| row.get(0))
+                    .map_err(|error| format!("统计失败：{error}"))
+            };
+            let archives = count(
+                "SELECT COUNT(*) FROM archives WHERE deleted_at IS NULL AND missing = 0",
+            )?;
+            let pages = count(
+                "SELECT COALESCE(SUM(page_count),0) FROM archives WHERE deleted_at IS NULL AND missing = 0",
+            )?;
+            let bytes = count(
+                "SELECT COALESCE(SUM(file_size),0) FROM archives WHERE deleted_at IS NULL AND missing = 0",
+            )?;
+            let tags = count("SELECT COUNT(*) FROM tags")?;
+            let collections = count("SELECT COUNT(*) FROM collections")?;
+            let mut statement = conn
+                .prepare(
+                    "SELECT id, COALESCE(NULLIF(title,''), file_name), page_count, file_size \
+                     FROM archives WHERE deleted_at IS NULL AND missing = 0 \
+                     ORDER BY added_at DESC LIMIT 8",
+                )
+                .map_err(|error| format!("准备查询失败：{error}"))?;
+            let recent = statement
+                .query_map([], |row| {
+                    Ok(OverviewArchive {
+                        id: row.get(0)?,
+                        title: row.get(1)?,
+                        pages: row.get(2)?,
+                        bytes: row.get(3)?,
+                    })
+                })
+                .map_err(|error| format!("查询最近入库失败：{error}"))?
+                .filter_map(Result::ok)
+                .collect();
+            Ok(LibraryOverview {
+                archives,
+                pages,
+                bytes,
+                tags,
+                collections,
+                recent,
+            })
+        })
+    })
+    .await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {    // 单实例守卫必须在建窗口之前抢：抢不到说明已有实例在跑，
     // 这时去唤醒它并直接退出，避免第二个进程占住 WebView2 用户数据目录、
@@ -3262,6 +3333,7 @@ pub fn run() {    // 单实例守卫必须在建窗口之前抢：抢不到说�
             d2::d2_current_url,
             scan_library,
             query_archives,
+            library_overview,
             set_rating,
             gallery_page_list,
             gallery_page_delete,

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { api } from "../api";
 import { notifyModalOpen, notifyModalClose } from "../modalBus";
+import ContextMenu, { SEP, item as menuItem, type MenuEntry } from "./ContextMenu";
 import type { NetDlStatus } from "../types";
 import { CloseIcon, PlayIcon, PauseIcon, TrashIcon } from "./Icons";
 
@@ -38,6 +39,7 @@ const EMPTY: NetDlStatus = {
   tags: [],
   path: "",
   cover: "",
+  site: "",
 };
 
 function shortUrl(url: string): string {
@@ -94,6 +96,8 @@ export default function NetGalleryDialog({
   const [items, setItems] = useState<DownloadItem[]>([]);
   const [error, setError] = useState("");
   const [expanded, setExpanded] = useState<string | null>(null);
+  /** 1.3.2：下载项/空白区右键菜单。 */
+  const [ctx, setCtx] = useState<{ x: number; y: number; item: DownloadItem | null } | null>(null);
   /** 1.3.0：下载项缩略图预览开关（settings.json 唯一真源）。 */
   const [previewOn, setPreviewOn] = useState(false);
   const pollRef = useRef<number | null>(null);
@@ -136,6 +140,7 @@ export default function NetGalleryDialog({
                     status: {
                       ...it.status,
                       cover: info.cover || it.status.cover,
+                      site: it.status.site || info.site,
                       title: it.status.title || info.title,
                       tags: it.status.tags.length ? it.status.tags : info.tags,
                     },
@@ -358,6 +363,46 @@ export default function NetGalleryDialog({
     }
   };
 
+  /** 1.3.2：右键菜单内容——每项都指向真实动作。 */
+  const ctxEntries = (target: DownloadItem | null): MenuEntry[] => {
+    if (!target) {
+      return [
+        menuItem("一键清理已完成/失败", () => void clearFinished(), {
+          disabled: clearableCount === 0,
+        }),
+        menuItem("重试全部失败项", () => void retryAllFailed(), {
+          disabled: failedCount === 0,
+        }),
+        SEP,
+        menuItem("全部取消", () => void cancelAll(), { disabled: activeCount === 0, danger: true }),
+      ];
+    }
+    const state = itemState(target.status);
+    const rows: MenuEntry[] = [
+      menuItem("展开/收起详情", () => setExpanded(expanded === target.id ? null : target.id)),
+      menuItem("复制作品页链接", () => {
+        void navigator.clipboard?.writeText(target.url).catch(() => {});
+      }),
+      menuItem("预览解析", () => void previewOne(target), {
+        disabled: state === "running" || target.previewed,
+      }),
+    ];
+    if (state === "running" || state === "paused") {
+      rows.push(
+        menuItem(state === "paused" ? "继续下载" : "暂停下载", () => void togglePause(target)),
+        menuItem("取消这一项", () => void cancelOne(target.id), { danger: true }),
+      );
+    } else {
+      rows.push(
+        menuItem("重试这一项", () => void retryOne(target), {
+          disabled: state !== "failed" && state !== "canceled",
+        }),
+        menuItem("从列表移除", () => void removeOne(target.id), { danger: true }),
+      );
+    }
+    return rows;
+  };
+
   const cancelAll = async () => {
     for (const item of items) {
       if (item.status.running) await cancelOne(item.id);
@@ -448,7 +493,14 @@ export default function NetGalleryDialog({
           <span>下载项</span>
           <span className="net-dl-count">{items.length} 项</span>
         </div>
-        <div className="net-dl-list">
+        <div
+          className="net-dl-list"
+          onContextMenu={(event) => {
+            if ((event.target as HTMLElement).closest(".net-dl-item")) return;
+            event.preventDefault();
+            setCtx({ x: event.clientX, y: event.clientY, item: null });
+          }}
+        >
           {items.length === 0 ? (
             <div className="empty-state net-dl-empty">
               <div className="net-dl-empty-icon">⬇</div>
@@ -462,7 +514,15 @@ export default function NetGalleryDialog({
               const parsing = isParsing(item.status);
               const isOpen = expanded === item.id;
               return (
-                <div className={`net-dl-item is-${state}`} key={item.id}>
+                <div
+                  className={`net-dl-item is-${state}`}
+                  key={item.id}
+                  onContextMenu={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    setCtx({ x: event.clientX, y: event.clientY, item });
+                  }}
+                >
                   {celebratingIds.has(item.id) ? (
                     <div className="net-dl-fireworks" aria-hidden="true">
                       {Array.from({ length: 4 }, (_, burstIdx) => (
@@ -532,6 +592,16 @@ export default function NetGalleryDialog({
                           {STATE_LABEL[state]}
                         </span>
                       </div>
+                      {item.status.site ? (
+                        <div className="net-dl-item-site">
+                          <span className="net-dl-site-chip">{item.status.site}</span>
+                          {item.status.tags.some(([ns]) => ns === "language") ? (
+                            <span className="net-dl-site-hint">
+                              语言：{item.status.tags.filter(([ns]) => ns === "language").map(([, v]) => v).join(" / ")}
+                            </span>
+                          ) : null}
+                        </div>
+                      ) : null}
                       <div className="net-dl-item-url">{shortUrl(item.url)}</div>
                       <div className="net-dl-progress-row">
                         <div className={`progress-track net-dl-track${parsing ? " is-parsing" : ""}`}>
@@ -659,6 +729,14 @@ export default function NetGalleryDialog({
           </span>
         </footer>
       </div>
+      {ctx ? (
+        <ContextMenu
+          x={ctx.x}
+          y={ctx.y}
+          entries={ctxEntries(ctx.item)}
+          onClose={() => setCtx(null)}
+        />
+      ) : null}
     </div>
   );
 }

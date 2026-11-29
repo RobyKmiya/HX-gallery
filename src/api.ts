@@ -441,7 +441,16 @@ export const api = {
   browserBookmarkExport: () => invoke<string>("browser_bookmark_export"),
   /** React 侧改完收藏后，刷新所有已开引擎工具栏的书签栏。 */
   browserBookmarkRefresh: () => invoke<void>("browser_bookmark_refresh"),
-  /** 1.3.1：读某引擎激活标签的当前 URL（书签栏右键「收藏此页」用）。 */
+  /** 1.3.2 M7-B：库管理概览（总量 + 最近入库，只读）。 */
+  libraryOverview: () =>
+    invoke<{
+      archives: number;
+      pages: number;
+      bytes: number;
+      tags: number;
+      collections: number;
+      recent: { id: number; title: string; pages: number; bytes: number }[];
+    }>("library_overview"),
   browserActiveUrl: (label: string) => invoke<string>("browser_active_url", { label }),
   /** 1.3.1：在新独立窗口打开网址（书签右键「在新窗口中打开」）。 */
   d2OpenWindow: (url: string) => invoke<void>("d2_open_window", { url }),

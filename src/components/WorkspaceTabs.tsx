@@ -22,6 +22,8 @@ import LibraryView from "./LibraryView";
 import NewTab from "./NewTab";
 import BookmarkManager from "./BookmarkManager";
 import BookmarkMenu, { type BookmarkMenuCtx } from "./BookmarkMenu";
+import ContextMenu, { SEP, item as menuItem } from "./ContextMenu";
+import LibraryOverviewDialog from "./LibraryOverviewDialog";
 import GalleryTab from "./GalleryTab";
 import {
   DEFAULT_TAB_GROUPS,
@@ -766,6 +768,18 @@ export default function WorkspaceTabs({
   bmManagerRef.current = bmManager;
   const [bmCtx, setBmCtx] = useState<BookmarkMenuCtx | null>(null);
   const [bmBarVisible, setBmBarVisible] = useState(false);
+  /** 1.3.2：外壳页面空白区统一右键菜单。 */
+  const [shellMenu, setShellMenu] = useState<{ x: number; y: number } | null>(null);
+  const [overviewOpen, setOverviewOpen] = useState(false);
+  useEffect(() => {
+    const onShellContext = (event: Event) => {
+      const detail = (event as CustomEvent<{ x: number; y: number }>).detail;
+      if (!detail) return;
+      setShellMenu({ x: detail.x, y: detail.y });
+    };
+    window.addEventListener("huaxia:shell-context", onShellContext);
+    return () => window.removeEventListener("huaxia:shell-context", onShellContext);
+  }, []);
   useEffect(() => {
     let dead = false;
     let unlisten: (() => void) | null = null;
@@ -1313,6 +1327,35 @@ export default function WorkspaceTabs({
           ))}
         </div>
       </div>
+      {shellMenu ? (
+        <ContextMenu
+          x={shellMenu.x}
+          y={shellMenu.y}
+          entries={[
+            menuItem(
+              "复制选中文字",
+              () => {
+                const text = window.getSelection()?.toString() ?? "";
+                if (text) void navigator.clipboard?.writeText(text).catch(() => {});
+              },
+              { disabled: !(window.getSelection()?.toString() ?? "").trim() },
+            ),
+            SEP,
+            menuItem("回到画匣新页", () => setActiveId("home")),
+            menuItem("新建浏览器标签", () => openTab("browser")),
+            menuItem("标签中心", () => openTab("tags")),
+            menuItem("链接下载", () => openTab("net")),
+            SEP,
+            menuItem("库概览（M7-B）", () => setOverviewOpen(true)),
+            menuItem("刷新库列表", () => {
+              window.dispatchEvent(new CustomEvent("huaxia:refresh-library"));
+            }),
+            menuItem("浏览器设置", () => openTab("settings")),
+          ]}
+          onClose={() => setShellMenu(null)}
+        />
+      ) : null}
+      {overviewOpen ? <LibraryOverviewDialog onClose={() => setOverviewOpen(false)} /> : null}
       {bmCtx && (
         <BookmarkMenu
           ctx={bmCtx}
@@ -1454,6 +1497,56 @@ export default function WorkspaceTabs({
               }}
               onClick={(event) => event.stopPropagation()}
             >
+              {/* 1.3.2：Edge 式标签操作（原来只有分组/拆窗，右键「没有指向」） */}
+              {tab.kind !== "home" ? (
+                <>
+                  <button
+                    type="button"
+                    style={itemStyle}
+                    onClick={() => {
+                      closeTab(tab.id);
+                      setTabMenu(null);
+                    }}
+                  >
+                    关闭标签
+                  </button>
+                  <button
+                    type="button"
+                    style={itemStyle}
+                    onClick={() => {
+                      tabs.filter((entry) => entry.id !== tab.id && entry.id !== "home").forEach((entry) => closeTab(entry.id));
+                      setActiveId(tab.id);
+                      setTabMenu(null);
+                    }}
+                  >
+                    关闭其他标签
+                  </button>
+                  <button
+                    type="button"
+                    style={itemStyle}
+                    onClick={() => {
+                      const index = tabs.findIndex((entry) => entry.id === tab.id);
+                      tabs.slice(index + 1).filter((entry) => entry.id !== "home").forEach((entry) => closeTab(entry.id));
+                      setTabMenu(null);
+                    }}
+                  >
+                    关闭右侧标签
+                  </button>
+                </>
+              ) : null}
+              {tab.url ? (
+                <button
+                  type="button"
+                  style={itemStyle}
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(tab.url ?? "").catch(() => {});
+                    setTabMenu(null);
+                  }}
+                >
+                  复制标签页地址
+                </button>
+              ) : null}
+              <div style={{ height: 1, background: "var(--border, #2c2c34)", margin: "5px 0" }} />
               <div style={{ padding: "4px 10px 6px", fontSize: 11, color: "var(--text-dim, #9a9aa4)" }}>
                 移到分组
               </div>

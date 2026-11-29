@@ -67,7 +67,7 @@ pub const HUAXIA_NEWTAB: &str = "huaxia:newtab";
 /// 建窗口最多等这么久；超时说明 WebView2 初始化卡住，直接报错收场。
 const WINDOW_TIMEOUT: Duration = Duration::from_secs(30);
 /// 工具栏请求队列 / 状态推送的轮询间隔。
-const TOOLBAR_POLL_INTERVAL: Duration = Duration::from_millis(200);
+const TOOLBAR_POLL_INTERVAL: Duration = Duration::from_millis(260);
 
 /// 浏览器用户设置（工具栏 ⚙ 面板改，落盘 `browser/settings.json`）。
 ///
@@ -242,7 +242,7 @@ pub fn save_settings(settings: &BrowserSettings) -> Result<(), String> {
     std::fs::write(path, raw).map_err(|error| format!("写浏览器设置失败：{error}"))
 }
 /// GM 跨域 XHR 队列的轮询间隔。
-const GM_XHR_POLL_INTERVAL: Duration = Duration::from_millis(250);
+const GM_XHR_POLL_INTERVAL: Duration = Duration::from_millis(350);
 /// 存活探针的单次等待。窗口活着但页面忙时可能要等一会，别太紧。
 const ALIVE_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -285,6 +285,10 @@ struct BrowserState {
     /// 1.3.0：上次摆位的 (x,y,w,h,bar_total)。矩形没变就不碰 webview —— 800ms
     /// 兜底 sync 每轮 4×N 次 set_position/set_size 是切走标签后 CPU 居高不下的主因。
     last_rect: Option<(f64, f64, f64, f64, f64)>,
+    /// 1.3.2：书签命中缓存——push_state 原来每 260ms 读一次收藏 JSON 文件，
+    /// 多引擎多标签时是纯浪费；URL 没变就直接用上次结果。
+    bookmark_checked_url: String,
+    bookmark_hit: bool,
 }
 
 struct TabRecord {
@@ -1480,6 +1484,8 @@ fn open_hosted(
                 bar_manual: None,
                 visible: true,
                 last_rect: None,
+                bookmark_checked_url: String::new(),
+                bookmark_hit: false,
             };
             crumb("注册浏览器状态");
             register_browser(&label, state, &app_for_window);
@@ -1706,10 +1712,13 @@ fn new_tab_with(
                 )
                 .map_err(|error| format!("创建标签失败：{error}"))?;
             crumb("新标签 webview 就绪");
-            // 同上：新标签也要挂原生加速键拦截。
-            #[cfg(windows)]
-            harden_webview_keys(&webview, &label_for_tab);
-            spawn_user_agent_refresh(webview.clone());
+            // 1.3.2：保活标签永远隐藏、用户永不在上面按键，跳过加速键双保险与
+            // UA 刷新（每次建标签会起 2 个重试线程 + 多次主线程派发）。
+            if !keep_alive_for_thread {
+                #[cfg(windows)]
+                harden_webview_keys(&webview, &label_for_tab);
+                spawn_user_agent_refresh(webview.clone());
+            }
 
             let tab_url = url_for_thread.to_string();
     // 死锁修复（2026-11-24）：navigate/eval/reload/set_zoom/set_position/hide/close 这类
@@ -1779,6 +1788,9 @@ fn new_tab_with(
 /// 能直接复用；网络频繁掉线时不必反复登录。默认只开 18comic，可在 ⚙ 设置改。
 /// 只在页面加载完成回调里调用（幂等），不阻塞用户操作。
 pub fn ensure_login_keepalive(app: &AppHandle, label: &str, url: &str) {
+    // 1.3.2：延后 3 秒再建——新标签首次加载时最吃 CPU，保活标签不该在这时候
+    // 再抢一次 WebView2 创建；用户很快就切走的页面也不会白建一个隐藏标签。
+    std::thread::sleep(Duration::from_secs(3));
     let settings = load_settings_with_fallback(None);
     if !settings.login_keepalive {
         return;
@@ -1820,9 +1832,29 @@ pub fn ensure_login_keepalive(app: &AppHandle, label: &str, url: &str) {
 
     let keep_url = format!("https://{host}/");
     match new_tab_with(app, label, &keep_url, false, true, true) {
-        Ok(_tab_id) => {
+        Ok(tab_id) => {
             // keep_alive 标记已在 new_tab_with 注册 TabRecord 时打上（无竞态窗口）。
             log_for(label, &format!("隐藏登录态标签已建立：{host}"));
+            // 1.3.2：加载完先挂起，别让保活页在后台常驻跑 JS/动画。
+            let label_for_suspend = label.to_string();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(12));
+                let view = with_state(&label_for_suspend, |state| {
+                    state
+                        .tabs
+                        .iter_mut()
+                        .find(|tab| tab.id == tab_id && tab.keep_alive && !tab.suspended)
+                        .map(|tab| {
+                            tab.suspended = true;
+                            tab.webview.clone()
+                        })
+                })
+                .flatten();
+                if let Some(view) = view {
+                    set_tab_suspended(&view, true);
+                    log_for(&label_for_suspend, "隐藏登录态标签已挂起");
+                }
+            });
         }
         Err(error) => {
             if let Ok(mut guard) = KEEPALIVE_OWNER.lock() {
@@ -2028,6 +2060,8 @@ fn start_settings_poller(label: &str, app: &AppHandle) {
 
 /// 1.3.0 后台休眠：给页面一次「进入/离开后台」的信号。页面侧 CONTENT_IDLE_SCRIPT
 /// 会暂停视频/动画并让站点自己的 visibilitychange 处理逻辑停下来；切回来再恢复。
+/// 1.3.2：再叠一层 WebView2 官方 `TrySuspend/Resume`——真正把渲染进程挂起、
+/// 释放 CPU/内存。开十几个标签时的卡顿主要靠这一层压下去。
 fn set_tab_suspended(webview: &Webview, suspend: bool) {
     let script = if suspend {
         "window.__hxSuspend && window.__hxSuspend();"
@@ -2035,7 +2069,39 @@ fn set_tab_suspended(webview: &Webview, suspend: bool) {
         "window.__hxResume && window.__hxResume();"
     };
     let _ = webview.eval(script);
+    set_core_suspended(webview, suspend);
 }
+
+/// WebView2 核心挂起（只在 Windows）。失败静默：老 runtime 不支持时退回
+/// 1.3.0 的页面级休眠，不影响功能。
+#[cfg(windows)]
+fn set_core_suspended(webview: &Webview, suspend: bool) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2Controller, ICoreWebView2_3,
+    };
+    use webview2_com::TrySuspendCompletedHandler;
+    use windows_core::Interface;
+    let view = webview.clone();
+    // with_webview 内部派发主线程；不要在这里等待回调，避免加载期互相顶住。
+    let _ = view.with_webview(move |platform| {
+        let controller: ICoreWebView2Controller = platform.controller();
+        let result = (|| -> windows_core::Result<()> {
+            let core = unsafe { controller.CoreWebView2() }?;
+            let core3 = core.cast::<ICoreWebView2_3>()?;
+            if suspend {
+                let handler = TrySuspendCompletedHandler::create(Box::new(|_hr, _ok| Ok(())));
+                let _ = unsafe { core3.TrySuspend(&handler) };
+            } else {
+                let _ = unsafe { core3.Resume() };
+            }
+            Ok(())
+        })();
+        let _ = result;
+    });
+}
+
+#[cfg(not(windows))]
+fn set_core_suspended(_webview: &Webview, _suspend: bool) {}
 
 pub fn switch_tab(label: &str, tab_id: &str) -> Result<(), String> {
     // 死锁修复（2026-11-24）：navigate/eval/reload/set_zoom/set_position/hide/close 这类
@@ -2074,6 +2140,10 @@ pub fn switch_tab(label: &str, tab_id: &str) -> Result<(), String> {
             let _ = webview.hide();
             continue;
         }
+        // 先 Resume 再 show：反过来会先闪一帧挂起态的空白。
+        if resume {
+            set_tab_suspended(&webview, false);
+        }
         if target {
             let _ = webview.show();
             let _ = webview.set_focus();
@@ -2082,9 +2152,6 @@ pub fn switch_tab(label: &str, tab_id: &str) -> Result<(), String> {
         }
         if suspend {
             set_tab_suspended(&webview, true);
-        }
-        if resume {
-            set_tab_suspended(&webview, false);
         }
     }
     push_state(label);
@@ -3267,6 +3334,37 @@ const CONTEXT_MENU_SCRIPT: &str = r###"
     var link = target.closest ? target.closest("a") : null;
     var img = target.tagName === "IMG" ? target : (target.closest ? target.closest("img") : null);
     var selection = String(window.getSelection ? window.getSelection() : "");
+    // 1.3.2：输入框/可编辑区必须有剪切/复制/粘贴/全选——原生菜单被我们拦掉后，
+    // 不补这些等于把网页输入框的右键能力废了（兼容性缺口）。
+    var editable = target.closest
+      ? target.closest("input, textarea, [contenteditable='true']")
+      : null;
+    if (editable) {
+      var field = editable;
+      menu.appendChild(item("剪切", function () {
+        try { field.focus(); document.execCommand("cut"); ack("已剪切"); } catch (e) { ack("剪切失败"); }
+      }));
+      menu.appendChild(item("复制", function () {
+        try { field.focus(); document.execCommand("copy"); ack("已复制"); } catch (e) { ack("复制失败"); }
+      }));
+      menu.appendChild(item("粘贴", function () {
+        try {
+          field.focus();
+          if (navigator.clipboard && navigator.clipboard.readText) {
+            navigator.clipboard.readText().then(function (text) {
+              if (text) document.execCommand("insertText", false, text);
+              ack("已粘贴");
+            }).catch(function () { ack("浏览器没有剪贴板读取权限"); });
+          } else {
+            document.execCommand("paste");
+          }
+        } catch (e) { ack("粘贴失败"); }
+      }));
+      menu.appendChild(item("全选", function () {
+        try { field.focus(); document.execCommand("selectAll"); } catch (e) {}
+      }));
+      menu.appendChild(sep());
+    }
 
     var menu = document.createElement("div");
     menu.setAttribute("style",
@@ -3305,6 +3403,9 @@ const CONTEXT_MENU_SCRIPT: &str = r###"
         menu.appendChild(item("在画匣搜索标签：" + q, function () {
           enqueue("search-tag", q, "已发送：搜索 " + q);
         }));
+        menu.appendChild(item("用 Bing 搜索：" + q, function () {
+          enqueue("new", "https://www.bing.com/search?q=" + encodeURIComponent(q), "已发送：Bing 搜索");
+        }));
       }
     }
     // 屏蔽元素：广告把右下角圆点盖住时，右键这里照样能进选择模式
@@ -3332,6 +3433,9 @@ const CONTEXT_MENU_SCRIPT: &str = r###"
       range.selectNodeContents(document.body);
       var sel = window.getSelection();
       if (sel) { sel.removeAllRanges(); sel.addRange(range); }
+    }));
+    menu.appendChild(item("复制页面地址", function () {
+      copyText(location.href); ack("已复制页面地址");
     }));
 
     document.documentElement.appendChild(menu);
@@ -4989,6 +5093,13 @@ fn push_state(label: &str) {
             .collect();
         let active = state.tabs.iter().find(|tab| tab.id == state.active);
         let active_url = active.map(|tab| tab.url.clone()).unwrap_or_default();
+        // 1.3.2：URL 不变就用缓存；收藏变更时 push_bookmarks 会清空缓存。
+        if state.bookmark_checked_url != active_url {
+            state.bookmark_checked_url = active_url.clone();
+            state.bookmark_hit = !active_url.is_empty()
+                && crate::bookmarks::contains(state.window.app_handle(), &active_url);
+        }
+        let bookmarked = state.bookmark_hit;
         serde_json::json!({
             "label": label,
             "tabs": tabs,
@@ -4997,11 +5108,8 @@ fn push_state(label: &str) {
             // 显示停在别的标签的百分比上，看着就像「缩放键坏了」。
             "zoom": active.map(|tab| tab.zoom).unwrap_or(1.0),
             "loading": active.map(|tab| tab.loading).unwrap_or(false),
-            // M6①：当前页是否已收藏（⭐ 填充态）。收藏文件极小，每次读盘够快。
-            "bookmarked": crate::bookmarks::contains(
-                state.window.app_handle(),
-                &active_url,
-            ),
+            // M6①：当前页是否已收藏（⭐ 填充态）。
+            "bookmarked": bookmarked,
             // M6：书签栏可见性（JS 跟随渲染第二行；高度由 reposition 同步调）
             "barVisible": bar_visible_of(state),
             "embedded": state.embedded,
@@ -5045,6 +5153,10 @@ pub(crate) fn push_bookmarks(label: &str) {
     };
     let json = serde_json::to_string(&crate::bookmarks::store(&app))
         .unwrap_or_else(|_| "{\"folders\":[],\"items\":[]}".to_string());
+    // 收藏变更：让下一轮 push_state 重算 ⭐ 状态（缓存失效）。
+    with_state(label, |state| {
+        state.bookmark_checked_url.clear();
+    });
     let _ = toolbar.eval(&format!(
         "window.__xkBookmarks = {json}; if (window.__xkBookmarksReady) window.__xkBookmarksReady();"
     ));
@@ -5102,12 +5214,12 @@ pub fn embed_show(label: &str, visible: bool) -> Result<(), String> {
             let _ = webview.hide();
             continue;
         }
+        if *resume {
+            set_tab_suspended(webview, false);
+        }
         apply(webview);
         if *suspend {
             set_tab_suspended(webview, true);
-        }
-        if *resume {
-            set_tab_suspended(webview, false);
         }
     }
     if let Some(view) = &settings_view {

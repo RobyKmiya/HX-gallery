@@ -7,6 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import { api, assetUrl } from "../api";
+import ContextMenu, { SEP, item as menuItem } from "./ContextMenu";
 import { useLibraryActions } from "../libraryActions";
 import { usePointerDrag } from "../usePointerDrag";
 import { formatDateTime } from "../format";
@@ -887,6 +888,8 @@ function TagRow({
   const [weightDraft, setWeightDraft] = useState(String(tag.weight));
   const [weightBusy, setWeightBusy] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  /** 1.3.2：标签行右键菜单。 */
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
   const [archivesOpen, setArchivesOpen] = useState(false);
   const [archives, setArchives] = useState<ArchiveCardData[] | null>(null);
   const [archivesTotal, setArchivesTotal] = useState(0);
@@ -1035,6 +1038,11 @@ function TagRow({
     <div
       ref={rowRef}
       data-drag-id={dragKey}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        setCtxMenu({ x: event.clientX, y: event.clientY });
+      }}
       className={`tag-row${dragKey !== undefined ? " is-sortable" : ""}${
         selected ? " is-selected" : ""
       }${isDragging ? " is-dragging" : ""}${
@@ -1253,6 +1261,27 @@ function TagRow({
           )}
         </div>
       )}
+      {ctxMenu ? (
+        <ContextMenu
+          x={ctxMenu.x}
+          y={ctxMenu.y}
+          entries={[
+            menuItem("按此标签筛选画廊", () => onBrowse(tag.id)),
+            menuItem("查看关联画集", () => void toggleArchives(), { disabled: tag.count === 0 }),
+            SEP,
+            menuItem("复制标签名", () => {
+              void navigator.clipboard?.writeText(tag.name).catch(() => {});
+            }),
+            menuItem("选择此标签（批量操作）", () => onToggleSelect(tag.id)),
+            SEP,
+            menuItem("删除标签（移入回收站）", () => setConfirmingDelete(true), {
+              danger: true,
+              disabled: busy,
+            }),
+          ]}
+          onClose={() => setCtxMenu(null)}
+        />
+      ) : null}
     </div>
   );
 }
