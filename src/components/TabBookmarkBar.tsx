@@ -8,13 +8,15 @@
  * · 新页（React）→ 这条 React 书签栏
  * · 网页（引擎）→ 引擎工具栏里的书签栏（仅常驻模式，bar_visible_of 判定）
  * 两边数据同源：Rust config/browser-bookmarks.json v2（folders + items + favicon）。
+ * 1.3.1：右键统一用 BookmarkMenu（Edge 式全功能菜单，与引擎书签栏同一份）。
  */
 import { useEffect, useState } from "react";
 import BookmarkManager from "./BookmarkManager";
+import BookmarkMenu, { type BookmarkMenuCtx } from "./BookmarkMenu";
+import { api } from "../api";
 import {
   bookmarkIcon,
   loadBookmarkStore,
-  removeBookmarkById,
   type BookmarkFolder,
   type BookmarkItem,
   type BookmarkStore,
@@ -23,18 +25,16 @@ import {
 interface TabBookmarkBarProps {
   /** 在当前新页标签里打开收藏的网址（宿主 setTabUrl）。 */
   onBrowse: (url: string) => void;
+  /** 1.3.1：开一个真正的网页标签（「打开全部 / 在新标签打开」落点）。 */
+  onOpenTab?: (url: string) => void;
 }
 
-export default function TabBookmarkBar({ onBrowse }: TabBookmarkBarProps) {
+export default function TabBookmarkBar({ onBrowse, onOpenTab }: TabBookmarkBarProps) {
   const [store, setStore] = useState<BookmarkStore>({ version: 2, folders: [], items: [] });
-  const [menu, setMenu] = useState<
-    | { kind: "folder"; folder: BookmarkFolder; x: number; y: number }
-    | { kind: "item"; item: BookmarkItem; x: number; y: number }
-    | { kind: "bar"; x: number; y: number }
-    | null
-  >(null);
-  const [edit, setEdit] = useState<BookmarkItem | null>(null);
-  /** M6 收官：管理面板（独立组件 BookmarkManager，分组/搜索/去重/导入导出）。 */
+  const [barVisible, setBarVisible] = useState(false);
+  /** 左键点文件夹 → 展开条目下拉（右键才是全功能菜单）。 */
+  const [drop, setDrop] = useState<{ folder: BookmarkFolder; x: number; y: number } | null>(null);
+  const [menu, setMenu] = useState<BookmarkMenuCtx | null>(null);
   const [manager, setManager] = useState(false);
 
   const reload = () => {
@@ -42,239 +42,76 @@ export default function TabBookmarkBar({ onBrowse }: TabBookmarkBarProps) {
   };
 
   useEffect(reload, []);
+  useEffect(() => {
+    void api.browserSettingsGet().then((settings) => {
+      setBarVisible(settings.bookmarkBarAlways === true);
+    }).catch(() => {});
+  }, [menu]);
   // 点空白收菜单
   useEffect(() => {
-    if (!menu) return;
+    if (!menu && !drop) return;
     const close = (event: MouseEvent) => {
       const target = event.target as HTMLElement | null;
       if (target?.closest(".tbb-pop")) return;
       setMenu(null);
+      setDrop(null);
     };
     window.addEventListener("mousedown", close, true);
     return () => window.removeEventListener("mousedown", close, true);
-  }, [menu]);
+  }, [menu, drop]);
 
   const open = (item: BookmarkItem) => {
     onBrowse(item.url);
   };
 
-  // ---- Edge Netscape HTML 导入（前端解析后提交 Rust 去重入库） ----
-  const pickImport = () => {
-    const input = document.createElement("input");
-    input.type = "file";
-    input.accept = ".html,.htm,text/html";
-    input.addEventListener("change", () => {
-      const file = input.files?.[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = () => void importNetscape(String(reader.result || ""));
-      reader.readAsText(file);
-    });
-    input.click();
-  };
-
-  const importNetscape = async (html: string) => {
-    try {
-      const doc = new DOMParser().parseFromString(html, "text/html");
-      const topDl = doc.querySelector("dl");
-      if (!topDl) return;
-      const folders: { name: string; items: BookmarkItem[] }[] = [];
-      const standalone: BookmarkItem[] = [];
-      const walk = (dl: Element, folderName: string | null) => {
-        let pending: string | null = folderName;
-        for (const node of Array.from(dl.children)) {
-          const tag = node.tagName.toLowerCase();
-          if (tag === "h3") {
-            pending = (node.textContent || "").trim();
-          } else if (tag === "a") {
-            const url = node.getAttribute("href") || "";
-            if (!/^https?:/i.test(url)) continue;
-            const item: BookmarkItem = {
-              id: "",
-              url,
-              title: (node.textContent || "").trim().slice(0, 120) || url,
-              folder_id: null,
-              icon: node.getAttribute("icon"),
-              ts: Number(node.getAttribute("add_date")) || 0,
-            };
-            if (pending) {
-              let bucket = folders.find((f) => f.name === pending);
-              if (!bucket) {
-                bucket = { name: pending, items: [] };
-                folders.push(bucket);
-              }
-              bucket.items.push(item);
-            } else {
-              standalone.push(item);
-            }
-          } else if (tag === "dl") {
-            const name = pending || "导入文件夹";
-            pending = null;
-            walk(node, name);
-          }
-        }
-      };
-      walk(topDl, null);
-      const { api } = await import("../api");
-      const count = await api.browserBookmarkImport(folders, standalone).catch(() => 0);
-      reload();
-      if (count > 0) console.log(`导入完成：${count} 条`);
-    } catch (error) {
-      console.error("导入失败", error);
-    }
-  };
-
-  // ---- 导出（Rust 拼 Netscape HTML，浏览器下载） ----
-  const exportHtml = () => {
-    void (async () => {
-      const { api } = await import("../api");
-      const html = await api.browserBookmarkExport().catch(() => "");
-      if (!html) return;
-      const blob = new Blob([html], { type: "text/html" });
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = `favorites_${new Date().toISOString().slice(0, 10).replace(/-/g, "_")}.html`;
-      document.body.appendChild(a);
-      a.click();
-      setTimeout(() => a.remove(), 200);
-    })();
+  const openTab = (url: string) => {
+    if (onOpenTab) onOpenTab(url);
+    else onBrowse(url);
   };
 
   const folders = [...(store.folders || [])].sort((a, b) => a.order - b.order);
   const rootItems = (store.items || []).filter((item) => !item.folder_id);
 
-  const pop = menu
+  const folderDrop = drop
     ? (() => {
-        const style: React.CSSProperties = {
-          position: "fixed",
-          left: Math.min(menu.x, window.innerWidth - 280),
-          top: menu.y,
-          zIndex: 90,
-          minWidth: 240,
-          maxWidth: 360,
-          maxHeight: "55vh",
-          overflowY: "auto",
-          padding: 5,
-          borderRadius: 10,
-          border: "1px solid var(--border, #2c2c34)",
-          background: "var(--bg-elev, #1c1c22)",
-          boxShadow: "0 12px 32px rgba(0,0,0,.55)",
-          fontSize: 12,
-        };
-        if (menu.kind === "item") {
-          return (
-            <div className="tbb-pop" style={style} onClick={(e) => e.stopPropagation()}>
-              <MenuAct label="打开" onClick={() => { setMenu(null); open(menu.item); }} />
-              <MenuAct label="编辑…" onClick={() => { setMenu(null); setEdit(menu.item); }} />
-              <MenuAct
-                label="删除"
-                onClick={() => {
-                  setMenu(null);
-                  void removeBookmarkById(menu.item.id).then(reload);
-                }}
-              />
-            </div>
-          );
-        }
-        if (menu.kind === "folder") {
-          const items = (store.items || []).filter((it) => it.folder_id === menu.folder.id);
-          return (
-            <div className="tbb-pop" style={style} onClick={(e) => e.stopPropagation()}>
-              <div style={{ padding: "5px 9px", color: "var(--text-dim,#9a9aa4)", fontSize: 11 }}>
-                📁 {menu.folder.name}
-              </div>
-              {items.length === 0 ? (
-                <div style={{ padding: 12, color: "var(--text-dim,#9a9aa4)", textAlign: "center" }}>
-                  这个文件夹还没有收藏
-                </div>
-              ) : (
-                items.map((item) => (
-                  <div
-                    key={item.id}
-                    style={{ display: "flex", alignItems: "center", gap: 7, padding: "6px 9px", borderRadius: 6, cursor: "pointer", whiteSpace: "nowrap" }}
-                    onClick={() => { setMenu(null); open(item); }}
-                  >
-                    <img src={bookmarkIcon(item.icon, item.url)} alt="" style={{ width: 15, height: 15, borderRadius: 3, flex: "0 0 auto" }} />
-                    <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis" }}>{item.title || item.url}</span>
-                  </div>
-                ))
-              )}
-            </div>
-          );
-        }
-        return (
-          <div className="tbb-pop" style={style} onClick={(e) => e.stopPropagation()}>
-            <MenuAct
-              label="新建文件夹…"
-              onClick={() => {
-                setMenu(null);
-                void (async () => {
-                  const { api } = await import("../api");
-                  const name = window.prompt("文件夹名称：");
-                  if (name && name.trim()) {
-                    await api.browserBookmarkAddFolder(name.trim()).catch(() => {});
-                    reload();
-                  }
-                })();
-              }}
-            />
-            <MenuAct label="管理收藏…" onClick={() => { setMenu(null); setManager(true); }} />
-            <MenuAct label="导入收藏（Edge 导出的 HTML）…" onClick={() => { setMenu(null); pickImport(); }} />
-            <MenuAct label="导出收藏（Edge 兼容 HTML）" onClick={() => { setMenu(null); exportHtml(); }} />
-          </div>
-        );
-      })()
-    : null;
-
-  const editPanel = edit
-    ? (() => {
-        const save = () => {
-          void (async () => {
-            const { api } = await import("../api");
-            const name = (document.getElementById("tbb-edit-name") as HTMLInputElement)?.value.trim() || "";
-            const url = (document.getElementById("tbb-edit-url") as HTMLInputElement)?.value.trim() || "";
-            const folderId = (document.getElementById("tbb-edit-folder") as HTMLSelectElement)?.value || null;
-            if (name && url) {
-              await api.browserBookmarkUpdate(edit.id, name, url, folderId).catch(() => {});
-              reload();
-            }
-            setEdit(null);
-          })();
-        };
+        const items = (store.items || []).filter((it) => it.folder_id === drop.folder.id);
         return (
           <div
-            style={{ position: "fixed", inset: 0, zIndex: 100, background: "rgba(0,0,0,.45)" }}
-            onMouseDown={(e) => {
-              if (e.target === e.currentTarget) setEdit(null);
+            className="tbb-pop"
+            style={{
+              position: "fixed",
+              left: Math.min(drop.x, window.innerWidth - 280),
+              top: drop.y,
+              zIndex: 90,
+              minWidth: 240,
+              maxWidth: 360,
+              maxHeight: "55vh",
+              overflowY: "auto",
+              padding: 5,
+              borderRadius: 10,
+              border: "1px solid var(--border, #2c2c34)",
+              background: "var(--panel-raised, #191c22)",
+              boxShadow: "0 12px 32px rgba(0,0,0,.55)",
+              fontSize: 12,
             }}
+            onClick={(e) => e.stopPropagation()}
           >
-            <div
-              style={{
-                position: "absolute", left: "50%", top: "42%", transform: "translate(-50%,-50%)",
-                width: 340, padding: 16, borderRadius: 12,
-                border: "1px solid var(--border, #2c2c34)",
-                background: "var(--bg-elev, #1c1c22)", boxShadow: "0 18px 44px rgba(0,0,0,.6)",
-              }}
-            >
-              <h3 style={{ margin: "0 0 12px", fontSize: 13.5, color: "var(--text,#e8e8ee)" }}>编辑收藏</h3>
-              <label style={{ display: "block", margin: "10px 0 4px", color: "var(--text-dim,#9a9aa4)", fontSize: 11 }}>名称</label>
-              <input id="tbb-edit-name" defaultValue={edit.title} style={editInput} />
-              <label style={{ display: "block", margin: "10px 0 4px", color: "var(--text-dim,#9a9aa4)", fontSize: 11 }}>URL</label>
-              <input id="tbb-edit-url" defaultValue={edit.url} spellCheck={false} style={editInput} />
-              <label style={{ display: "block", margin: "10px 0 4px", color: "var(--text-dim,#9a9aa4)", fontSize: 11 }}>文件夹</label>
-              <select id="tbb-edit-folder" defaultValue={edit.folder_id || ""} style={editInput}>
-                <option value="">收藏夹栏（根）</option>
-                {folders.map((f) => (
-                  <option key={f.id} value={f.id}>{f.name}</option>
-                ))}
-              </select>
-              <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 14 }}>
-                <button type="button" onClick={() => setEdit(null)} style={editBtn}>取消</button>
-                <button type="button" onClick={save} style={{ ...editBtn, background: "var(--accent,#7c93ff)", borderColor: "var(--accent,#7c93ff)", color: "#fff" }}>
-                  保存
-                </button>
+            {items.length === 0 ? (
+              <div style={{ padding: 12, color: "var(--text-dim,#9a9aa4)", textAlign: "center" }}>
+                这个文件夹还没有收藏
               </div>
-            </div>
+            ) : (
+              items.map((item) => (
+                <div
+                  key={item.id}
+                  style={{ display: "flex", alignItems: "center", gap: 7, padding: "6px 9px", borderRadius: 6, cursor: "pointer", whiteSpace: "nowrap" }}
+                  onClick={() => { setDrop(null); open(item); }}
+                >
+                  <img src={bookmarkIcon(item.icon, item.url)} alt="" style={{ width: 15, height: 15, borderRadius: 3, flex: "0 0 auto" }} />
+                  <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis" }}>{item.title || item.url}</span>
+                </div>
+              ))
+            )}
           </div>
         );
       })()
@@ -295,11 +132,16 @@ export default function TabBookmarkBar({ onBrowse }: TabBookmarkBarProps) {
           key={folder.id}
           type="button"
           className="tbb-chip is-folder"
-          title={`${folder.name}（点击展开）`}
+          title={`${folder.name}（点击展开，右键更多操作）`}
           onClick={(event) => {
             event.stopPropagation();
             const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-            setMenu({ kind: "folder", folder, x: rect.left, y: rect.bottom + 4 });
+            setDrop({ folder, x: rect.left, y: rect.bottom + 4 });
+          }}
+          onContextMenu={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            setMenu({ kind: "folder", folder, x: event.clientX, y: event.clientY });
           }}
         >
           <span>📁</span>
@@ -325,52 +167,26 @@ export default function TabBookmarkBar({ onBrowse }: TabBookmarkBarProps) {
       ))}
       {folders.length === 0 && rootItems.length === 0 && (
         <span style={{ color: "var(--text-dim,#9a9aa4)", fontSize: 11, padding: "0 6px" }}>
-          收藏夹还是空的——浏览网页时点 ☆ 收藏，或右键这里导入 Edge 收藏
+          收藏夹还是空的——右键这里新建文件夹 / 导入 Edge 收藏
         </span>
       )}
-      {pop}
-      {editPanel}
+      {folderDrop}
+      {menu ? (
+        <BookmarkMenu
+          ctx={menu}
+          barVisible={barVisible}
+          onOpenTab={openTab}
+          onOpenCurrent={onBrowse}
+          onManage={() => setManager(true)}
+          onClose={() => setMenu(null)}
+        />
+      ) : null}
       {manager && (
-        <BookmarkManager onClose={() => setManager(false)} onOpen={onBrowse} />
+        <BookmarkManager
+          onClose={() => setManager(false)}
+          onOpen={onBrowse}
+        />
       )}
     </div>
   );
 }
-
-function MenuAct({ label, onClick }: { label: string; onClick: () => void }) {
-  return (
-    <div
-      style={{ padding: "6px 9px", borderRadius: 6, cursor: "pointer", color: "var(--text,#e8e8ee)", whiteSpace: "nowrap" }}
-      onMouseDown={(e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        onClick();
-      }}
-    >
-      {label}
-    </div>
-  );
-}
-
-const editInput: React.CSSProperties = {
-  width: "100%",
-  height: 30,
-  padding: "0 9px",
-  borderRadius: 7,
-  border: "1px solid var(--border, #2c2c34)",
-  background: "var(--bg, #14141a)",
-  color: "var(--text, #e8e8ee)",
-  outline: "none",
-  boxSizing: "border-box",
-  fontSize: 12.5,
-};
-
-const editBtn: React.CSSProperties = {
-  height: 28,
-  padding: "0 14px",
-  borderRadius: 7,
-  border: "1px solid var(--border, #2c2c34)",
-  background: "var(--bg-raised, #1d2027)",
-  color: "var(--text, #e8e8ee)",
-  cursor: "pointer",
-};

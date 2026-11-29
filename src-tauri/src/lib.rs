@@ -2527,6 +2527,28 @@ fn browser_bookmark_remove_folder(app: tauri::AppHandle, folder_id: String) -> R
     crate::bookmarks::remove_folder(&app, &folder_id)
 }
 
+/// 1.3.1：文件夹重命名（Edge 式右键菜单）。
+#[tauri::command]
+fn browser_bookmark_rename_folder(
+    app: tauri::AppHandle,
+    folder_id: String,
+    name: String,
+) -> Result<(), String> {
+    crate::bookmarks::rename_folder(&app, &folder_id, &name)
+}
+
+/// 1.3.1：直接新增收藏（同 URL 可多条；右键复制/粘贴用）。
+#[tauri::command]
+fn browser_bookmark_add(
+    app: tauri::AppHandle,
+    url: String,
+    title: String,
+    folder_id: Option<String>,
+    icon: Option<String>,
+) -> Result<String, String> {
+    crate::bookmarks::add_item(&app, &url, &title, folder_id, icon)
+}
+
 /// 编辑收藏（标题/地址/归属文件夹）。
 #[tauri::command]
 fn browser_bookmark_update(
@@ -3157,6 +3179,8 @@ pub fn run() {    // 单实例守卫必须在建窗口之前抢：抢不到说�
             browser_bookmark_remove,
             browser_bookmark_add_folder,
             browser_bookmark_remove_folder,
+            browser_bookmark_rename_folder,
+            browser_bookmark_add,
             browser_bookmark_update,
             browser_bookmark_import,
             browser_bookmark_export,
@@ -3209,6 +3233,9 @@ pub fn run() {    // 单实例守卫必须在建窗口之前抢：抢不到说�
             d2::d2_embed_close,
             d2::browser_settings_get,
             d2::browser_settings_set,
+            d2::browser_bookmark_refresh,
+            d2::browser_active_url,
+            d2::d2_open_window,
             d2::d2_back,
             d2::d2_forward,
             d2::d2_reload,

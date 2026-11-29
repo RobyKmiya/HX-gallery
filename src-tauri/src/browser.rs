@@ -563,6 +563,55 @@ pub fn apply_picker_to_tabs(picker: bool) {
     }
 }
 
+/// 1.3.1：React/主设置改了 settings.json 后，把新值同步进**正在运行**的引擎
+/// 状态（原来只有重开窗口才生效）。收藏夹栏常驻开关即时生效靠它。
+pub fn apply_running_settings(settings: &BrowserSettings) {
+    let labels: Vec<String> = {
+        BROWSERS
+            .lock()
+            .map(|map| map.keys().cloned().collect())
+            .unwrap_or_default()
+    };
+    for label in labels {
+        with_state(&label, |state| {
+            state.settings = settings.clone();
+            state.last_pushed.clear();
+        });
+        push_state(&label);
+    }
+}
+
+/// 1.3.1：某引擎激活标签的当前 URL（书签栏右键「收藏此页」用）。
+/// 复用上面的 active_tab_url；这里补一层 keep_alive 过滤语义不变。
+pub fn push_bookmarks_all() {
+    let labels: Vec<String> = {
+        BROWSERS
+            .lock()
+            .map(|map| map.keys().cloned().collect())
+            .unwrap_or_default()
+    };
+    for label in labels {
+        push_bookmarks(&label);
+    }
+}
+
+/// 1.3.1：在新的独立窗口打开网址（书签右键「在新窗口中打开」）。
+/// 与 d2_open 不同：绝不复用现有引擎，永远开新原生窗。
+pub fn open_standalone_window(app: &AppHandle, url: &str) -> Result<(), String> {
+    let parsed = Url::parse(url).map_err(|e| format!("网址格式不正确: {e}"))?;
+    let label = format!("d2-browser-{}", uuid::Uuid::new_v4().simple());
+    let app_for_window = app.clone();
+    let target = parsed.to_string();
+    let home = load_settings_with_fallback(None).home;
+    std::thread::spawn(move || {
+        match crate::d2::open_browser_window(&app_for_window, parsed, label, true, &home) {
+            Ok(opened) => crumb(format!("独立窗口已创建：{target}（{opened}）")),
+            Err(error) => crumb(format!("独立窗口创建失败：{target} {error}")),
+        }
+    });
+    Ok(())
+}
+
 /// 1.3.0：把主题强调色即时推给所有已开的引擎 webview（工具栏/内容/设置浮层）。
 /// 主窗 React 侧读 settings.json 自己设 CSS 变量，二者共用同一份真源。
 pub fn apply_theme_accent(color: &str) {
@@ -1561,17 +1610,21 @@ pub fn history_action(label: &str, action: &str) -> Result<(), String> {
 
 /// 新建标签（弹窗接管与工具栏「+」共用）。返回标签 id。
 pub fn new_tab(app: &AppHandle, label: &str, url: &str, activate: bool) -> Result<String, String> {
-    new_tab_with(app, label, url, activate, false)
+    new_tab_with(app, label, url, activate, false, false)
 }
 
 /// `internal=true` 供隐藏登录态保活标签使用：跳过「内嵌模式转宿主开前台标签」
 /// 的分支，直接在当前引擎里开后台 webview。
+/// `keep_alive=true` 在注册 TabRecord 的**同一刻**打上标记——保活标签自己的
+/// 页面加载回调也会触发 ensure_login_keepalive，事后补标记有竞态窗口，
+/// 会多建一个重复的隐藏标签（1.3.0 实测回归，1.3.1 修）。
 fn new_tab_with(
     app: &AppHandle,
     label: &str,
     url: &str,
     activate: bool,
     internal: bool,
+    keep_alive: bool,
 ) -> Result<String, String> {
     let parsed = Url::parse(url).map_err(|e| format!("网址格式不正确: {e}"))?;
 
@@ -1602,6 +1655,7 @@ fn new_tab_with(
     let tab_id_for_thread = tab_id.clone();
     let url_for_thread = parsed.clone();
     let activate_for_thread = activate;
+    let keep_alive_for_thread = keep_alive;
 
     // add_child 不能在同步命令/事件回调里跑（tauri 明说会死锁），线程 + channel。
     std::thread::spawn(move || {
@@ -1671,7 +1725,7 @@ fn new_tab_with(
                     zoom: 1.0,
                     loading: false,
                     icon: None,
-                    keep_alive: false,
+                    keep_alive: keep_alive_for_thread,
                     suspended: false,
                 };
                 if activate_for_thread {
@@ -1765,13 +1819,9 @@ pub fn ensure_login_keepalive(app: &AppHandle, label: &str, url: &str) {
     drop(owner);
 
     let keep_url = format!("https://{host}/");
-    match new_tab_with(app, label, &keep_url, false, true) {
-        Ok(tab_id) => {
-            with_state(label, |state| {
-                if let Some(tab) = state.tabs.iter_mut().find(|tab| tab.id == tab_id) {
-                    tab.keep_alive = true;
-                }
-            });
+    match new_tab_with(app, label, &keep_url, false, true, true) {
+        Ok(_tab_id) => {
+            // keep_alive 标记已在 new_tab_with 注册 TabRecord 时打上（无竞态窗口）。
             log_for(label, &format!("隐藏登录态标签已建立：{host}"));
         }
         Err(error) => {
@@ -1808,13 +1858,17 @@ pub fn remove_login_keepalive() -> usize {
         let _ = webview.close();
     }
     if !targets.is_empty() {
-        let mut guard = match BROWSERS.lock() {
-            Ok(guard) => guard,
-            Err(error) => error.into_inner(),
-        };
-        for state in guard.values_mut() {
-            state.tabs.retain(|tab| !tab.keep_alive);
+        {
+            let mut guard = match BROWSERS.lock() {
+                Ok(guard) => guard,
+                Err(error) => error.into_inner(),
+            };
+            for state in guard.values_mut() {
+                state.tabs.retain(|tab| !tab.keep_alive);
+            }
         }
+        // 锁序统一：ensure 先 KEEPALIVE_OWNER 再 BROWSERS；这里绝不能持着
+        // BROWSERS 再去拿 KEEPALIVE_OWNER（1.3.0 的 AB-BA 死锁隐患，1.3.1 修）。
         if let Ok(mut owner) = KEEPALIVE_OWNER.lock() {
             *owner = None;
         }
@@ -3786,6 +3840,38 @@ else if(window.__xkTip)window.__xkTip('这个页面没有元素屏蔽（脚本�
             );
             Ok(())
         }
+        // 1.3.1：书签栏右键（空白/文件夹/条目）→ 宿主 React 全功能菜单。
+        // 同样不能在 38/66px 的工具栏 webview 里画弹层；preventDefault 必须由
+        // 工具栏页自己做——不拦的话 WebView2 原生菜单会弹出来（含「打印」，
+        // 误触后打印预览模态把主线程堵死，管理员 2026-11-29 的「右键卡死」）。
+        "bm-context" => {
+            use tauri::Emitter;
+            let kind = req
+                .get("kind")
+                .and_then(|value| value.as_str())
+                .unwrap_or("bar")
+                .to_string();
+            let id = req
+                .get("id")
+                .and_then(|value| value.as_str())
+                .unwrap_or("")
+                .to_string();
+            let folder_id = req
+                .get("folderId")
+                .and_then(|value| value.as_str())
+                .unwrap_or("")
+                .to_string();
+            let x = req.get("x").and_then(|value| value.as_f64()).unwrap_or(0.0);
+            let y = req.get("y").and_then(|value| value.as_f64()).unwrap_or(0.0);
+            let _ = app.emit(
+                "huaxia://bm-context",
+                serde_json::json!({
+                    "label": label, "kind": kind, "id": id,
+                    "folderId": folder_id, "x": x, "y": y,
+                }),
+            );
+            Ok(())
+        }
         // M6：☆ 呼出/收起收藏夹栏（管理员 2026-11-29 拍板的 ☆ 新语义）。
         // 手动值覆盖常驻设置；翻转后 last_bar_visible 走 push_state 的
         // 翻转检测 → reposition 自动把内容区平移回来。
@@ -4950,7 +5036,7 @@ fn is_embedded(label: &str) -> bool {
 /// M6：把收藏全量数据（folders + items）推给工具栏页。
 /// 书签栏 / 收藏夹下拉 / 编辑面板共用这一份数据（`window.__xkBookmarks`）。
 /// 不塞进 push_state：条目带 favicon dataURL 时体积可能很大，200ms 轮询推不动。
-fn push_bookmarks(label: &str) {
+pub(crate) fn push_bookmarks(label: &str) {
     let Some(toolbar) = toolbar_of(label) else {
         return;
     };

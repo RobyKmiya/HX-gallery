@@ -8824,7 +8824,15 @@ img.new-tab-bookmark-glyph {
   border: 1px solid var(--border-strong, var(--border));
   background: var(--panel-raised);
 }
-.net-dl-item-body > :not(.net-dl-item-cover) { flex: 1 1 auto; min-width: 0; }
+/* 1.3.1：文字区成列——1.3.0 把 body 改 flex 后标题/进度/阶段横着挤成一
+   行，进度条被压成比硬币还薄（管理员原话「我看个蛋啊」），这里拨正。 */
+.net-dl-item-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
 .net-dl-item-line1 {
   display: flex;
   align-items: center;
@@ -8867,7 +8875,7 @@ img.new-tab-bookmark-glyph {
   gap: 10px;
   margin-top: 8px;
 }
-.net-dl-track { flex: 1 1 auto; }
+.net-dl-track { flex: 1 1 auto; height: 10px; }
 .net-dl-fill { background: linear-gradient(90deg, var(--accent-deep), var(--accent-strong)); }
 .net-dl-fill.is-paused { background: var(--muted); }
 .net-dl-percent {

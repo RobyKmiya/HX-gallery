@@ -471,7 +471,7 @@ fn eval_json(window: &Webview, expression: &str, wait: Duration) -> Result<Strin
 /// 打开 D2 浏览窗口：全部窗口生命周期交给匣浏览器引擎 v2（browser.rs）——
 /// 多标签、独立工具栏、弹窗接管、下载上报、油猴内核、存活探针都在引擎里。
 /// 这里只保留 D2 自己的站点解析脚本与浏览器 label 路由。
-fn open_browser_window(
+pub(crate) fn open_browser_window(
     app: &AppHandle,
     url: tauri::Url,
     label: String,
@@ -1448,7 +1448,28 @@ pub fn browser_settings_set(patch: serde_json::Value) -> Result<(), String> {
     if current.theme_accent != old.theme_accent {
         crate::browser::apply_theme_accent(&current.theme_accent);
     }
+    // 1.3.1：同步进正在运行的引擎状态（收藏夹栏常驻等开关即时生效）。
+    crate::browser::apply_running_settings(&current);
     Ok(())
+}
+
+/// 1.3.1：React 侧收藏增删改后，刷新所有已开引擎工具栏的书签栏。
+#[tauri::command]
+pub fn browser_bookmark_refresh() -> Result<(), String> {
+    crate::browser::push_bookmarks_all();
+    Ok(())
+}
+
+/// 1.3.1：某引擎激活标签的当前 URL（书签栏右键「收藏此页」）。
+#[tauri::command]
+pub fn browser_active_url(label: String) -> Result<String, String> {
+    Ok(crate::browser::active_tab_url(&label).unwrap_or_default())
+}
+
+/// 1.3.1：在新的独立窗口打开网址（书签右键「在新窗口中打开」）。
+#[tauri::command]
+pub fn d2_open_window(app: AppHandle, url: String) -> Result<(), String> {
+    crate::browser::open_standalone_window(&app, &url)
 }
 
 /// 浅合并：patch 里的键覆盖 base，其余保留（只处理一层对象，够用）。

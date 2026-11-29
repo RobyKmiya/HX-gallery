@@ -523,7 +523,8 @@ export default function NetGalleryDialog({
                           }}
                         />
                       ) : null}
-                      <div className="net-dl-item-line1">
+                      <div className="net-dl-item-text">
+                        <div className="net-dl-item-line1">
                         <span className="net-dl-item-title">
                           {item.status.title || shortUrl(item.url)}
                         </span>
@@ -548,6 +549,7 @@ export default function NetGalleryDialog({
                           : item.status.total > 0
                             ? ` · ${item.status.done}/${item.status.total} 页`
                             : ""}
+                      </div>
                       </div>
                     </div>
                     <div className="net-dl-item-actions">

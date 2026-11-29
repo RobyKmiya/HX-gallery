@@ -423,6 +423,12 @@ export const api = {
   /** 删除文件夹（子条目回根层）。 */
   browserBookmarkRemoveFolder: (folderId: string) =>
     invoke<void>("browser_bookmark_remove_folder", { folderId }),
+  /** 1.3.1：文件夹重命名。 */
+  browserBookmarkRenameFolder: (folderId: string, name: string) =>
+    invoke<void>("browser_bookmark_rename_folder", { folderId, name }),
+  /** 1.3.1：直接新增收藏（同 URL 可多条；右键复制/粘贴用）。 */
+  browserBookmarkAdd: (url: string, title: string, folderId: string | null, icon?: string | null) =>
+    invoke<string>("browser_bookmark_add", { url, title, folderId, icon: icon ?? null }),
   /** 编辑收藏（标题/地址/归属文件夹）。 */
   browserBookmarkUpdate: (id: string, title: string, url: string, folderId: string | null) =>
     invoke<void>("browser_bookmark_update", { id, title, url, folderId }),
@@ -433,6 +439,12 @@ export const api = {
   ) => invoke<number>("browser_bookmark_import", { folders, standalone }),
   /** 导出 Edge 兼容 Netscape HTML（字符串，前端触发下载）。 */
   browserBookmarkExport: () => invoke<string>("browser_bookmark_export"),
+  /** React 侧改完收藏后，刷新所有已开引擎工具栏的书签栏。 */
+  browserBookmarkRefresh: () => invoke<void>("browser_bookmark_refresh"),
+  /** 1.3.1：读某引擎激活标签的当前 URL（书签栏右键「收藏此页」用）。 */
+  browserActiveUrl: (label: string) => invoke<string>("browser_active_url", { label }),
+  /** 1.3.1：在新独立窗口打开网址（书签右键「在新窗口中打开」）。 */
+  d2OpenWindow: (url: string) => invoke<void>("d2_open_window", { url }),
 
   /** 读浏览器设置（settings.json；主设置/⚙面板/D2 面板共用一份真源）。 */
   browserSettingsGet: () =>

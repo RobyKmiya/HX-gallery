@@ -186,6 +186,55 @@ pub fn remove_folder(app: &tauri::AppHandle, folder_id: &str) -> Result<(), Stri
     save(app, &data)
 }
 
+/// 1.3.1：文件夹重命名（Edge 式右键菜单用）。
+pub fn rename_folder(app: &tauri::AppHandle, folder_id: &str, name: &str) -> Result<(), String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("文件夹名称不能为空".to_string());
+    }
+    let mut data = load(app);
+    let folder = data
+        .folders
+        .iter_mut()
+        .find(|folder| folder.id == folder_id)
+        .ok_or_else(|| "文件夹不存在".to_string())?;
+    folder.name = name.to_string();
+    save(app, &data)
+}
+
+/// 1.3.1：直接新增一条收藏（不去重；复制粘贴用，Edge 允许同 URL 多条）。
+pub fn add_item(
+    app: &tauri::AppHandle,
+    url: &str,
+    title: &str,
+    folder_id: Option<String>,
+    icon: Option<String>,
+) -> Result<String, String> {
+    let url = url.trim().to_string();
+    if url.is_empty() {
+        return Err("网址不能为空".to_string());
+    }
+    let mut data = load(app);
+    let valid_folder = folder_id
+        .as_deref()
+        .filter(|value| !value.is_empty() && data.folders.iter().any(|folder| folder.id == *value))
+        .map(|value| value.to_string());
+    let id = new_id("bm");
+    data.items.push(BookmarkItem {
+        id: id.clone(),
+        url,
+        title: title.trim().to_string(),
+        folder_id: valid_folder,
+        icon,
+        ts: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0),
+    });
+    save(app, &data)?;
+    Ok(id)
+}
+
 /// 编辑收藏（标题/地址/归属文件夹）。
 pub fn update_item(
     app: &tauri::AppHandle,

@@ -347,6 +347,12 @@
         chip.addEventListener("click", function () {
           req("bm-manage", { folderId: folder.id });
         });
+        // 1.3.1：文件夹右键 → 宿主 React 全功能菜单（打开/重命名/剪切/删除…）。
+        chip.addEventListener("contextmenu", function (e) {
+          e.preventDefault();
+          e.stopPropagation();
+          req("bm-context", { kind: "folder", id: folder.id, x: e.clientX, y: e.clientY });
+        });
         bar.appendChild(chip);
       });
     // 根条目 chip
@@ -385,10 +391,35 @@
     chip.addEventListener("contextmenu", function (e) {
       e.preventDefault();
       e.stopPropagation();
-      req("bm-manage", { folderId: item.folder_id || "" });
+      req("bm-context", { kind: "item", id: item.id, x: e.clientX, y: e.clientY });
     });
     return chip;
   }
+
+  // 1.3.1：收藏夹栏右键（空白/文件夹/条目）统一转发宿主 React 全功能菜单。
+  // 这里必须 preventDefault——不拦的话 WebView2 原生菜单会弹出来，里面的
+  // 「打印」误触后打印预览模态会堵死主线程，整个画匣就卡死了
+  //（管理员 2026-11-29「右键直接卡死」的根因）。
+  var bmBar = $("bookmarkBar");
+  if (bmBar) {
+    bmBar.addEventListener("contextmenu", function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      req("bm-context", { kind: "bar", x: e.clientX, y: e.clientY });
+    });
+  }
+  // 标签条区域同样禁掉原生菜单（原生菜单里的打印/检查都可能把主线程堵住）；
+  // 地址输入框保留原生菜单（剪切/复制/粘贴是刚需）。
+  document.addEventListener("contextmenu", function (e) {
+    var target = e.target;
+    if (target && (target.id === "addr" || (target.closest && target.closest("#addrWrap")))) {
+      return;
+    }
+    if (target && target.closest && target.closest("#bookmarkBar")) {
+      return; // 已经在书签栏自己的 handler 里转发过了
+    }
+    e.preventDefault();
+  }, false);
 
 
   // M5③ 逃生舱：内嵌引擎一键弹出为独立原生窗口。

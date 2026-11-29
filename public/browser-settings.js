@@ -8,6 +8,12 @@
   if (window.__xkTheme) {
     document.documentElement.style.setProperty("--accent", window.__xkTheme);
   }
+  // 1.3.1：设置浮层里也不弹 WebView2 原生菜单（「打印」误触会模态堵死主线程）。
+  document.addEventListener("contextmenu", function (e) {
+    var target = e.target;
+    if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) return;
+    e.preventDefault();
+  }, false);
   var $ = function (id) { return document.getElementById(id); };
   var filled = false;
   var saving = false;

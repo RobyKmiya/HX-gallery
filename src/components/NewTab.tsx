@@ -26,6 +26,8 @@ interface NewTabProps {
   onNavigate: (intent: NavIntent) => void;
   onOpenTab: (kind: string) => void;
   onBrowse: (url: string) => void;
+  /** 1.3.1：开一个真正的网页标签（收藏夹「打开全部 / 在新标签打开」）。 */
+  onOpenUrl?: (url: string) => void;
 }
 
 /** 把输入归一成可访问 URL：全 URL 原样、看起来像域名补 https、其余走 Bing 搜索。 */
@@ -201,7 +203,7 @@ function NewTabSettings({ onClose }: { onClose: () => void }) {
   );
 }
 
-export default function NewTab({ libraryName, onNavigate, onOpenTab, onBrowse }: NewTabProps) {
+export default function NewTab({ libraryName, onNavigate, onOpenTab, onBrowse, onOpenUrl }: NewTabProps) {
   const [collections, setCollections] = useState<Collection[]>([]);
   const [lock, setLock] = useState<WallpaperLockConfig | null>(null);
   const [urls, setUrls] = useState<string[]>([]);
@@ -288,7 +290,7 @@ export default function NewTab({ libraryName, onNavigate, onOpenTab, onBrowse }:
       {settingsOpen ? <NewTabSettings onClose={() => setSettingsOpen(false)} /> : null}
       {/* M6：收藏夹栏统一到「导航在上、收藏在下」（与引擎侧一致，管理员 2026-11-29）。
           放 NewTabToolbar 之后而不是外层标签条下面，就是为了让两边顺序完全相同。 */}
-      <TabBookmarkBar onBrowse={onBrowse} />
+      <TabBookmarkBar onBrowse={onBrowse} onOpenTab={onOpenUrl} />
       <div className="new-tab">
         {/* 壁纸单独一层、不跟着滚动：以前 background-image 挂在这个 overflow 容器上，
             滚动时每帧都要重绘整张放大图，新页滑动明显掉帧（管理员 2026-11-27）。 */}

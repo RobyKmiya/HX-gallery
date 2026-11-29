@@ -21,6 +21,7 @@ import type { LibraryState, NavIntent } from "../types";
 import LibraryView from "./LibraryView";
 import NewTab from "./NewTab";
 import BookmarkManager from "./BookmarkManager";
+import BookmarkMenu, { type BookmarkMenuCtx } from "./BookmarkMenu";
 import GalleryTab from "./GalleryTab";
 import {
   DEFAULT_TAB_GROUPS,
@@ -61,6 +62,14 @@ export type TabKind =
 
 /** 单例标签：已存在时再开就召回，不重复开。其余（browser / net）可多开。 */
 const SINGLETON: TabKind[] = ["home", "tags", "trash", "release", "settings"];
+
+/**
+ * 1.3.1：本窗口持有的引擎 label → 引擎占位矩形左上角（相对窗口的 CSS 像素）。
+ * 引擎书签栏右键（bm-context 事件）带的是工具栏 webview 内部坐标，要加上
+ * 这层偏移才是宿主 React 菜单的落点；同时用它判定「这个 label 归谁」——
+ * 主窗和拆出的独立窗各自只响应自己的引擎，不抢事件。
+ */
+const engineRects = new Map<string, { left: number; top: number }>();
 
 const TAB_GLYPH: Record<TabKind, string> = {
   home: "🏠",
@@ -329,7 +338,10 @@ function BrowserHost({
     })();
     return () => {
       dead = true;
-      if (mine) void api.d2EmbedClose(mine).catch(() => {});
+      if (mine) {
+        void api.d2EmbedClose(mine).catch(() => {});
+        engineRects.delete(mine);
+      }
     };
   }, [url, everVisible]);
 
@@ -381,6 +393,8 @@ function BrowserHost({
       void api
         .d2EmbedSync({ label, x: rect.left, y: rect.top, w: rect.width, h: rect.height })
         .catch(() => {});
+      // 1.3.1：登记引擎矩形，bm-context 菜单落点与归属判定用。
+      engineRects.set(label, { left: rect.left, top: rect.top });
     };
     sync();
     const observer = new ResizeObserver(sync);
@@ -737,6 +751,49 @@ export default function WorkspaceTabs({
       if (!payload?.label) return;
       void api.d2EmbedShow({ label: payload.label, visible: false }).catch(() => {});
       setBmManager({ label: payload.label, folderId: payload.folderId || null });
+    }).then((un) => {
+      if (dead) un();
+      else unlisten = un;
+    });
+    return () => {
+      dead = true;
+      if (unlisten) unlisten();
+    };
+  }, []);
+
+  /** 1.3.1：bm-context 菜单开着时「管理收藏…」会接手隐藏中的引擎，防止双重恢复。 */
+  const bmManagerRef = useRef<{ label: string; folderId: string | null } | null>(null);
+  bmManagerRef.current = bmManager;
+  const [bmCtx, setBmCtx] = useState<BookmarkMenuCtx | null>(null);
+  const [bmBarVisible, setBmBarVisible] = useState(false);
+  useEffect(() => {
+    let dead = false;
+    let unlisten: (() => void) | null = null;
+    void listen<{
+      label: string;
+      kind: "bar" | "folder" | "item";
+      id?: string;
+      folderId?: string;
+      x?: number;
+      y?: number;
+    }>("huaxia://bm-context", (event) => {
+      const payload = event.payload;
+      if (!payload?.label) return;
+      // 只响应自己窗口持有的引擎（主窗 / 拆出的独立窗各归各位）。
+      const rect = engineRects.get(payload.label);
+      if (!rect) return;
+      void api.d2EmbedShow({ label: payload.label, visible: false }).catch(() => {});
+      void api.browserSettingsGet().then((settings) => {
+        setBmBarVisible(settings.bookmarkBarAlways === true);
+      }).catch(() => {});
+      setBmCtx({
+        kind: payload.kind,
+        x: rect.left + (payload.x ?? 0),
+        y: rect.top + (payload.y ?? 0),
+        folderId: payload.folderId || null,
+        itemId: payload.id || null,
+        engineLabel: payload.label,
+      });
     }).then((un) => {
       if (dead) un();
       else unlisten = un;
@@ -1256,6 +1313,25 @@ export default function WorkspaceTabs({
           ))}
         </div>
       </div>
+      {bmCtx && (
+        <BookmarkMenu
+          ctx={bmCtx}
+          barVisible={bmBarVisible}
+          onOpenTab={openUrlTab}
+          onManage={() => {
+            if (bmCtx.engineLabel) {
+              setBmManager({ label: bmCtx.engineLabel, folderId: bmCtx.folderId ?? "" });
+            }
+          }}
+          onClose={() => {
+            setBmCtx(null);
+            // 「管理收藏…」接手隐藏中的引擎时不恢复（manager 关闭时统一恢复）。
+            if (!bmManagerRef.current && bmCtx.engineLabel) {
+              void api.d2EmbedShow({ label: bmCtx.engineLabel, visible: true }).catch(() => {});
+            }
+          }}
+        />
+      )}
       {bmManager && (
         <BookmarkManager
           focusFolderId={bmManager.folderId}
@@ -1328,6 +1404,7 @@ export default function WorkspaceTabs({
                   onNavigate={navigate}
                   onOpenTab={(kind) => openTab(kind as TabKind)}
                   onBrowse={(url) => setTabUrl(tab.id, url)}
+                  onOpenUrl={openUrlTab}
                 />
               )}
             </div>
