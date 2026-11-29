@@ -2490,28 +2490,63 @@ async fn detach_tab(
 /// 拖拽影子窗口的 label（同一时刻只允许一个）。
 const DRAG_GHOST_LABEL: &str = "hx-drag-ghost";
 
-// ---- M6① 浏览器收藏夹 ----
+// ---- M6 浏览器收藏夹（v2：文件夹 + 图标 + Edge 导入导出）----
 
-/// 切换收藏（已存在则移除）。返回 true = 已收藏。
+/// 切换收藏（已存在则移除）。返回 true = 已收藏。icon：favicon dataURL/URL。
 #[tauri::command]
 fn browser_bookmark_toggle(
     app: tauri::AppHandle,
     url: String,
     title: String,
+    icon: Option<String>,
 ) -> Result<bool, String> {
-    crate::bookmarks::toggle(&app, &url, &title)
+    crate::bookmarks::toggle(&app, &url, &title, icon)
 }
 
-/// 全量收藏（新 → 旧）。
+/// 全量收藏数据（folders + items）。
 #[tauri::command]
-fn browser_bookmark_list(app: tauri::AppHandle) -> Vec<crate::bookmarks::Bookmark> {
-    crate::bookmarks::list(&app)
+fn browser_bookmark_list(app: tauri::AppHandle) -> crate::bookmarks::BookmarkStore {
+    crate::bookmarks::store(&app)
 }
 
-/// 删除一条收藏。
+/// 删除一条收藏（id 或 url）。
 #[tauri::command]
-fn browser_bookmark_remove(app: tauri::AppHandle, url: String) -> Result<(), String> {
-    crate::bookmarks::remove(&app, &url)
+fn browser_bookmark_remove(app: tauri::AppHandle, key: String) -> Result<(), String> {
+    crate::bookmarks::remove(&app, &key)
+}
+
+/// 新建文件夹，返回 id。
+#[tauri::command]
+fn browser_bookmark_add_folder(app: tauri::AppHandle, name: String) -> Result<String, String> {
+    crate::bookmarks::add_folder(&app, &name)
+}
+
+/// 删除文件夹（子条目回根层）。
+#[tauri::command]
+fn browser_bookmark_remove_folder(app: tauri::AppHandle, folder_id: String) -> Result<(), String> {
+    crate::bookmarks::remove_folder(&app, &folder_id)
+}
+
+/// 编辑收藏（标题/地址/归属文件夹）。
+#[tauri::command]
+fn browser_bookmark_update(
+    app: tauri::AppHandle,
+    id: String,
+    title: String,
+    url: String,
+    folder_id: Option<String>,
+) -> Result<(), String> {
+    crate::bookmarks::update_item(&app, &id, &title, &url, folder_id)
+}
+
+/// Edge 收藏 HTML 导入（前端 DOMParser 已解析成 folders + standalone）。
+#[tauri::command]
+fn browser_bookmark_import(
+    app: tauri::AppHandle,
+    folders: Vec<(String, Vec<crate::bookmarks::BookmarkItem>)>,
+    standalone: Vec<crate::bookmarks::BookmarkItem>,
+) -> Result<usize, String> {
+    crate::bookmarks::import(&app, folders, standalone)
 }
 
 /// 拖起来时浮出「半透明的标签影子」——一个**原生小窗口**，能跟着鼠标跑出主窗边界。
@@ -3114,6 +3149,10 @@ pub fn run() {    // 单实例守卫必须在建窗口之前抢：抢不到说�
             browser_bookmark_toggle,
             browser_bookmark_list,
             browser_bookmark_remove,
+            browser_bookmark_add_folder,
+            browser_bookmark_remove_folder,
+            browser_bookmark_update,
+            browser_bookmark_import,
             set_boss_recall,
             copy_reader_page,
             reveal_in_explorer,

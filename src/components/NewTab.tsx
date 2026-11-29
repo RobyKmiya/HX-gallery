@@ -3,10 +3,11 @@ import { api } from "../api";
 import type { Collection, NavIntent, WallpaperLockConfig } from "../types";
 import { wallpaperPreviewUrl } from "../wallpapers";
 import {
-  createBookmark,
-  readBookmarks,
-  saveBookmarks,
-  type Bookmark,
+  bookmarkIcon,
+  loadBookmarkStore,
+  removeBookmarkById,
+  toggleBookmark,
+  type BookmarkItem,
 } from "../bookmarks";
 
 /**
@@ -74,13 +75,25 @@ export default function NewTab({ libraryName, onNavigate, onOpenTab, onBrowse }:
   const [urls, setUrls] = useState<string[]>([]);
   const [index, setIndex] = useState(0);
 
-  const [bookmarks, setBookmarks] = useState<Bookmark[]>(() => readBookmarks());
+  const [bookmarks, setBookmarks] = useState<BookmarkItem[]>([]);
   const [adding, setAdding] = useState(false);
   const [draftName, setDraftName] = useState("");
   const [draftUrl, setDraftUrl] = useState("");
 
   useEffect(() => {
     void api.listCollections().then(setCollections).catch(() => {});
+  }, []);
+
+  // M6：网络收藏统一走 Rust 数据层（新页卡片 / 引擎书签栏同一份）。
+  // 首次加载会把 1.2.22 前的 localStorage 旧书签自动迁进去。
+  useEffect(() => {
+    let cancelled = false;
+    void loadBookmarkStore().then((store) => {
+      if (!cancelled) setBookmarks(store.items);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // 背景：读壁纸锁配置，逐张取预览小图（画廊走缩略图，不会卡）。
@@ -118,18 +131,22 @@ export default function NewTab({ libraryName, onNavigate, onOpenTab, onBrowse }:
   const addBookmark = () => {
     const url = normalizeAddress(draftUrl);
     if (!url) return;
-    const next = [...bookmarks, createBookmark(draftName, url)];
-    setBookmarks(next);
-    saveBookmarks(next);
-    setDraftName("");
-    setDraftUrl("");
-    setAdding(false);
+    void toggleBookmark(url, draftName.trim() || "", null)
+      .then(() => loadBookmarkStore())
+      .then((store) => {
+        setBookmarks(store.items);
+        setDraftName("");
+        setDraftUrl("");
+        setAdding(false);
+      })
+      .catch(() => {});
   };
 
   const removeBookmark = (id: string) => {
-    const next = bookmarks.filter((item) => item.id !== id);
-    setBookmarks(next);
-    saveBookmarks(next);
+    void removeBookmarkById(id)
+      .then(() => loadBookmarkStore())
+      .then((store) => setBookmarks(store.items))
+      .catch(() => {});
   };
 
   return (
@@ -196,16 +213,20 @@ export default function NewTab({ libraryName, onNavigate, onOpenTab, onBrowse }:
                     onClick={() => onBrowse(bookmark.url)}
                     title={bookmark.url}
                   >
-                    <span className="new-tab-bookmark-glyph">
-                      {bookmark.name.slice(0, 1).toUpperCase()}
+                    <img
+                      className="new-tab-bookmark-glyph"
+                      src={bookmarkIcon(bookmark.icon, bookmark.url)}
+                      alt=""
+                    />
+                    <span className="new-tab-bookmark-name">
+                      {bookmark.title || bookmark.url}
                     </span>
-                    <span className="new-tab-bookmark-name">{bookmark.name}</span>
                   </button>
                   <button
                     type="button"
                     className="new-tab-bookmark-remove"
                     onClick={() => removeBookmark(bookmark.id)}
-                    title="删除书签"
+                    title="删除收藏"
                   >
                     ×
                   </button>

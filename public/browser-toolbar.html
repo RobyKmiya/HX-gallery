@@ -21,6 +21,7 @@
     background: var(--bg); color: var(--text);
     font: 12px/1 "Segoe UI", "Microsoft YaHei UI", sans-serif;
     user-select: none;
+    display: flex; flex-direction: column;
   }
   .bar {
     display: flex; align-items: center; gap: 5px;
@@ -102,6 +103,87 @@
     user-select: text;
   }
   .sep { width: 1px; height: 20px; background: var(--line); flex: none; }
+  /* M6：书签栏第二行（新页时显示 / 设置常驻），高度由 Rust reposition 同步 */
+  #bookmarkBar {
+    display: none; align-items: center; gap: 3px;
+    height: 28px; padding: 0 8px; flex: none;
+    border-bottom: 1px solid var(--line);
+    background: linear-gradient(180deg, #15181d, #121419);
+    overflow-x: auto; scrollbar-width: none; white-space: nowrap;
+  }
+  #bookmarkBar::-webkit-scrollbar { display: none; }
+  #bookmarkBar.visible { display: flex; }
+  .bm-chip {
+    display: inline-flex; align-items: center; gap: 5px;
+    height: 22px; padding: 0 8px; flex: none;
+    border: none; border-radius: 6px;
+    background: transparent; color: var(--text);
+    font: inherit; cursor: pointer; max-width: 180px;
+  }
+  .bm-chip:hover { background: rgba(255,255,255,.08); }
+  .bm-chip .ico { width: 14px; height: 14px; flex: none; border-radius: 3px; }
+  .bm-chip .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bm-chip.folder { color: var(--accent); font-weight: 600; }
+  .bm-add {
+    flex: none; width: 22px; height: 22px; border-radius: 6px;
+    border: 1px dashed var(--line); background: transparent;
+    color: var(--muted); cursor: pointer; font-size: 13px; line-height: 1;
+  }
+  .bm-add:hover { color: var(--text); border-color: #3a404d; }
+  /* 收藏条目/文件夹的下拉面板（点击文件夹、编辑面板共用容器样式） */
+  .bm-pop {
+    position: fixed; z-index: 9999; min-width: 240px; max-width: 360px;
+    max-height: 55vh; overflow-y: auto; padding: 5px;
+    background: rgba(20,22,27,.98); border: 1px solid #333842; border-radius: 10px;
+    box-shadow: 0 10px 30px rgba(0,0,0,.5);
+    font: 12px "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  }
+  .bm-pop .bm-row {
+    display: flex; align-items: center; gap: 7px;
+    padding: 6px 9px; border-radius: 6px; cursor: pointer; color: #e8eaf0;
+    white-space: nowrap;
+  }
+  .bm-pop .bm-row:hover { background: #2c313c; }
+  .bm-pop .bm-row .ico { width: 15px; height: 15px; flex: none; border-radius: 3px; }
+  .bm-pop .bm-row .t { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+  .bm-pop .bm-row .del {
+    flex: none; color: var(--muted); width: 18px; height: 18px; line-height: 16px;
+    text-align: center; border-radius: 4px; font-size: 11px;
+  }
+  .bm-pop .bm-row .del:hover { background: #3a2126; color: var(--danger); }
+  .bm-pop .bm-head {
+    padding: 5px 9px; color: var(--muted); font-size: 11px;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .bm-pop .bm-empty { padding: 12px; color: var(--muted); text-align: center; }
+  .bm-pop .bm-act {
+    padding: 6px 9px; border-radius: 6px; cursor: pointer; color: #e8eaf0;
+    white-space: nowrap;
+  }
+  .bm-pop .bm-act:hover { background: #2c313c; }
+  /* 编辑收藏的弹层表单 */
+  .bm-edit { position: fixed; inset: 0; z-index: 10000; background: rgba(0,0,0,.45); }
+  .bm-edit .card {
+    position: absolute; left: 50%; top: 42%; transform: translate(-50%, -50%);
+    width: 340px; padding: 16px; border-radius: 12px;
+    background: #1d2027; border: 1px solid #333842;
+    box-shadow: 0 18px 44px rgba(0,0,0,.6);
+  }
+  .bm-edit h3 { margin: 0 0 12px; font-size: 13.5px; color: var(--text); }
+  .bm-edit label { display: block; margin: 10px 0 4px; color: var(--muted); font-size: 11px; }
+  .bm-edit input, .bm-edit select {
+    width: 100%; height: 30px; padding: 0 9px; border-radius: 7px;
+    border: 1px solid var(--line); background: #0f1116; color: var(--text);
+    font: inherit; outline: none; box-sizing: border-box;
+  }
+  .bm-edit input:focus, .bm-edit select:focus { border-color: var(--accent); }
+  .bm-edit .btns { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; }
+  .bm-edit .btns button {
+    height: 28px; padding: 0 14px; border-radius: 7px;
+    border: 1px solid var(--line); background: var(--bg-raised); color: var(--text);
+    cursor: pointer;
+  }
+  .bm-edit .btns button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
   /* M6①：收藏键已收藏态（⭐ 填金色）+ 收藏夹下拉 */
   #bookmark.bookmarked { color: #f0b574; }
   .bm-menu {
@@ -149,6 +231,7 @@
   <button id="detach" title="弹出为独立窗口（M5 逃生舱）" style="display:none">⤢</button>
   <button id="settings" title="浏览器设置（Ctrl+,）">⚙</button>
 </div>
+<div id="bookmarkBar" title="收藏夹栏（右键管理）"></div>
 
 <!-- 外置脚本：正式包 CSP 为 script-src 'self'，内联脚本会被整段拦掉。 -->
 <script src="browser-toolbar.js"></script>

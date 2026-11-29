@@ -82,6 +82,12 @@
     // M6①：⭐ 填充态（当前页是否已收藏）
     var bm = $("bookmark");
     if (bm) bm.classList.toggle("bookmarked", !!state.bookmarked);
+    // M6：书签栏跟随状态渲染；首次状态到达时顺手拉一次全量收藏数据
+    if (bmStore.__notLoaded) {
+      bmStore.__notLoaded = false;
+      req("bookmark-list");
+    }
+    renderBookmarkBar();
 
     // 标签条（M5①：按域名分组 + 折叠；M5②：拖拽重排保持原 reorder action）
     var tabs = $("tabs");
@@ -264,73 +270,6 @@
     req(state && state.loading ? "stop" : "reload");
   });
   $("home").addEventListener("click", function () { req("home"); });
-  // M6① 收藏键：点击切换收藏；右键打开收藏夹下拉。
-  $("bookmark").addEventListener("click", function () { req("bookmark-toggle"); });
-  $("bookmark").addEventListener("contextmenu", function (e) {
-    e.preventDefault();
-    openBookmarkMenu();
-  });
-  // 收藏夹下拉数据由引擎推回（__xkBookmarks），到货即渲染。
-  window.__xkBookmarksReady = function () { renderBookmarkMenu(window.__xkBookmarks || []); };
-
-  function openBookmarkMenu() {
-    var old = document.getElementById("hxBmMenu");
-    if (old) { old.remove(); return; }
-    // 先铺一个空壳，列表等引擎回包后填充（req → handle_toolbar_action → eval 推回）。
-    var menu = document.createElement("div");
-    menu.id = "hxBmMenu";
-    menu.className = "bm-menu";
-    menu.innerHTML = '<div class="bm-head"><span>收藏夹</span><span></span></div><div class="bm-empty">载入中…</div>';
-    document.body.appendChild(menu);
-    req("bookmark-list");
-  }
-  function closeBookmarkMenu(e) {
-    if (e && e.target && e.target.closest && e.target.closest("#hxBmMenu")) return;
-    var old = document.getElementById("hxBmMenu");
-    if (old) old.remove();
-    if (e) document.removeEventListener("mousedown", closeBookmarkMenu, true);
-  }
-  function renderBookmarkMenu(items) {
-    var menu = document.getElementById("hxBmMenu");
-    if (!menu) return;
-    while (menu.children.length > 1) menu.removeChild(menu.lastChild);
-    if (!items.length) {
-      var empty = document.createElement("div");
-      empty.className = "bm-empty";
-      empty.textContent = "还没有收藏——点旁边的 ☆ 收藏当前页";
-      menu.appendChild(empty);
-      return;
-    }
-    items.forEach(function (bm) {
-      var row = document.createElement("div");
-      row.className = "bm-item";
-      var t = document.createElement("span");
-      t.className = "t";
-      t.textContent = bm.title || bm.url;
-      t.title = bm.url;
-      var del = document.createElement("span");
-      del.className = "del";
-      del.textContent = "×";
-      del.title = "删除这条收藏";
-      del.addEventListener("mousedown", function (e) {
-        e.preventDefault(); e.stopPropagation();
-        req("bookmark-remove", { url: bm.url });
-        row.remove();
-      });
-      row.appendChild(t);
-      row.appendChild(del);
-      row.addEventListener("mousedown", function (e) {
-        e.preventDefault(); e.stopPropagation();
-        closeBookmarkMenu();
-        req("open-url", { url: bm.url });
-      });
-      menu.appendChild(row);
-    });
-    // 点外面关闭（菜单渲染后才挂，避免打开菜单那一下误关）
-    setTimeout(function () {
-      document.addEventListener("mousedown", closeBookmarkMenu, true);
-    }, 0);
-  }
   // 新建标签不传 url：由引擎按设置决定（主页 / 空白页）。
   // 以前传的是当前页地址，点一下「+」等于复制当前标签，看着像按钮坏了。
   $("newtab").addEventListener("click", function () { req("new"); });
@@ -338,6 +277,339 @@
   $("zoomOut").addEventListener("click", function () { req("zoomOut"); });
   $("zoom").addEventListener("click", function () { req("zoomReset"); });
   $("settings").addEventListener("click", function () { req("openSettings"); });
+
+  // =====================================================================
+  // M6 收藏夹栏（书签栏第二行）：文件夹折叠 + favicon + 右键管理 + 编辑面板
+  // + Edge 收藏 HTML 导入导出。数据统一在 Rust browser-bookmarks.json v2，
+  // 新页 React 卡片与这里是同一份数据源。
+  // =====================================================================
+
+  var bmStore = { folders: [], items: [], __notLoaded: true };
+  var editTarget = null; // 正在编辑的条目
+
+  function iconSrc(icon, url) {
+    if (icon) return icon;
+    // 没有图标就用域名首字母兜底（dataURL SVG，不用外网服务）
+    var host = "";
+    try { host = new URL(url).hostname.replace(/^www\./, ""); } catch (e) {}
+    var ch = (host[0] || "?").toUpperCase();
+    return "data:image/svg+xml;utf8," + encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15">' +
+      '<rect width="15" height="15" rx="3" fill="#39415a"/>' +
+      '<text x="7.5" y="11" font-size="9" text-anchor="middle" fill="#c9d1ee" font-family="Segoe UI">' +
+      ch + '</text></svg>');
+  }
+
+  window.__xkBookmarksReady = function () {
+    bmStore = window.__xkBookmarks || { folders: [], items: [] };
+    renderBookmarkBar();
+    refreshOpenPops();
+  };
+
+  function renderBookmarkBar() {
+    var bar = $("bookmarkBar");
+    if (!bar) return;
+    bar.style.display = (state && state.barVisible) ? "flex" : "none";
+    bar.textContent = "";
+    // 文件夹 chip（点击弹下拉）
+    (bmStore.folders || []).slice().sort(function (a, b) { return a.order - b.order; })
+      .forEach(function (folder) {
+        var chip = document.createElement("button");
+        chip.className = "bm-chip folder";
+        chip.innerHTML = '<span>📁</span><span class="t"></span>';
+        chip.querySelector(".t").textContent = folder.name;
+        chip.addEventListener("click", function (e) {
+          e.stopPropagation();
+          toggleFolderPop(chip, folder);
+        });
+        bar.appendChild(chip);
+      });
+    // 根条目 chip
+    (bmStore.items || []).filter(function (it) { return !it.folder_id; })
+      .forEach(function (it) {
+        bar.appendChild(bmChip(it));
+      });
+    // 尾部 ＋：新建文件夹（也放进了右键菜单，这里给个快捷点）
+    var add = document.createElement("button");
+    add.className = "bm-add";
+    add.textContent = "＋";
+    add.title = "新建文件夹（右键书签栏：导入 / 导出）";
+    add.addEventListener("click", function (e) {
+      e.stopPropagation();
+      var name = prompt("文件夹名称：");
+      if (name && name.trim()) req("bookmark-add-folder", { name: name.trim() });
+    });
+    bar.appendChild(add);
+  }
+
+  function bmChip(item) {
+    var chip = document.createElement("button");
+    chip.className = "bm-chip";
+    chip.title = item.url;
+    var ico = document.createElement("img");
+    ico.className = "ico";
+    ico.src = iconSrc(item.icon, item.url);
+    var t = document.createElement("span");
+    t.className = "t";
+    t.textContent = item.title || item.url;
+    chip.appendChild(ico);
+    chip.appendChild(t);
+    chip.addEventListener("click", function () {
+      req("open-url", { url: item.url });
+    });
+    chip.addEventListener("contextmenu", function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      openItemMenu(e.clientX, e.clientY, item);
+    });
+    return chip;
+  }
+
+  // ---- 弹出面板（文件夹下拉 / 条目右键 / 书签栏右键共用容器） ----
+
+  function closePops() {
+    document.querySelectorAll(".bm-pop").forEach(function (pop) { pop.remove(); });
+    document.removeEventListener("mousedown", popOutside, true);
+  }
+  function popOutside(e) {
+    if (!e.target.closest || !e.target.closest(".bm-pop")) closePops();
+  }
+  function armPopOutside() {
+    setTimeout(function () {
+      document.addEventListener("mousedown", popOutside, true);
+    }, 0);
+  }
+  function makePop(anchor) {
+    closePops();
+    var pop = document.createElement("div");
+    pop.className = "bm-pop";
+    document.body.appendChild(pop);
+    var rect = anchor.getBoundingClientRect();
+    pop.style.left = Math.max(4, Math.min(rect.left, window.innerWidth - 280)) + "px";
+    pop.style.top = (rect.bottom + 4) + "px";
+    armPopOutside();
+    return pop;
+  }
+  // 已开着的项目弹出（数据刷新后重绘）
+  function refreshOpenPops() { /* 数据更新由各处主动重渲染，这里不做强刷 */ }
+
+  function toggleFolderPop(anchor, folder) {
+    var existed = document.querySelector(".bm-pop[data-folder]");
+    if (existed && existed.dataset.folder === folder.id) { closePops(); return; }
+    var pop = makePop(anchor);
+    pop.dataset.folder = folder.id;
+    var head = document.createElement("div");
+    head.className = "bm-head";
+    head.innerHTML = "<span></span>";
+    head.querySelector("span").textContent = "📁 " + folder.name;
+    pop.appendChild(head);
+    var items = (bmStore.items || []).filter(function (it) { return it.folder_id === folder.id; });
+    if (!items.length) {
+      var empty = document.createElement("div");
+      empty.className = "bm-empty";
+      empty.textContent = "这个文件夹还没有收藏";
+      pop.appendChild(empty);
+      return;
+    }
+    items.forEach(function (it) { pop.appendChild(bmRow(it)); });
+  }
+
+  function bmRow(item) {
+    var row = document.createElement("div");
+    row.className = "bm-row";
+    var ico = document.createElement("img");
+    ico.className = "ico";
+    ico.src = iconSrc(item.icon, item.url);
+    var t = document.createElement("span");
+    t.className = "t";
+    t.textContent = item.title || item.url;
+    row.appendChild(ico);
+    row.appendChild(t);
+    row.addEventListener("mousedown", function (e) {
+      e.preventDefault(); e.stopPropagation();
+      closePops();
+      req("open-url", { url: item.url });
+    });
+    return row;
+  }
+
+  function openItemMenu(x, y, item) {
+    closePops();
+    var pop = document.createElement("div");
+    pop.className = "bm-pop";
+    document.body.appendChild(pop);
+    pop.style.left = Math.max(4, Math.min(x, window.innerWidth - 220)) + "px";
+    pop.style.top = y + "px";
+    armPopOutside();
+    function act(label, fn) {
+      var el = document.createElement("div");
+      el.className = "bm-act";
+      el.textContent = label;
+      el.addEventListener("mousedown", function (e) {
+        e.preventDefault(); e.stopPropagation(); closePops(); fn();
+      });
+      pop.appendChild(el);
+    }
+    act("在新标签打开", function () { req("open-url", { url: item.url }); });
+    act("编辑…", function () { openEdit(item); });
+    act("删除", function () { req("bookmark-remove", { key: item.id }); });
+  }
+
+  function openBarMenu(x, y) {
+    closePops();
+    var pop = document.createElement("div");
+    pop.className = "bm-pop";
+    document.body.appendChild(pop);
+    pop.style.left = Math.max(4, Math.min(x, window.innerWidth - 220)) + "px";
+    pop.style.top = y + "px";
+    armPopOutside();
+    function act(label, fn) {
+      var el = document.createElement("div");
+      el.className = "bm-act";
+      el.textContent = label;
+      el.addEventListener("mousedown", function (e) {
+        e.preventDefault(); e.stopPropagation(); closePops(); fn();
+      });
+      pop.appendChild(el);
+    }
+    act("新建文件夹…", function () {
+      var name = prompt("文件夹名称：");
+      if (name && name.trim()) req("bookmark-add-folder", { name: name.trim() });
+    });
+    act("导入收藏（Edge 导出的 HTML）…", pickImportFile);
+    act("导出收藏（Edge 兼容 HTML）", function () { req("bookmark-export"); });
+  }
+
+  $("bookmarkBar").addEventListener("contextmenu", function (e) {
+    // 条目自己的右键已 stopPropagation；走到这里就是空白处
+    if (e.target.closest(".bm-chip")) return;
+    e.preventDefault();
+    openBarMenu(e.clientX, e.clientY);
+  });
+
+  // ---- 编辑收藏弹层 ----
+
+  function openEdit(item) {
+    editTarget = item;
+    var mask = document.createElement("div");
+    mask.className = "bm-edit";
+    mask.id = "hxBmEdit";
+    var folders = (bmStore.folders || []).slice().sort(function (a, b) { return a.order - b.order; });
+    var options = ['<option value="">收藏夹栏（根）</option>'];
+    folders.forEach(function (f) {
+      var sel = item.folder_id === f.id ? " selected" : "";
+      options.push('<option value="' + f.id + '"' + sel + "></option>");
+    });
+    mask.innerHTML =
+      '<div class="card"><h3>编辑收藏</h3>' +
+      '<label>名称</label><input id="hxBmName" />' +
+      '<label>URL</label><input id="hxBmUrl" spellcheck="false" />' +
+      '<label>文件夹</label><select id="hxBmFolder">' + options.join("") + "</select>" +
+      '<div class="btns"><button id="hxBmCancel">取消</button>' +
+      '<button id="hxBmSave" class="primary">保存</button></div></div>';
+    document.body.appendChild(mask);
+    mask.querySelector("#hxBmName").value = item.title || "";
+    mask.querySelector("#hxBmUrl").value = item.url || "";
+    // option 文本在 DOM 属性里不好内联（含 <>），逐个补
+    var select = mask.querySelector("#hxBmFolder");
+    folders.forEach(function (f, i) { select.options[i + 1].textContent = f.name; });
+    mask.querySelector("#hxBmCancel").addEventListener("click", function () { mask.remove(); });
+    mask.addEventListener("mousedown", function (e) { if (e.target === mask) mask.remove(); });
+    mask.querySelector("#hxBmSave").addEventListener("click", function () {
+      req("bookmark-update", {
+        id: editTarget.id,
+        title: mask.querySelector("#hxBmName").value.trim(),
+        url: mask.querySelector("#hxBmUrl").value.trim(),
+        folderId: select.value,
+      });
+      mask.remove();
+    });
+  }
+
+  // ---- Edge 收藏 HTML 导入（Netscape 格式，前端解析后提交） ----
+
+  var importInput = null;
+  function pickImportFile() {
+    if (!importInput) {
+      importInput = document.createElement("input");
+      importInput.type = "file";
+      importInput.accept = ".html,.htm,text/html";
+      importInput.style.display = "none";
+      importInput.addEventListener("change", function () {
+        var file = importInput.files && importInput.files[0];
+        if (!file) return;
+        var reader = new FileReader();
+        reader.onload = function () { importNetscape(String(reader.result || "")); };
+        reader.readAsText(file);
+        importInput.value = "";
+      });
+      document.body.appendChild(importInput);
+    }
+    importInput.click();
+  }
+
+  function importNetscape(html) {
+    try {
+      var doc = new DOMParser().parseFromString(html, "text/html");
+      var folders = [];
+      var standalone = [];
+      var topDl = doc.querySelector("dl");
+      if (!topDl) { window.__xkToast && window.__xkToast("没解析到收藏数据", "bad"); return; }
+      function parseDt(dlEl, intoFolder) {
+        var children = dlEl.children;
+        var pendingFolderName = null;
+        for (var i = 0; i < children.length; i++) {
+          var node = children[i];
+          var tag = node.tagName ? node.tagName.toLowerCase() : "";
+          if (tag === "h3") {
+            pendingFolderName = (node.textContent || "").trim();
+          } else if (tag === "a") {
+            var url = node.getAttribute("href") || "";
+            if (!/^https?:/i.test(url)) continue;
+            var item = {
+              id: "",
+              url: url,
+              title: (node.textContent || "").trim().slice(0, 120) || url,
+              folder_id: null,
+              icon: node.getAttribute("icon") || null,
+              ts: Number(node.getAttribute("add_date")) || 0,
+            };
+            if (intoFolder) { intoFolder.items.push(item); }
+            else { standalone.push(item); }
+          } else if (tag === "dl") {
+            // H3 后面紧跟的子 DL：开一个文件夹收进去
+            var folder = { name: pendingFolderName || "导入文件夹", items: [] };
+            pendingFolderName = null;
+            parseDt(node, folder);
+            if (folder.items.length) folders.push(folder);
+          } else if (tag === "p") {
+            continue;
+          }
+        }
+      }
+      parseDt(topDl, null);
+      if (!folders.length && !standalone.length) {
+        window.__xkToast && window.__xkToast("HTML 里没有可导入的链接", "bad");
+        return;
+      }
+      req("bookmark-import", { folders: folders, standalone: standalone });
+    } catch (err) {
+      window.__xkToast && window.__xkToast("解析失败：" + err.message, "bad");
+    }
+  }
+
+  // 导出：Rust 拼 Netscape HTML 推回，这里触发下载
+  window.__xkExportHtml = function (html) {
+    try {
+      var blob = new Blob([html], { type: "text/html" });
+      var a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "favorites_" + new Date().toISOString().slice(0, 10).replace(/-/g, "_") + ".html";
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(function () { a.remove(); }, 200);
+    } catch (e) {}
+  };
   // M5③ 逃生舱：内嵌引擎一键弹出为独立原生窗口。
   var detachBtn = $("detach");
   if (detachBtn) detachBtn.addEventListener("click", function () { req("detach"); });

@@ -8475,6 +8475,13 @@ body.is-splitting {
   font-size: 14px;
 }
 
+/* M6：书签卡图标从字母块换成站点 favicon（img 元素） */
+img.new-tab-bookmark-glyph {
+  object-fit: cover;
+  background: rgba(124, 147, 255, 0.12);
+  padding: 2px;
+}
+
 .new-tab-bookmark-name {
   font-size: 11.5px;
   max-width: 100%;

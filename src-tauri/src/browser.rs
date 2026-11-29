@@ -35,6 +35,37 @@ use crate::userscripts::{self, ScriptMeta};
 
 /// 工具栏条的逻辑高度（像素）。内容 webview 从这条线以下开始铺。
 const TOOLBAR_HEIGHT: f64 = 38.0;
+/// M6：收藏夹栏（书签栏）行高。可见时工具栏 webview 总高 = TOOLBAR_HEIGHT + 本值。
+const BOOKMARK_BAR_HEIGHT: f64 = 28.0;
+
+/// 书签栏是否可见（给定状态）：常驻开关打开，或当前标签是空白新页。
+/// 判定权在 Rust（reposition 与 push_state 用同一份判定），toolbar JS 只跟随渲染。
+fn bar_visible_of(state: &BrowserState) -> bool {
+    if state.settings.bookmark_bar_always {
+        return true;
+    }
+    let url = state
+        .tabs
+        .iter()
+        .find(|tab| tab.id == state.active)
+        .map(|tab| tab.url.clone())
+        .unwrap_or_default();
+    url.is_empty() || url == "about:blank" || url.starts_with("huaxia:newtab")
+}
+
+/// 收藏夹栏可见（查表版；state 未注册时按不可见）。
+fn bookmark_bar_visible(label: &str) -> bool {
+    with_state(label, |state| bar_visible_of(state)).unwrap_or(false)
+}
+
+/// 工具栏 webview 总高：导航行 +（可见时）收藏夹行。
+fn toolbar_height(label: &str) -> f64 {
+    if bookmark_bar_visible(label) {
+        TOOLBAR_HEIGHT + BOOKMARK_BAR_HEIGHT
+    } else {
+        TOOLBAR_HEIGHT
+    }
+}
 
 /// 特殊「主页」标记：工具栏 ⌂ 看到它不导航，改为发事件让主窗把该标签切回画匣新页。
 /// 画匣新页是主窗里的 React 组件，webview 没法直接显示（管理员 2026-11-25：⌂ 不该回 e-hentai）。
@@ -76,6 +107,10 @@ pub struct BrowserSettings {
     /// 广告拦截总开关（内置名单 + 自定义 adblock.txt）。settings.json 是唯一真源，
     /// D2 面板/主设置里的同名开关都写这里（1.1.96 整合）。
     pub adblock: bool,
+    /// M6：收藏夹栏（书签栏）常驻展示；false = 仅新页标签时展示。
+    /// settings.json 是唯一真源，旧文件没有该字段时按 false（仅新页）。
+    #[serde(default)]
+    pub bookmark_bar_always: bool,
 }
 
 impl Default for BrowserSettings {
@@ -92,6 +127,7 @@ impl Default for BrowserSettings {
             save_dir: String::new(),
             picker: true,
             adblock: true,
+            bookmark_bar_always: false,
         }
     }
 }
@@ -209,6 +245,9 @@ struct BrowserState {
     /// COM 回调线程不能直接执行动作（会带 30s 等待的建标签流程），
     /// 压队、由工具栏轮询器统一消费（与页面 JS 队列同一条通路）。
     accel_queue: std::collections::VecDeque<(String, String)>,
+    /// M6：书签栏上次可见性——可见性翻转时触发一次 reposition（工具栏多一行，
+    /// 内容区 top/高要平移）。判定源 = bar_visible_of(state)。
+    last_bar_visible: bool,
 }
 
 struct TabRecord {
@@ -220,6 +259,8 @@ struct TabRecord {
     zoom: f64,
     /// 正在加载（工具栏用来转刷新按钮/地址栏左侧指示）。
     loading: bool,
+    /// favicon（内容页脚本上报 link[rel~=icon]，M6②收藏时随条目落盘）。
+    icon: Option<String>,
 }
 
 /// 所有存活浏览器实例的状态表。
@@ -1284,6 +1325,7 @@ fn open_hosted(
                     title: String::new(),
                     zoom: 1.0,
                     loading: false,
+                    icon: None,
                 }],
                 active: first_tab_id,
                 // 设置以落盘文件为准：面板改过的主页/步进/快捷键，重开窗口即生效。
@@ -1297,6 +1339,7 @@ fn open_hosted(
                 opts,
                 last_pushed: String::new(),
                 accel_queue: std::collections::VecDeque::new(),
+                last_bar_visible: false,
             };
             crumb("注册浏览器状态");
             register_browser(&label, state, &app_for_window);
@@ -1524,6 +1567,7 @@ pub fn new_tab(app: &AppHandle, label: &str, url: &str, activate: bool) -> Resul
                     title: String::new(),
                     zoom: 1.0,
                     loading: false,
+                    icon: None,
                 };
                 if activate_for_thread {
                     let olds: Vec<_> = state.tabs.iter().map(|tab| tab.webview.clone()).collect();
@@ -2496,6 +2540,14 @@ const CONTENT_SHORTCUTS_SCRIPT: &str = r###"
           action: "noteUrl",
           url: location.href,
         });
+        // M6②：顺手上报 favicon（收藏时随条目落盘，书签栏/新页卡片展示用）。
+        var iconLink = document.querySelector('link[rel~="icon"], link[rel="shortcut icon"], link[rel="apple-touch-icon"]');
+        var icon = iconLink && iconLink.href ? iconLink.href : null;
+        (window.__xkReqQ = window.__xkReqQ || []).push({
+          action: "noteIcon",
+          url: location.href,
+          icon: icon,
+        });
       } catch (e) {}
     }
     try {
@@ -3104,6 +3156,20 @@ fn handle_toolbar_action(
             }
             Ok(())
         }
+        // M6②：内容页上报 favicon（report() 随导航触发），存进标签记录，
+        // 收藏时随条目落盘；换标签/刷新后由新一轮上报覆盖。
+        "noteIcon" => {
+            let url = req.get("url").and_then(|v| v.as_str()).unwrap_or("");
+            let icon = req.get("icon").and_then(|v| v.as_str()).map(|v| v.to_string());
+            if !url.is_empty() {
+                with_state(label, |state| {
+                    if let Some(tab) = state.tabs.iter_mut().find(|tab| tab.url == url) {
+                        tab.icon = icon;
+                    }
+                });
+            }
+            Ok(())
+        }
         // 登录框自动填充：按 host 查账号簿（DPAPI 密文），回调页面填表。
         // 没保存过这站账号就安静跳过，绝不影响正常浏览。明文只在这一次 eval 里
         // 出现，不写日志、不落盘。
@@ -3324,14 +3390,20 @@ else if(window.__xkTip)window.__xkTip('这个页面没有元素屏蔽（脚本�
             }
             Ok(())
         }
-        // M6① 收藏/取消收藏当前页：工具栏 ⭐ 点击。
+        // M6① 收藏/取消收藏当前页：工具栏 ⭐ 点击（favicon 一并落盘）。
         "bookmark-toggle" => {
-            let (url, title) = with_state(label, |state| {
+            let (url, title, icon) = with_state(label, |state| {
                 state
                     .tabs
                     .iter()
                     .find(|tab| tab.id == state.active)
-                    .map(|tab| (tab.url.clone(), tab.title.clone()))
+                    .map(|tab| {
+                        (
+                            tab.url.clone(),
+                            tab.title.clone(),
+                            tab.icon.clone(),
+                        )
+                    })
                     .unwrap_or_default()
             })
             .unwrap_or_default();
@@ -3342,7 +3414,7 @@ else if(window.__xkTip)window.__xkTip('这个页面没有元素屏蔽（脚本�
                 return Ok(());
             }
             let clean = crate::bookmarks::clean_title(&title, &url);
-            match crate::bookmarks::toggle(app, &url, &clean) {
+            match crate::bookmarks::toggle(app, &url, &clean, icon) {
                 Ok(true) => {
                     let _ = toolbar.eval(
                         "window.__xkToast && window.__xkToast('已加入收藏夹', 'ok');",
@@ -3364,15 +3436,65 @@ else if(window.__xkTip)window.__xkTip('这个页面没有元素屏蔽（脚本�
             // ⭐ 填充态跟着变（state 里的 bookmarked 由 push_state 重算，这里强制推）
             with_state(label, |state| state.last_pushed.clear());
             push_state(label);
+            push_bookmarks(label);
             Ok(())
         }
-        // M6① 收藏夹下拉：把全量列表推给工具栏页（__xkBookmarks），JS 拿到后渲染。
+        // M6① 收藏夹全量数据推给工具栏页（folders + items，书签栏/下拉/编辑面板共用）。
         "bookmark-list" => {
-            let items = crate::bookmarks::list(app);
-            let json = serde_json::to_string(&items).unwrap_or_else(|_| "[]".to_string());
-            let _ = toolbar.eval(&format!(
-                "window.__xkBookmarks = {json}; if (window.__xkBookmarksReady) window.__xkBookmarksReady();"
-            ));
+            push_bookmarks(label);
+            Ok(())
+        }
+        // M6 完全体：文件夹新建 / 收藏编辑 / Edge 导入，都由工具栏页表单提交。
+        "bookmark-add-folder" => {
+            let name = req
+                .get("name")
+                .and_then(|value| value.as_str())
+                .unwrap_or("")
+                .to_string();
+            crate::bookmarks::add_folder(app, &name)?;
+            push_bookmarks(label);
+            Ok(())
+        }
+        "bookmark-update" => {
+            let id = req.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let title = req.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let url = req.get("url").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let folder_id = req
+                .get("folderId")
+                .and_then(|v| v.as_str())
+                .map(|v| v.to_string());
+            crate::bookmarks::update_item(app, &id, &title, &url, folder_id)?;
+            with_state(label, |state| state.last_pushed.clear());
+            push_state(label);
+            push_bookmarks(label);
+            Ok(())
+        }
+        "bookmark-import" => {
+            let folders: Vec<(String, Vec<crate::bookmarks::BookmarkItem>)> = req
+                .get("folders")
+                .and_then(|value| serde_json::from_value(value.clone()).ok())
+                .unwrap_or_default();
+            let standalone: Vec<crate::bookmarks::BookmarkItem> = req
+                .get("standalone")
+                .and_then(|value| serde_json::from_value(value.clone()).ok())
+                .unwrap_or_default();
+            match crate::bookmarks::import(app, folders, standalone) {
+                Ok(count) => {
+                    let _ = toolbar.eval(&format!(
+                        "window.__xkToast && window.__xkToast({}, 'ok');",
+                        serde_json::to_string(&format!("导入完成：{count} 条"))
+                            .unwrap_or_else(|_| "\"导入完成\"".to_string())
+                    ));
+                    push_bookmarks(label);
+                }
+                Err(error) => {
+                    let _ = toolbar.eval(&format!(
+                        "window.__xkToast && window.__xkToast({}, 'bad');",
+                        serde_json::to_string(&format!("导入失败：{error}"))
+                            .unwrap_or_else(|_| "\"导入失败\"".to_string())
+                    ));
+                }
+            }
             Ok(())
         }
         // M6② 选中文字搜标签：引擎右键「在画匣搜索」→ 宿主切回主页并落搜索词。
@@ -3386,17 +3508,19 @@ else if(window.__xkTip)window.__xkTip('这个页面没有元素屏蔽（脚本�
         }
         // M6① 收藏夹下拉里的删除。
         "bookmark-remove" => {
-            let url = req
-                .get("url")
+            let key = req
+                .get("key")
+                .or_else(|| req.get("url"))
                 .and_then(|value| value.as_str())
                 .unwrap_or("")
                 .to_string();
-            crate::bookmarks::remove(app, &url)?;
+            crate::bookmarks::remove(app, &key)?;
             with_state(label, |state| state.last_pushed.clear());
             push_state(label);
+            push_bookmarks(label);
             Ok(())
         }
-        // M6① 收藏夹点击跳转：在当前引擎开新标签并激活。
+        // M6 收藏夹点击跳转：在当前引擎开新标签并激活。
         "open-url" => {
             let url = req
                 .get("url")
@@ -3406,6 +3530,63 @@ else if(window.__xkTip)window.__xkTip('这个页面没有元素屏蔽（脚本�
             if !url.trim().is_empty() {
                 return handle_toolbar_action(app, label, toolbar, req, "new", &url);
             }
+            Ok(())
+        }
+        // M6 导出收藏：拼 Netscape 格式（Edge「导入收藏夹」可直接吃），推回工具栏
+        // 页触发浏览器下载（favorites_yyyy_mm_dd.html）。
+        "bookmark-export" => {
+            let store = crate::bookmarks::store(app);
+            let mut out = String::new();
+            out.push_str("<!DOCTYPE NETSCAPE-Bookmark-file-1>\n");
+            out.push_str("<META HTTP-EQUIV=\"Content-Type\" CONTENT=\"text/html; charset=UTF-8\">\n");
+            out.push_str("<TITLE>Bookmarks</TITLE>\n<H1>Bookmarks</H1>\n<DL><p>\n");
+            let item_line = |item: &crate::bookmarks::BookmarkItem| -> String {
+                let mut line = format!(
+                    "    <DT><A HREF=\"{}\" ADD_DATE=\"{}\"",
+                    item.url.replace('"', "%22"),
+                    item.ts
+                );
+                if let Some(icon) = &item.icon {
+                    if icon.starts_with("data:") {
+                        line.push_str(&format!(
+                            " ICON=\"{}\"",
+                            icon.replace('"', "%22")
+                        ));
+                    }
+                }
+                let title = item
+                    .title
+                    .replace('&', "&amp;")
+                    .replace('<', "&lt;")
+                    .replace('>', "&gt;");
+                line.push_str(&format!(">{title}</A>\n"));
+                line
+            };
+            for folder in &store.folders {
+                let name = folder
+                    .name
+                    .replace('&', "&amp;")
+                    .replace('<', "&lt;")
+                    .replace('>', "&gt;");
+                out.push_str(&format!("    <DT><H3 ADD_DATE=\"{}\">{name}</H3>\n    <DL><p>\n", folder.order));
+                for item in &store.items {
+                    if item.folder_id.as_deref() == Some(folder.id.as_str()) {
+                        out.push_str(&item_line(item));
+                    }
+                }
+                out.push_str("    </DL><p>\n");
+            }
+            for item in &store.items {
+                if item.folder_id.is_none() {
+                    out.push_str(&item_line(item));
+                }
+            }
+            out.push_str("</DL><p>\n");
+            let _ = toolbar.eval(&format!(
+                "window.__xkExportHtml && window.__xkExportHtml({});",
+                serde_json::to_string(&out)
+                    .unwrap_or_else(|_| "\"\"".to_string())
+            ));
             Ok(())
         }
         _ => Ok(()),
@@ -4306,7 +4487,14 @@ fn push_state(label: &str) {
     let Some(toolbar) = toolbar_of(label) else {
         return;
     };
+    let mut bar_changed = false;
     let state_json = with_state(label, |state| {
+        // M6：书签栏可见性翻转 → 工具栏总高变化，闭包外触发一次 reposition
+        let visible = bar_visible_of(state);
+        if state.last_bar_visible != visible {
+            state.last_bar_visible = visible;
+            bar_changed = true;
+        }
         let tabs: Vec<serde_json::Value> = state
             .tabs
             .iter()
@@ -4334,6 +4522,8 @@ fn push_state(label: &str) {
                 state.window.app_handle(),
                 &active_url,
             ),
+            // M6：书签栏可见性（JS 跟随渲染第二行；高度由 reposition 同步调）
+            "barVisible": bar_visible_of(state),
             "embedded": state.embedded,
             "settings": state.settings,
         })
@@ -4353,10 +4543,31 @@ fn push_state(label: &str) {
         return;
     }
     let _ = toolbar.eval(&format!("window.__xkState = {state_json};"));
+    // 可见性翻转要在状态推给 JS 的同时把摆位挪好，两侧行为保持一致。
+    if bar_changed {
+        reposition(label);
+    }
 }
 
 fn is_embedded(label: &str) -> bool {
     with_state(label, |state| state.embedded).unwrap_or(false)
+}
+
+/// M6：把收藏全量数据（folders + items）推给工具栏页。
+/// 书签栏 / 收藏夹下拉 / 编辑面板共用这一份数据（`window.__xkBookmarks`）。
+/// 不塞进 push_state：条目带 favicon dataURL 时体积可能很大，200ms 轮询推不动。
+fn push_bookmarks(label: &str) {
+    let Some(toolbar) = toolbar_of(label) else {
+        return;
+    };
+    let Some(app) = with_state(label, |state| state.window.app_handle().clone()) else {
+        return;
+    };
+    let json = serde_json::to_string(&crate::bookmarks::store(&app))
+        .unwrap_or_else(|_| "{\"folders\":[],\"items\":[]}".to_string());
+    let _ = toolbar.eval(&format!(
+        "window.__xkBookmarks = {json}; if (window.__xkBookmarksReady) window.__xkBookmarksReady();"
+    ));
 }
 
 /// 内置模式：同步 React 占位矩形（逻辑像素），随即重摆。
@@ -4508,11 +4719,13 @@ fn reposition(label: &str) {
             )
         }
     };
+    // M6：书签栏可见时工具栏多占一行，内容区 top/高同步平移。
+    let bar_total = toolbar_height(label);
     let _ = toolbar.set_position(LogicalPosition::new(origin_x, origin_y));
-    let _ = toolbar.set_size(LogicalSize::new(width, TOOLBAR_HEIGHT));
+    let _ = toolbar.set_size(LogicalSize::new(width, bar_total));
     for webview in tabs {
-        let _ = webview.set_position(LogicalPosition::new(origin_x, origin_y + TOOLBAR_HEIGHT));
-        let _ = webview.set_size(LogicalSize::new(width, height - TOOLBAR_HEIGHT));
+        let _ = webview.set_position(LogicalPosition::new(origin_x, origin_y + bar_total));
+        let _ = webview.set_size(LogicalSize::new(width, height - bar_total));
     }
     // 设置浮层是悬浮卡片：摆位变化时重新居中，不再铺满整窗
     // （1.1.97 悬浮窗化——以前这里会把它重置回整窗，卡片尺寸立刻被冲掉）。
@@ -4878,6 +5091,7 @@ mod tests {
             save_dir: "  ".to_string(),
             picker: false,
             adblock: false,
+            bookmark_bar_always: true,
         }
         .sanitized();
         assert_eq!(broken.home, BrowserSettings::default().home, "空主页回退默认");
