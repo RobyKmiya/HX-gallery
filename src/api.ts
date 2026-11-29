@@ -405,6 +405,33 @@ export const api = {
   dragHover: (x: number, y: number) => invoke<boolean>("drag_hover", { x, y }),
   dragGhostHide: () => invoke<void>("drag_ghost_hide"),
 
+  // ---------- M6 收藏夹（统一数据源：config/browser-bookmarks.json v2） ----------
+
+  /** 全量收藏（folders + items + favicon）。 */
+  browserBookmarkList: () => invoke<unknown>("browser_bookmark_list"),
+  /** 切换收藏（根层）。返回 true = 已收藏。 */
+  browserBookmarkToggle: (url: string, title: string, icon?: string | null) =>
+    invoke<boolean>("browser_bookmark_toggle", { url, title, icon: icon ?? null }),
+  /** 删除收藏（id 或 url）。 */
+  browserBookmarkRemove: (key: string) =>
+    invoke<void>("browser_bookmark_remove", { key }),
+  /** 新建文件夹，返回 id。 */
+  browserBookmarkAddFolder: (name: string) =>
+    invoke<string>("browser_bookmark_add_folder", { name }),
+  /** 删除文件夹（子条目回根层）。 */
+  browserBookmarkRemoveFolder: (folderId: string) =>
+    invoke<void>("browser_bookmark_remove_folder", { folderId }),
+  /** 编辑收藏（标题/地址/归属文件夹）。 */
+  browserBookmarkUpdate: (id: string, title: string, url: string, folderId: string | null) =>
+    invoke<void>("browser_bookmark_update", { id, title, url, folderId }),
+  /** Edge Netscape HTML 导入（前端解析后的 folders + standalone），返回导入条数。 */
+  browserBookmarkImport: (
+    folders: { name: string; items: unknown[] }[],
+    standalone: unknown[],
+  ) => invoke<number>("browser_bookmark_import", { folders, standalone }),
+  /** 导出 Edge 兼容 Netscape HTML（字符串，前端触发下载）。 */
+  browserBookmarkExport: () => invoke<string>("browser_bookmark_export"),
+
   /** 读浏览器设置（settings.json；主设置/⚙面板/D2 面板共用一份真源）。 */
   browserSettingsGet: () =>
     invoke<Record<string, unknown>>("browser_settings_get"),

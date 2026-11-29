@@ -728,9 +728,21 @@ fn percent_decode_plus(raw: &str) -> String {
     String::from_utf8_lossy(&out).to_string()
 }
 fn parse_page_count(html: &str) -> usize {
-    // <td class="tc">Length:</td><td class="tc">123 pages</td>
+    // exhentai #gdd：<td class="gdt1">Length:</td><td class="gdt2">49 pages</td>
+    //
+    // 2026-11-29 大 bug（管理员实测 0/249 页、实际 49 张）：旧实现把块内
+    // **所有数字拼接**，而 between 返回的内容带着下一个 td 的开头
+    // `<td class="gdt2">49 pages`——class 名里的 2 和页数 49 拼成了 249。
+    // 改成只取第一段连续数字：遇到第一个非数字且已有数字就停。
     if let Some(block) = between(html, ">Length:</td>", "</td>") {
-        let digits: String = block.chars().filter(|c| c.is_ascii_digit()).collect();
+        let mut digits = String::new();
+        for c in block.chars() {
+            if c.is_ascii_digit() {
+                digits.push(c);
+            } else if !digits.is_empty() {
+                break;
+            }
+        }
         if let Ok(n) = digits.parse::<usize>() {
             return n;
         }

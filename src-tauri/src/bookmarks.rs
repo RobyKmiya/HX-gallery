@@ -264,3 +264,56 @@ pub fn clean_title(title: &str, url: &str) -> String {
         .unwrap_or(url)
         .to_string()
 }
+
+/// 拼 Netscape 格式收藏 HTML（Edge「导入收藏夹」可直接吃）。
+/// 文件夹一层 `<H3>+<DL>`，根条目平铺；favicon 以 ICON 属性带回（dataURL）。
+pub fn export_html(app: &tauri::AppHandle) -> String {
+    let store = store(app);
+    let mut out = String::new();
+    out.push_str("<!DOCTYPE NETSCAPE-Bookmark-file-1>\n");
+    out.push_str("<META HTTP-EQUIV=\"Content-Type\" CONTENT=\"text/html; charset=UTF-8\">\n");
+    out.push_str("<TITLE>Bookmarks</TITLE>\n<H1>Bookmarks</H1>\n<DL><p>\n");
+    let item_line = |item: &BookmarkItem| -> String {
+        let mut line = format!(
+            "    <DT><A HREF=\"{}\" ADD_DATE=\"{}\"",
+            item.url.replace('"', "%22"),
+            item.ts
+        );
+        if let Some(icon) = &item.icon {
+            if icon.starts_with("data:") {
+                line.push_str(&format!(" ICON=\"{}\"", icon.replace('"', "%22")));
+            }
+        }
+        let title = item
+            .title
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;");
+        line.push_str(&format!(">{title}</A>\n"));
+        line
+    };
+    for folder in &store.folders {
+        let name = folder
+            .name
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;");
+        out.push_str(&format!(
+            "    <DT><H3 ADD_DATE=\"{}\">{name}</H3>\n    <DL><p>\n",
+            folder.order
+        ));
+        for item in &store.items {
+            if item.folder_id.as_deref() == Some(folder.id.as_str()) {
+                out.push_str(&item_line(item));
+            }
+        }
+        out.push_str("    </DL><p>\n");
+    }
+    for item in &store.items {
+        if item.folder_id.is_none() {
+            out.push_str(&item_line(item));
+        }
+    }
+    out.push_str("</DL><p>\n");
+    out
+}

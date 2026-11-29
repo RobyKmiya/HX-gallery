@@ -2549,6 +2549,12 @@ fn browser_bookmark_import(
     crate::bookmarks::import(&app, folders, standalone)
 }
 
+/// 导出 Edge 兼容 Netscape HTML（前端触发下载）。
+#[tauri::command]
+fn browser_bookmark_export(app: tauri::AppHandle) -> String {
+    crate::bookmarks::export_html(&app)
+}
+
 /// 拖起来时浮出「半透明的标签影子」——一个**原生小窗口**，能跟着鼠标跑出主窗边界。
 ///
 /// 为什么必须用原生窗口：HTML 元素被 WebView2 的窗口边界裁死，拖到窗口外就看不见了，
@@ -3153,6 +3159,7 @@ pub fn run() {    // 单实例守卫必须在建窗口之前抢：抢不到说�
             browser_bookmark_remove_folder,
             browser_bookmark_update,
             browser_bookmark_import,
+            browser_bookmark_export,
             set_boss_recall,
             copy_reader_page,
             reveal_in_explorer,

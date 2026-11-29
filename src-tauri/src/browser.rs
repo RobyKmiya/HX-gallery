@@ -38,19 +38,11 @@ const TOOLBAR_HEIGHT: f64 = 38.0;
 /// M6：收藏夹栏（书签栏）行高。可见时工具栏 webview 总高 = TOOLBAR_HEIGHT + 本值。
 const BOOKMARK_BAR_HEIGHT: f64 = 28.0;
 
-/// 书签栏是否可见（给定状态）：常驻开关打开，或当前标签是空白新页。
-/// 判定权在 Rust（reposition 与 push_state 用同一份判定），toolbar JS 只跟随渲染。
+/// 书签栏是否可见（给定状态）：**只看常驻开关**。
+/// 1.2.23 曾把「空白新页」也判进来，但新页是宿主 React 组件、根本没有引擎
+/// webview，判定恒为假；React 侧的书签栏（TabBookmarkBar）负责新页场景。
 fn bar_visible_of(state: &BrowserState) -> bool {
-    if state.settings.bookmark_bar_always {
-        return true;
-    }
-    let url = state
-        .tabs
-        .iter()
-        .find(|tab| tab.id == state.active)
-        .map(|tab| tab.url.clone())
-        .unwrap_or_default();
-    url.is_empty() || url == "about:blank" || url.starts_with("huaxia:newtab")
+    state.settings.bookmark_bar_always
 }
 
 /// 收藏夹栏可见（查表版；state 未注册时按不可见）。
@@ -3535,53 +3527,7 @@ else if(window.__xkTip)window.__xkTip('这个页面没有元素屏蔽（脚本�
         // M6 导出收藏：拼 Netscape 格式（Edge「导入收藏夹」可直接吃），推回工具栏
         // 页触发浏览器下载（favorites_yyyy_mm_dd.html）。
         "bookmark-export" => {
-            let store = crate::bookmarks::store(app);
-            let mut out = String::new();
-            out.push_str("<!DOCTYPE NETSCAPE-Bookmark-file-1>\n");
-            out.push_str("<META HTTP-EQUIV=\"Content-Type\" CONTENT=\"text/html; charset=UTF-8\">\n");
-            out.push_str("<TITLE>Bookmarks</TITLE>\n<H1>Bookmarks</H1>\n<DL><p>\n");
-            let item_line = |item: &crate::bookmarks::BookmarkItem| -> String {
-                let mut line = format!(
-                    "    <DT><A HREF=\"{}\" ADD_DATE=\"{}\"",
-                    item.url.replace('"', "%22"),
-                    item.ts
-                );
-                if let Some(icon) = &item.icon {
-                    if icon.starts_with("data:") {
-                        line.push_str(&format!(
-                            " ICON=\"{}\"",
-                            icon.replace('"', "%22")
-                        ));
-                    }
-                }
-                let title = item
-                    .title
-                    .replace('&', "&amp;")
-                    .replace('<', "&lt;")
-                    .replace('>', "&gt;");
-                line.push_str(&format!(">{title}</A>\n"));
-                line
-            };
-            for folder in &store.folders {
-                let name = folder
-                    .name
-                    .replace('&', "&amp;")
-                    .replace('<', "&lt;")
-                    .replace('>', "&gt;");
-                out.push_str(&format!("    <DT><H3 ADD_DATE=\"{}\">{name}</H3>\n    <DL><p>\n", folder.order));
-                for item in &store.items {
-                    if item.folder_id.as_deref() == Some(folder.id.as_str()) {
-                        out.push_str(&item_line(item));
-                    }
-                }
-                out.push_str("    </DL><p>\n");
-            }
-            for item in &store.items {
-                if item.folder_id.is_none() {
-                    out.push_str(&item_line(item));
-                }
-            }
-            out.push_str("</DL><p>\n");
+            let out = crate::bookmarks::export_html(app);
             let _ = toolbar.eval(&format!(
                 "window.__xkExportHtml && window.__xkExportHtml({});",
                 serde_json::to_string(&out)
