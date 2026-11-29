@@ -2830,6 +2830,13 @@ const CONTEXT_MENU_SCRIPT: &str = r###"
       menu.appendChild(item("复制选中文本", function () {
         copyText(selection); ack("已复制选中文本");
       }));
+      // M6②：选中文字一键当标签搜（库搜索框直接落词）。截断过长选区。
+      var q = selection.trim().slice(0, 60);
+      if (q) {
+        menu.appendChild(item("在画匣搜索标签：" + q, function () {
+          enqueue("search-tag", q, "已发送：搜索 " + q);
+        }));
+      }
     }
     // 屏蔽元素：广告把右下角圆点盖住时，右键这里照样能进选择模式
     // （管理员 2026-11-27：圆点被覆盖就没法操作了）。__hxPickerApi 由画匣盾
@@ -3314,6 +3321,90 @@ else if(window.__xkTip)window.__xkTip('这个页面没有元素屏蔽（脚本�
                         "window.__xkShortcuts = {shortcuts}; window.__hxSetPicker && window.__hxSetPicker({picker});"
                     ));
                 }
+            }
+            Ok(())
+        }
+        // M6① 收藏/取消收藏当前页：工具栏 ⭐ 点击。
+        "bookmark-toggle" => {
+            let (url, title) = with_state(label, |state| {
+                state
+                    .tabs
+                    .iter()
+                    .find(|tab| tab.id == state.active)
+                    .map(|tab| (tab.url.clone(), tab.title.clone()))
+                    .unwrap_or_default()
+            })
+            .unwrap_or_default();
+            if url.trim().is_empty() || url.starts_with("about:") {
+                let _ = toolbar.eval(
+                    "window.__xkToast && window.__xkToast('当前页没有可收藏的地址', 'bad');",
+                );
+                return Ok(());
+            }
+            let clean = crate::bookmarks::clean_title(&title, &url);
+            match crate::bookmarks::toggle(app, &url, &clean) {
+                Ok(true) => {
+                    let _ = toolbar.eval(
+                        "window.__xkToast && window.__xkToast('已加入收藏夹', 'ok');",
+                    );
+                }
+                Ok(false) => {
+                    let _ = toolbar.eval(
+                        "window.__xkToast && window.__xkToast('已从收藏夹移除', 'ok');",
+                    );
+                }
+                Err(error) => {
+                    let _ = toolbar.eval(&format!(
+                        "window.__xkToast && window.__xkToast({}, 'bad');",
+                        serde_json::to_string(&format!("收藏失败：{error}"))
+                            .unwrap_or_else(|_| "\"收藏失败\"".to_string())
+                    ));
+                }
+            }
+            // ⭐ 填充态跟着变（state 里的 bookmarked 由 push_state 重算，这里强制推）
+            with_state(label, |state| state.last_pushed.clear());
+            push_state(label);
+            Ok(())
+        }
+        // M6① 收藏夹下拉：把全量列表推给工具栏页（__xkBookmarks），JS 拿到后渲染。
+        "bookmark-list" => {
+            let items = crate::bookmarks::list(app);
+            let json = serde_json::to_string(&items).unwrap_or_else(|_| "[]".to_string());
+            let _ = toolbar.eval(&format!(
+                "window.__xkBookmarks = {json}; if (window.__xkBookmarksReady) window.__xkBookmarksReady();"
+            ));
+            Ok(())
+        }
+        // M6② 选中文字搜标签：引擎右键「在画匣搜索」→ 宿主切回主页并落搜索词。
+        "search-tag" => {
+            use tauri::Emitter;
+            let text = arg.trim().to_string();
+            if !text.is_empty() {
+                let _ = app.emit("huaxia://search-tag", text);
+            }
+            Ok(())
+        }
+        // M6① 收藏夹下拉里的删除。
+        "bookmark-remove" => {
+            let url = req
+                .get("url")
+                .and_then(|value| value.as_str())
+                .unwrap_or("")
+                .to_string();
+            crate::bookmarks::remove(app, &url)?;
+            with_state(label, |state| state.last_pushed.clear());
+            push_state(label);
+            Ok(())
+        }
+        // M6① 收藏夹点击跳转：在当前引擎开新标签并激活。
+        "open-url" => {
+            let url = req
+                .get("url")
+                .and_then(|value| value.as_str())
+                .unwrap_or("")
+                .to_string();
+            if !url.trim().is_empty() {
+                return handle_toolbar_action(app, label, toolbar, req, "new", &url);
             }
             Ok(())
         }
@@ -4238,6 +4329,11 @@ fn push_state(label: &str) {
             // 显示停在别的标签的百分比上，看着就像「缩放键坏了」。
             "zoom": active.map(|tab| tab.zoom).unwrap_or(1.0),
             "loading": active.map(|tab| tab.loading).unwrap_or(false),
+            // M6①：当前页是否已收藏（⭐ 填充态）。收藏文件极小，每次读盘够快。
+            "bookmarked": crate::bookmarks::contains(
+                state.window.app_handle(),
+                &active_url,
+            ),
             "embedded": state.embedded,
             "settings": state.settings,
         })

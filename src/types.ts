@@ -327,7 +327,9 @@ export type NavIntent =
   | { kind: "home" }
   | { kind: "collection"; id: number }
   | { kind: "loose" }
-  | { kind: "recent" };
+  | { kind: "recent" }
+  /** M6②：引擎右键「在画匣搜索标签」——把选中文本落进主页搜索框。 */
+  | { kind: "search"; text: string };
 
 /** 浏览历史一条。 */
 export interface HistoryEntry {

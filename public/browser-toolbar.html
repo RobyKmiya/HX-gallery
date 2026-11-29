@@ -102,6 +102,31 @@
     user-select: text;
   }
   .sep { width: 1px; height: 20px; background: var(--line); flex: none; }
+  /* M6①：收藏键已收藏态（⭐ 填金色）+ 收藏夹下拉 */
+  #bookmark.bookmarked { color: #f0b574; }
+  .bm-menu {
+    position: fixed; top: 40px; right: 8px; z-index: 9999;
+    min-width: 260px; max-width: 340px; max-height: 60vh; overflow-y: auto;
+    background: rgba(20,22,27,.98); border: 1px solid #333842; border-radius: 10px;
+    box-shadow: 0 10px 30px rgba(0,0,0,.5); padding: 5px;
+    font: 12px "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  }
+  .bm-menu .bm-head {
+    padding: 5px 10px; color: var(--muted); font-size: 11px;
+    display: flex; justify-content: space-between;
+  }
+  .bm-menu .bm-item {
+    display: flex; align-items: center; gap: 6px;
+    padding: 6px 10px; border-radius: 6px; cursor: pointer; color: #e8eaf0;
+  }
+  .bm-menu .bm-item:hover { background: #2c313c; }
+  .bm-menu .bm-item .t { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bm-menu .bm-item .del {
+    flex: none; color: var(--muted); width: 18px; height: 18px; line-height: 16px;
+    text-align: center; border-radius: 4px; font-size: 11px;
+  }
+  .bm-menu .bm-item .del:hover { background: #3a2126; color: var(--danger); }
+  .bm-menu .bm-empty { padding: 12px; color: var(--muted); text-align: center; }
 </style>
 </head>
 <body>
@@ -110,6 +135,7 @@
   <button id="forward" title="前进（Alt+→）">→</button>
   <button id="reload" title="刷新（Ctrl+R / F5）">⟳</button>
   <button id="home" title="回到主页">⌂</button>
+  <button id="bookmark" title="收藏此页（右键：打开收藏夹）">☆</button>
   <div class="tabs" id="tabs"></div>
   <button id="newtab" title="新建标签（Ctrl+T）">+</button>
   <div class="sep"></div>

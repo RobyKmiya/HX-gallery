@@ -2253,6 +2253,14 @@ export default function LibraryView({
       setLooseView(false);
       setSort("last_read_at");
       setDirection("desc");
+    } else if (navRequest.kind === "search") {
+      // M6②：引擎右键「在画匣搜索标签」——清干净筛选 + 落搜索词。
+      setActiveCollectionId(null);
+      setActiveTagIds([]);
+      setActiveQueue(null);
+      setLooseView(false);
+      setSearch(navRequest.text);
+      setSearchTerm(navRequest.text);
     }
     onNavHandled?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps

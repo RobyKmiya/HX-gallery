@@ -79,6 +79,9 @@
     if (!state) return;
     var settings = state.settings || {};
     setTabsWidth(settings.tabsWidth);
+    // M6①：⭐ 填充态（当前页是否已收藏）
+    var bm = $("bookmark");
+    if (bm) bm.classList.toggle("bookmarked", !!state.bookmarked);
 
     // 标签条（M5①：按域名分组 + 折叠；M5②：拖拽重排保持原 reorder action）
     var tabs = $("tabs");
@@ -261,6 +264,73 @@
     req(state && state.loading ? "stop" : "reload");
   });
   $("home").addEventListener("click", function () { req("home"); });
+  // M6① 收藏键：点击切换收藏；右键打开收藏夹下拉。
+  $("bookmark").addEventListener("click", function () { req("bookmark-toggle"); });
+  $("bookmark").addEventListener("contextmenu", function (e) {
+    e.preventDefault();
+    openBookmarkMenu();
+  });
+  // 收藏夹下拉数据由引擎推回（__xkBookmarks），到货即渲染。
+  window.__xkBookmarksReady = function () { renderBookmarkMenu(window.__xkBookmarks || []); };
+
+  function openBookmarkMenu() {
+    var old = document.getElementById("hxBmMenu");
+    if (old) { old.remove(); return; }
+    // 先铺一个空壳，列表等引擎回包后填充（req → handle_toolbar_action → eval 推回）。
+    var menu = document.createElement("div");
+    menu.id = "hxBmMenu";
+    menu.className = "bm-menu";
+    menu.innerHTML = '<div class="bm-head"><span>收藏夹</span><span></span></div><div class="bm-empty">载入中…</div>';
+    document.body.appendChild(menu);
+    req("bookmark-list");
+  }
+  function closeBookmarkMenu(e) {
+    if (e && e.target && e.target.closest && e.target.closest("#hxBmMenu")) return;
+    var old = document.getElementById("hxBmMenu");
+    if (old) old.remove();
+    if (e) document.removeEventListener("mousedown", closeBookmarkMenu, true);
+  }
+  function renderBookmarkMenu(items) {
+    var menu = document.getElementById("hxBmMenu");
+    if (!menu) return;
+    while (menu.children.length > 1) menu.removeChild(menu.lastChild);
+    if (!items.length) {
+      var empty = document.createElement("div");
+      empty.className = "bm-empty";
+      empty.textContent = "还没有收藏——点旁边的 ☆ 收藏当前页";
+      menu.appendChild(empty);
+      return;
+    }
+    items.forEach(function (bm) {
+      var row = document.createElement("div");
+      row.className = "bm-item";
+      var t = document.createElement("span");
+      t.className = "t";
+      t.textContent = bm.title || bm.url;
+      t.title = bm.url;
+      var del = document.createElement("span");
+      del.className = "del";
+      del.textContent = "×";
+      del.title = "删除这条收藏";
+      del.addEventListener("mousedown", function (e) {
+        e.preventDefault(); e.stopPropagation();
+        req("bookmark-remove", { url: bm.url });
+        row.remove();
+      });
+      row.appendChild(t);
+      row.appendChild(del);
+      row.addEventListener("mousedown", function (e) {
+        e.preventDefault(); e.stopPropagation();
+        closeBookmarkMenu();
+        req("open-url", { url: bm.url });
+      });
+      menu.appendChild(row);
+    });
+    // 点外面关闭（菜单渲染后才挂，避免打开菜单那一下误关）
+    setTimeout(function () {
+      document.addEventListener("mousedown", closeBookmarkMenu, true);
+    }, 0);
+  }
   // 新建标签不传 url：由引擎按设置决定（主页 / 空白页）。
   // 以前传的是当前页地址，点一下「+」等于复制当前标签，看着像按钮坏了。
   $("newtab").addEventListener("click", function () { req("new"); });

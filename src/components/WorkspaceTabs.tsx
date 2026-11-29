@@ -712,6 +712,27 @@ export default function WorkspaceTabs({
     openTab("home");
   };
 
+  // M6②：引擎右键「在画匣搜索标签」→ 切回主页并落搜索词。
+  // navigate 闭包随渲染变化，用 ref 保证监听里拿到的是最新版本。
+  const navigateRef = useRef(navigate);
+  navigateRef.current = navigate;
+  useEffect(() => {
+    let dead = false;
+    let unlisten: (() => void) | null = null;
+    void listen<string>("huaxia://search-tag", (event) => {
+      const text = String(event.payload || "").trim();
+      if (!text) return;
+      navigateRef.current({ kind: "search", text });
+    }).then((un) => {
+      if (dead) un();
+      else unlisten = un;
+    });
+    return () => {
+      dead = true;
+      if (unlisten) unlisten();
+    };
+  }, []);
+
   const closeTab = (id: string) => {
     if (id === "home") return;
     setTabs((prev) => {

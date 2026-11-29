@@ -4,6 +4,7 @@ mod asset_protocol;
 mod backup;
 mod browser;
 mod blocked_elements;
+mod bookmarks;
 mod container;
 mod d2;
 mod diag;
@@ -2489,6 +2490,30 @@ async fn detach_tab(
 /// 拖拽影子窗口的 label（同一时刻只允许一个）。
 const DRAG_GHOST_LABEL: &str = "hx-drag-ghost";
 
+// ---- M6① 浏览器收藏夹 ----
+
+/// 切换收藏（已存在则移除）。返回 true = 已收藏。
+#[tauri::command]
+fn browser_bookmark_toggle(
+    app: tauri::AppHandle,
+    url: String,
+    title: String,
+) -> Result<bool, String> {
+    crate::bookmarks::toggle(&app, &url, &title)
+}
+
+/// 全量收藏（新 → 旧）。
+#[tauri::command]
+fn browser_bookmark_list(app: tauri::AppHandle) -> Vec<crate::bookmarks::Bookmark> {
+    crate::bookmarks::list(&app)
+}
+
+/// 删除一条收藏。
+#[tauri::command]
+fn browser_bookmark_remove(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    crate::bookmarks::remove(&app, &url)
+}
+
 /// 拖起来时浮出「半透明的标签影子」——一个**原生小窗口**，能跟着鼠标跑出主窗边界。
 ///
 /// 为什么必须用原生窗口：HTML 元素被 WebView2 的窗口边界裁死，拖到窗口外就看不见了，
@@ -3086,6 +3111,9 @@ pub fn run() {    // 单实例守卫必须在建窗口之前抢：抢不到说�
             drag_hover,
             drag_ghost_hide,
             get_boss_recall,
+            browser_bookmark_toggle,
+            browser_bookmark_list,
+            browser_bookmark_remove,
             set_boss_recall,
             copy_reader_page,
             reveal_in_explorer,
