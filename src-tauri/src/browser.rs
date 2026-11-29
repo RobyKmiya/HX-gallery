@@ -38,11 +38,13 @@ const TOOLBAR_HEIGHT: f64 = 38.0;
 /// M6：收藏夹栏（书签栏）行高。可见时工具栏 webview 总高 = TOOLBAR_HEIGHT + 本值。
 const BOOKMARK_BAR_HEIGHT: f64 = 28.0;
 
-/// 书签栏是否可见（给定状态）：**只看常驻开关**。
+/// 书签栏是否可见（给定状态）：**手动开关优先，其次常驻设置**。
 /// 1.2.23 曾把「空白新页」也判进来，但新页是宿主 React 组件、根本没有引擎
-/// webview，判定恒为假；React 侧的书签栏（TabBookmarkBar）负责新页场景。
+/// webview；React 侧的书签栏（TabBookmarkBar）负责新页场景。
+/// ☆ 按钮的语义（管理员 2026-11-29）：点击 = 呼出/收起收藏夹栏（手动覆盖），
+/// 「收藏当前页」挪到书签栏右键里。
 fn bar_visible_of(state: &BrowserState) -> bool {
-    state.settings.bookmark_bar_always
+    state.bar_manual.unwrap_or(state.settings.bookmark_bar_always)
 }
 
 /// 收藏夹栏可见（查表版；state 未注册时按不可见）。
@@ -240,6 +242,10 @@ struct BrowserState {
     /// M6：书签栏上次可见性——可见性翻转时触发一次 reposition（工具栏多一行，
     /// 内容区 top/高要平移）。判定源 = bar_visible_of(state)。
     last_bar_visible: bool,
+    /// M6：书签栏手动开关（☆ 点击切换）。None = 跟随设置里的常驻开关；
+    /// Some(true/false) = 用户手动呼出/收起，优先于设置（管理员 2026-11-29：
+    /// ☆ 语义改为「呼出收藏夹栏」，不再只是收藏当前页）。
+    bar_manual: Option<bool>,
 }
 
 struct TabRecord {
@@ -1332,6 +1338,7 @@ fn open_hosted(
                 last_pushed: String::new(),
                 accel_queue: std::collections::VecDeque::new(),
                 last_bar_visible: false,
+                bar_manual: None,
             };
             crumb("注册浏览器状态");
             register_browser(&label, state, &app_for_window);
@@ -3382,7 +3389,19 @@ else if(window.__xkTip)window.__xkTip('这个页面没有元素屏蔽（脚本�
             }
             Ok(())
         }
-        // M6① 收藏/取消收藏当前页：工具栏 ⭐ 点击（favicon 一并落盘）。
+        // M6：☆ 呼出/收起收藏夹栏（管理员 2026-11-29 拍板的 ☆ 新语义）。
+        // 手动值覆盖常驻设置；翻转后 last_bar_visible 走 push_state 的
+        // 翻转检测 → reposition 自动把内容区平移回来。
+        "bar-toggle" => {
+            with_state(label, |state| {
+                let visible = state.bar_manual.unwrap_or(state.settings.bookmark_bar_always);
+                state.bar_manual = Some(!visible);
+                state.last_pushed.clear();
+            });
+            push_state(label);
+            Ok(())
+        }
+        // M6① 收藏/取消收藏当前页：书签栏右键「收藏当前页」（favicon 一并落盘）。
         "bookmark-toggle" => {
             let (url, title, icon) = with_state(label, |state| {
                 state

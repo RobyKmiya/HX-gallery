@@ -185,7 +185,8 @@
   }
   .bm-edit .btns button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
   /* M6①：收藏键已收藏态（⭐ 填金色）+ 收藏夹下拉 */
-  #bookmark.bookmarked { color: #f0b574; }
+  /* ☆ 呼出态：书签栏开着时高亮（fill 效果用实心星） */
+  #bookmark.bar-on { color: #f0b574; border-color: #5a4a2c; background: #26221a; }
   .bm-menu {
     position: fixed; top: 40px; right: 8px; z-index: 9999;
     min-width: 260px; max-width: 340px; max-height: 60vh; overflow-y: auto;
@@ -217,7 +218,7 @@
   <button id="forward" title="前进（Alt+→）">→</button>
   <button id="reload" title="刷新（Ctrl+R / F5）">⟳</button>
   <button id="home" title="回到主页">⌂</button>
-  <button id="bookmark" title="收藏此页（右键：打开收藏夹）">☆</button>
+  <button id="bookmark" title="呼出/收起收藏夹栏">☆</button>
   <div class="tabs" id="tabs"></div>
   <button id="newtab" title="新建标签（Ctrl+T）">+</button>
   <div class="sep"></div>

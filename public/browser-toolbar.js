@@ -79,9 +79,12 @@
     if (!state) return;
     var settings = state.settings || {};
     setTabsWidth(settings.tabsWidth);
-    // M6①：⭐ 填充态（当前页是否已收藏）
+    // M6：☆ 呼出态高亮（书签栏开着时），收藏态语义已挪到书签栏右键
     var bm = $("bookmark");
-    if (bm) bm.classList.toggle("bookmarked", !!state.bookmarked);
+    if (bm) {
+      bm.classList.toggle("bar-on", !!state.barVisible);
+      bm.title = state.barVisible ? "收起收藏夹栏" : "呼出收藏夹栏";
+    }
     // M6：书签栏跟随状态渲染；首次状态到达时顺手拉一次全量收藏数据
     if (bmStore.__notLoaded) {
       bmStore.__notLoaded = false;
@@ -270,6 +273,9 @@
     req(state && state.loading ? "stop" : "reload");
   });
   $("home").addEventListener("click", function () { req("home"); });
+  // ☆ = 呼出/收起收藏夹栏（管理员 2026-11-29 拍板的新语义）；
+  // 「收藏当前页」在书签栏右键菜单里。
+  $("bookmark").addEventListener("click", function () { req("bar-toggle"); });
   // 新建标签不传 url：由引擎按设置决定（主页 / 空白页）。
   // 以前传的是当前页地址，点一下「+」等于复制当前标签，看着像按钮坏了。
   $("newtab").addEventListener("click", function () { req("new"); });
@@ -472,6 +478,7 @@
       });
       pop.appendChild(el);
     }
+    act("收藏当前页", function () { req("bookmark-toggle"); });
     act("新建文件夹…", function () {
       var name = prompt("文件夹名称：");
       if (name && name.trim()) req("bookmark-add-folder", { name: name.trim() });
