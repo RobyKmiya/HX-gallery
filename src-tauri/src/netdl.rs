@@ -1194,7 +1194,12 @@ pub fn net_dl_clear_finished() -> usize {
 /// 开始下载整本并入库（多任务版：每项有自己的 task_id，可独立启停）。
 /// 前端传 task_id（uuid）；同一 id 重复调用会先取消旧任务。
 /// M6+ 一键下载（引擎悬浮按钮）与本任务启动共用的核心：注册任务 + 起线程。
-pub fn start_task_core(app: &AppHandle, task_id: &str, url: &str) -> Result<(), String> {
+pub fn start_task_core(
+    app: &AppHandle,
+    task_id: &str,
+    url: &str,
+    intent: Option<crate::dl_intent::DownloadIntent>,
+) -> Result<(), String> {
     let task = Arc::new(DownloadTask::new());
     {
         let mut guard = match TASKS.lock() {
@@ -1219,10 +1224,17 @@ pub fn start_task_core(app: &AppHandle, task_id: &str, url: &str) -> Result<(), 
     let handle = app.clone();
     let task_for_thread = task.clone();
     let url_owned = url.to_string();
+    let task_id_owned = task_id.to_string();
     std::thread::spawn(move || {
         // 绑定当前线程的任务身份：之后所有 set_status / cookie_for / fetch_file
         // 都自动认领这一项，不用改几百处调用签名。
         CURRENT_TASK.with(|cell| *cell.borrow_mut() = Some(task_for_thread.clone()));
+        // 1.3.5 M7-A2：登记并认领下载意图（追加标签 / 目标收藏夹），
+        // 入库时由 d2 取用，不用把意图一路改几百处函数签名。
+        if let Some(intent) = intent {
+            crate::dl_intent::register(&task_id_owned, intent);
+        }
+        crate::dl_intent::claim(&task_id_owned);
         // 真实下载用时：从任务线程启动算到打包入库完成（管理员 2026-11-27：
         // 以前显示的「用时 0.1s」其实是后面的入库耗时，不是下载用时）。
         let started = std::time::Instant::now();
@@ -1254,6 +1266,7 @@ pub fn start_task_core(app: &AppHandle, task_id: &str, url: &str) -> Result<(), 
                 };
             }),
         }
+        crate::dl_intent::clear();
     });
     Ok(())
 }
@@ -1261,14 +1274,20 @@ pub fn start_task_core(app: &AppHandle, task_id: &str, url: &str) -> Result<(), 
 /// 开始下载整本并入库（旧单任务兼容入口：用固定 id）。
 #[tauri::command]
 pub async fn net_dl_start(app: AppHandle, url: String) -> Result<(), String> {
-    net_dl_start_task(app, "__legacy__".to_string(), url).await
+    net_dl_start_task(app, "__legacy__".to_string(), url, None).await
 }
 
 /// 开始下载整本并入库（多任务版：每项有自己的 task_id，可独立启停）。
 /// 前端传 task_id（uuid）；同一 id 重复调用会先取消旧任务。
+/// `intent`：1.3.5 M7-A2 下载前确认层带过来的追加标签 / 目标收藏夹。
 #[tauri::command]
-pub async fn net_dl_start_task(app: AppHandle, task_id: String, url: String) -> Result<(), String> {
-    start_task_core(&app, &task_id, &url)
+pub async fn net_dl_start_task(
+    app: AppHandle,
+    task_id: String,
+    url: String,
+    intent: Option<crate::dl_intent::DownloadIntent>,
+) -> Result<(), String> {
+    start_task_core(&app, &task_id, &url, intent)
 }
 
 /// M6+ 一键下载（引擎悬浮按钮）：完全走本机链接下载管线
@@ -1282,7 +1301,7 @@ pub fn quick_download_start(app: &AppHandle, url: &str) -> Result<String, String
             .map(|d| d.as_millis())
             .unwrap_or(0)
     );
-    start_task_core(app, &task_id, url)?;
+    start_task_core(app, &task_id, url, None)?;
     Ok(task_id)
 }
 

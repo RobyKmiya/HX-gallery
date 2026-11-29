@@ -29,6 +29,7 @@ pub mod series;
 pub mod site_login;
 pub mod translate;
 pub mod userscripts;
+mod dl_intent;
 mod videolib;
 
 use std::fs;
@@ -3019,6 +3020,67 @@ async fn library_overview(state: State<'_, AppState>) -> Result<LibraryOverview,
     .await
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PictureCollectionRow {
+    id: i64,
+    name: String,
+    count: i64,
+    is_default: bool,
+    icon: String,
+    color: String,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CollectionsOverview {
+    picture: Vec<PictureCollectionRow>,
+    video: crate::videolib::VideoCollections,
+}
+
+/// 1.3.5 M7-B2：收藏夹树合并预览。
+///
+/// 只读地把「画匣收藏夹」与「影匣收藏夹」并排摆出来（各带条目数），
+/// **不合并存储、不复制条目**——两边各有各的库，这里只做对照视图。
+/// 影匣库掉盘时只在 video.error 里报一句，画匣侧照常显示。
+#[tauri::command]
+async fn collections_overview(state: State<'_, AppState>) -> Result<CollectionsOverview, String> {
+    run_blocking(state, move |state| {
+        let picture = with_library(state, |library| {
+            let mut statement = library
+                .conn
+                .prepare(
+                    "SELECT c.id, c.name, c.is_default, COALESCE(c.icon,'star'), \
+                            COALESCE(c.color,'#e8a35c'), \
+                            (SELECT COUNT(*) FROM collection_archives ca \
+                               JOIN archives a ON a.id = ca.archive_id AND a.deleted_at IS NULL \
+                              WHERE ca.collection_id = c.id) AS total \
+                     FROM collections c \
+                     WHERE c.deleted_at IS NULL \
+                     ORDER BY c.is_default DESC, c.sort_order ASC, c.created_at ASC, c.id ASC",
+                )
+                .map_err(|error| format!("准备收藏夹查询失败：{error}"))?;
+            let rows = statement
+                .query_map([], |row| {
+                    Ok(PictureCollectionRow {
+                        id: row.get(0)?,
+                        name: row.get(1)?,
+                        is_default: row.get::<_, i64>(2)? != 0,
+                        icon: row.get(3)?,
+                        color: row.get(4)?,
+                        count: row.get(5)?,
+                    })
+                })
+                .map_err(|error| format!("查询收藏夹失败：{error}"))?;
+            Ok(rows.filter_map(Result::ok).collect::<Vec<_>>())
+        })?;
+        Ok(CollectionsOverview {            picture,
+            video: crate::videolib::video_collections(),
+        })
+    })
+    .await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {    // 单实例守卫必须在建窗口之前抢：抢不到说明已有实例在跑，
     // 这时去唤醒它并直接退出，避免第二个进程占住 WebView2 用户数据目录、
@@ -3356,6 +3418,7 @@ pub fn run() {    // 单实例守卫必须在建窗口之前抢：抢不到说�
             scan_library,
             query_archives,
             library_overview,
+            collections_overview,
             videolib::video_library_page,
             videolib::video_open,
             videolib::video_reveal,

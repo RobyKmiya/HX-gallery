@@ -55,6 +55,73 @@ pub struct VideoQuery {
     pub page_size: usize,
 }
 
+/// 1.3.5 M7-B2：影匣收藏夹一条（按 group_name 分组，kind 区分系统/自定义）。
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MergedCollection {
+    pub id: i64,
+    pub name: String,
+    pub group: String,
+    pub kind: String,
+    pub count: i64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoCollections {
+    pub root: String,
+    /// 影匣库不可用时的原因；此时 items 为空，但画匣侧照常展示。
+    pub error: String,
+    pub items: Vec<MergedCollection>,
+}
+
+/// 只读列出影匣收藏夹（含分组与条目数）。掉盘/库缺失只返回 error，不 panic。
+pub fn video_collections() -> VideoCollections {
+    let root = match library_root() {
+        Ok(root) => root,
+        Err(error) => {
+            return VideoCollections {
+                root: String::new(),
+                error,
+                items: Vec::new(),
+            }
+        }
+    };
+    let mut out = VideoCollections {
+        root: root.to_string_lossy().to_string(),
+        error: String::new(),
+        items: Vec::new(),
+    };
+    let Ok((conn, _)) = open_db() else {
+        out.error = "只读打开影匣库失败（外接盘可能已断开）".to_string();
+        return out;
+    };
+    let sql = "SELECT c.id, c.name, c.group_name, c.kind,
+                      (SELECT COUNT(*) FROM collection_videos cv
+                        JOIN videos v ON v.id = cv.video_id
+                       WHERE cv.collection_id = c.id) AS total
+               FROM collections c
+               WHERE c.deleted_at = 0
+               ORDER BY c.group_name COLLATE NOCASE ASC, c.sort_order ASC, c.name COLLATE NOCASE ASC";
+    let Ok(mut statement) = conn.prepare(sql) else {
+        out.error = "读取影匣收藏夹失败".to_string();
+        return out;
+    };
+    let rows = statement.query_map([], |row| {
+        Ok(MergedCollection {
+            id: row.get(0)?,
+            name: row.get(1)?,
+            group: row.get(2)?,
+            kind: row.get(3)?,
+            count: row.get(4)?,
+        })
+    });
+    if let Ok(iter) = rows {
+        out.items = iter.filter_map(Result::ok).collect();
+    }
+    out
+}
+
 /// 影匣库根：读它自己的 settings.json（唯一真源），读不到再看默认位置。
 pub fn library_root() -> Result<PathBuf, String> {
     let appdata = std::env::var("APPDATA").map_err(|_| "找不到 APPDATA".to_string())?;

@@ -10533,3 +10533,223 @@ body.is-pointer-dragging * {
 .vl-empty { padding: 60px 0; text-align: center; color: var(--muted); }
 .vl-error { color: var(--danger); font-size: 12px; }
 .vl-more { display: flex; justify-content: center; padding: 18px 0 4px; }
+
+/* 1.3.5 M7-A2：下载前确认层（盖在下载对话框上，先看清再下） */
+.net-confirm {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 18px;
+  background: rgba(8, 10, 14, 0.66);
+  backdrop-filter: blur(3px);
+  border-radius: inherit;
+  z-index: 5;
+}
+.net-confirm-card {
+  width: min(560px, 100%);
+  max-height: 100%;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 18px 14px;
+  border-radius: 13px;
+  border: 1px solid var(--border);
+  background: var(--panel-raised, var(--panel));
+  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.5);
+}
+.net-confirm-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.net-confirm-head h3 {
+  margin: 0 0 4px;
+  font-size: 14.5px;
+}
+.net-confirm-head p {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.55;
+}
+.net-confirm-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 168px;
+  overflow: auto;
+}
+.net-confirm-list li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: var(--bg-soft);
+  border: 1px solid var(--border);
+  font-size: 12px;
+}
+.net-confirm-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.net-confirm-tags {
+  flex: 0 1 auto;
+  max-width: 42%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--faint);
+  font-size: 10.5px;
+}
+.net-confirm-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--text-soft);
+}
+.net-confirm-field > span {
+  flex: 0 0 68px;
+  color: var(--muted);
+}
+.net-confirm-field input[type="text"],
+.net-confirm-field input:not([type]),
+.net-confirm-field select {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-soft);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+}
+.net-confirm-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 4px;
+}
+.net-confirm-skip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.net-confirm-actions {
+  display: flex;
+  gap: 8px;
+}
+
+/* 1.3.5 M7-B2：库概览里的收藏夹对照 */
+.lo-collections h3 {
+  margin: 16px 0 4px;
+  font-size: 12.5px;
+  color: var(--text-soft);
+}
+.lo-col-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-top: 8px;
+}
+.lo-col-pane {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel-raised);
+  padding: 9px 10px 10px;
+  min-width: 0;
+}
+.lo-col-pane > header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: var(--text-soft);
+}
+.lo-col-pane > header em {
+  font-style: normal;
+  font-size: 10.5px;
+  color: var(--faint);
+}
+.lo-col-group + .lo-col-group {
+  margin-top: 8px;
+}
+.lo-col-group-name {
+  display: block;
+  margin: 4px 0 2px;
+  font-size: 10.5px;
+  color: var(--accent);
+  opacity: 0.85;
+}
+.lo-col-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 0;
+  font-size: 11.5px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+}
+.lo-col-row:last-child {
+  border-bottom: none;
+}
+.lo-col-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  background: var(--accent);
+}
+.lo-col-dot.is-video {
+  background: #7fb2e8;
+}
+.lo-col-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lo-col-name em {
+  font-style: normal;
+  margin-left: 5px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  color: var(--accent);
+  background: rgba(232, 163, 92, 0.14);
+}
+.lo-col-count {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.lo-col-error {
+  margin: 2px 0 6px;
+  font-size: 11px;
+  color: var(--danger, #e07263);
+}
+.lo-col-root {
+  margin: 10px 0 0;
+  font-size: 10.5px;
+  color: var(--faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

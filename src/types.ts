@@ -368,6 +368,19 @@ export interface NetDlStatus {
   site: string;
 }
 
+/** 1.3.5 M7-A2：下载前确认层里追加的一个标签。 */
+export interface DownloadIntentTag {
+  name: string;
+  /** 中文分类（作者 / 作品 / 角色 / 语言 / 其他 / tag），空串表示不指定。 */
+  category: string;
+}
+
+/** 1.3.5 M7-A2：下载意图——入库时追加标签 + 直接进收藏夹。 */
+export interface DownloadIntent {
+  tags: DownloadIntentTag[];
+  collectionId: number | null;
+}
+
 /** 站点登录态快照一条（Cookie 密文不下发，只显示站点与保存时间）。 */
 export interface SiteLoginEntry {
   id: number;

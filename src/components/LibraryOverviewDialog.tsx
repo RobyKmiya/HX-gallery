@@ -18,6 +18,23 @@ interface Overview {
   recent: { id: number; title: string; pages: number; bytes: number }[];
 }
 
+/** 1.3.5 M7-B2：画匣 / 影匣收藏夹并排对照（只读）。 */
+interface MergedCollections {
+  picture: {
+    id: number;
+    name: string;
+    count: number;
+    isDefault: boolean;
+    icon: string;
+    color: string;
+  }[];
+  video: {
+    root: string;
+    error: string;
+    items: { id: number; name: string; group: string; kind: string; count: number }[];
+  };
+}
+
 function human(bytes: number): string {
   if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
   if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
@@ -25,13 +42,28 @@ function human(bytes: number): string {
   return `${bytes} B`;
 }
 
+/** 影匣收藏夹按 group_name 分组（空分组归到「未分组」）。 */
+function groupVideo(items: MergedCollections["video"]["items"]) {
+  const groups: { name: string; items: MergedCollections["video"]["items"] }[] = [];
+  for (const item of items) {
+    const name = item.group.trim() || "未分组";
+    const bucket = groups.find((entry) => entry.name === name);
+    if (bucket) bucket.items.push(item);
+    else groups.push({ name, items: [item] });
+  }
+  return groups;
+}
+
 export default function LibraryOverviewDialog({ onClose }: { onClose: () => void }) {
   const [data, setData] = useState<Overview | null>(null);
+  const [merged, setMerged] = useState<MergedCollections | null>(null);
   const [error, setError] = useState("");
 
   useEffect(() => {
     notifyModalOpen();
     void api.libraryOverview().then(setData).catch((e) => setError(String(e)));
+    // 影匣侧独立失败不影响画匣统计，错误只落在 merged.video.error 里。
+    void api.collectionsOverview().then(setMerged).catch(() => {});
     return () => notifyModalClose();
   }, []);
 
@@ -80,6 +112,67 @@ export default function LibraryOverviewDialog({ onClose }: { onClose: () => void
                     </span>
                   </div>
                 ))
+              )}
+            </section>
+            <section className="lo-collections">
+              <h3>收藏夹对照</h3>
+              <p className="modal-hint">
+                两边各存各的库，这里只做并排对照，不合并、不复制条目。
+              </p>
+              {!merged ? (
+                <p className="lo-loading">正在读取收藏夹…</p>
+              ) : (
+                <>
+                  <div className="lo-col-pair">
+                    <div className="lo-col-pane">
+                      <header>
+                        <span>画匣</span>
+                        <em>{merged.picture.length} 个</em>
+                      </header>
+                      {merged.picture.length === 0 ? (
+                        <p className="modal-hint">还没有收藏夹。</p>
+                      ) : (
+                        merged.picture.map((collection) => (
+                          <div className="lo-col-row" key={collection.id}>
+                            <span
+                              className="lo-col-dot"
+                              style={{ background: collection.color }}
+                            />
+                            <span className="lo-col-name">
+                              {collection.name}
+                              {collection.isDefault ? <em>默认</em> : null}
+                            </span>
+                            <span className="lo-col-count">{collection.count}</span>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                    <div className="lo-col-pane">
+                      <header>
+                        <span>影匣</span>
+                        <em>{merged.video.items.length} 个</em>
+                      </header>
+                      {merged.video.error ? (
+                        <p className="lo-col-error">{merged.video.error}</p>
+                      ) : null}
+                      {groupVideo(merged.video.items).map((group) => (
+                        <div className="lo-col-group" key={group.name}>
+                          <span className="lo-col-group-name">{group.name}</span>
+                          {group.items.map((collection) => (
+                            <div className="lo-col-row" key={collection.id}>
+                              <span className="lo-col-dot is-video" />
+                              <span className="lo-col-name">{collection.name}</span>
+                              <span className="lo-col-count">{collection.count}</span>
+                            </div>
+                          ))}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                  {merged.video.root ? (
+                    <p className="lo-col-root">影匣库：{merged.video.root}</p>
+                  ) : null}
+                </>
               )}
             </section>
           </>

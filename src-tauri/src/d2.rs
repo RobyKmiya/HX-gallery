@@ -1224,6 +1224,54 @@ pub fn import_downloaded_meta(
                     }
                 }
             }
+            // 1.3.5 M7-A2：下载前确认层带来的追加标签与目标收藏夹。
+            // 作品页解析出的标签已随 ImportOptions.tags 入库，这里只补用户
+            // 在确认面板额外加的、以及「下完直接进这个收藏夹」。
+            if let Some(intent) = crate::dl_intent::current() {
+                if !intent.tags.is_empty() || intent.collection_id.is_some() {
+                    if let Some(state) = app.try_state::<crate::AppState>() {
+                        if let Ok(inner) = state.lock() {
+                            if let Some(library) = inner.library.as_ref() {
+                                for archive_id in &report.archive_ids {
+                                    for tag in &intent.tags {
+                                        let name = tag.name.trim();
+                                        if name.is_empty() {
+                                            continue;
+                                        }
+                                        if let Ok(created) =
+                                            crate::db::add_tag(&library.conn, *archive_id, name)
+                                        {
+                                            let category = tag.category.trim();
+                                            if !category.is_empty() {
+                                                let _ = crate::db::set_tag_category(
+                                                    &library.conn,
+                                                    created.id,
+                                                    Some(category),
+                                                );
+                                            }
+                                        }
+                                    }
+                                    if let Some(collection_id) = intent.collection_id {
+                                        let _ = crate::db::add_to_collection(
+                                            &library.conn,
+                                            collection_id,
+                                            *archive_id,
+                                        );
+                                    }
+                                }
+                                log(
+                                    app,
+                                    &format!(
+                                        "下载意图已应用：追加 {} 个标签，收藏夹 {:?}",
+                                        intent.tags.len(),
+                                        intent.collection_id
+                                    ),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
             // drafts 里有一条固定的「来源/D2下载」标记，提示里报给用户的是
             // 真正来自作品页的标签数，别把这条算进去。
             let site_tags = drafts.len().saturating_sub(1);

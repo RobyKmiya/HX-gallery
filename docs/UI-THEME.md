@@ -45,7 +45,13 @@
 - 浏览器快捷键按 Edge 官方文档补齐：Ctrl+1~8 切标签、Ctrl+9 最后一个、Ctrl+Shift+T 恢复关闭、Ctrl+D 收藏、Ctrl+Shift+B 收藏夹栏、Ctrl+Shift+O 收藏管理；设置 ⚙ 面板内同步列出。
 - 视频库沿用同一套橙色档案：卡片 11px 圆角、tag 胶囊 `--accent` 12% 底、时长/已看完/收藏徽标统一深色半透明。
 
-## 6. 约束
+## 6. 下载确认与收藏夹对照（1.3.5）
+
+- 下载前确认卡：深色半透明遮罩 + 13px 圆角卡、列表项 `--bg-soft` 底、站点用既有 `net-dl-site-chip`；
+  主按钮仍是橙色，取消走 quiet。
+- 库概览「收藏夹对照」：两栏等宽，画匣用收藏夹自定义色点，影匣用统一蓝点；分组名用 `--accent` 小字。
+
+## 7. 约束
 
 - 引擎工具栏 webview 只有 38/66px 高：**任何弹层都不能做在里面**，一律移交宿主 React（历史踩坑见 `docs/匣浏览器经验.md`）。
 - 所有浮层挂 `document.documentElement`，不能挂 `body`（站点给 body 设 transform/filter 时 `position:fixed` 会退化）。

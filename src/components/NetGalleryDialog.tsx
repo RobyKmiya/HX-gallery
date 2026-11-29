@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties } from "re
 import { api } from "../api";
 import { notifyModalOpen, notifyModalClose } from "../modalBus";
 import ContextMenu, { SEP, item as menuItem, type MenuEntry } from "./ContextMenu";
-import type { NetDlStatus } from "../types";
+import type { Collection, DownloadIntent, DownloadIntentTag, NetDlStatus } from "../types";
 import { CloseIcon, PlayIcon, PauseIcon, TrashIcon } from "./Icons";
 
 /**
@@ -49,6 +49,24 @@ function shortUrl(url: string): string {
   } catch {
     return url.length > 46 ? `${url.slice(0, 46)}…` : url;
   }
+}
+
+/** 1.3.5 M7-A2：把「作者:Leonat, 中文」解析成意图标签。
+ *  不写分类的按普通 tag 处理；分类名限 6 字内，避免把带冒号的标题误判。 */
+function parseIntentTags(raw: string): DownloadIntentTag[] {
+  return raw
+    .split(/[,，;；\n]+/)
+    .map((entry) => entry.trim())
+    .filter(Boolean)
+    .slice(0, 24)
+    .map((entry) => {
+      const matched = entry.match(/^([^:：]{1,6})[:：](.+)$/);
+      if (matched) {
+        return { category: matched[1].trim(), name: matched[2].trim() };
+      }
+      return { category: "tag", name: entry };
+    })
+    .filter((tag) => tag.name.length > 0);
 }
 
 function itemPercent(s: NetDlStatus): number {
@@ -110,6 +128,20 @@ export default function NetGalleryDialog({
   const celebrationTimersRef = useRef<Map<string, number>>(new Map());
   /** 1.3.0：已自动补过封面预览的任务（避免轮询反复解析同一作品页）。 */
   const autoPreviewedRef = useRef<Set<string>>(new Set());
+
+  /** 1.3.5 M7-A2：下载前确认层。默认开启，可在面板里勾「以后不再确认」。 */
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [confirmTargets, setConfirmTargets] = useState<string[]>([]);
+  const [confirmRows, setConfirmRows] = useState<
+    { url: string; title: string; site: string; tags: string[]; error: string }[]
+  >([]);
+  const [confirmLoading, setConfirmLoading] = useState(false);
+  const [confirmTags, setConfirmTags] = useState("");
+  const [confirmCollection, setConfirmCollection] = useState<number | "">("");
+  const [collections, setCollections] = useState<Collection[]>([]);
+  const [confirmOff, setConfirmOff] = useState(
+    () => localStorage.getItem("hx-dl-confirm") === "0",
+  );
 
   useEffect(() => {
     if (!embedded) notifyModalOpen();
@@ -251,17 +283,8 @@ export default function NetGalleryDialog({
     onClose();
   };
 
-  /** 开始：把每行链接做成一个独立任务，全部提交（后端并行 + 闸门限流）。 */
-  const startAll = async () => {
-    const targets = url
-      .split(/\r?\n+/)
-      .map((line) => line.trim())
-      .filter(Boolean);
-    if (!targets.length) {
-      setError("先把作品页链接贴进来");
-      return;
-    }
-    setError("");
+  /** 真正提交任务（确认层与「不再确认」两条路共用）。 */
+  const submitTargets = async (targets: string[], intent?: DownloadIntent | null) => {
     doneNotified.current = false;
     const newItems: DownloadItem[] = targets.map((target) => ({
       id: crypto.randomUUID(),
@@ -273,7 +296,7 @@ export default function NetGalleryDialog({
     setUrl("");
     for (const item of newItems) {
       try {
-        await api.netDlStartTask(item.id, item.url);
+        await api.netDlStartTask(item.id, item.url, intent ?? null);
       } catch (e) {
         setError(`提交失败：${String(e)}`);
         setItems((prev) =>
@@ -285,6 +308,66 @@ export default function NetGalleryDialog({
         );
       }
     }
+  };
+
+  /** 开始：默认先弹「下载前确认」，让用户核标题/站点、补标签、选收藏夹；
+   *  勾过「以后不再确认」就直接提交（保留原来的快路径）。 */
+  const startAll = async () => {
+    const targets = url
+      .split(/\r?\n+/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+    if (!targets.length) {
+      setError("先把作品页链接贴进来");
+      return;
+    }
+    setError("");
+    if (confirmOff) {
+      await submitTargets(targets);
+      return;
+    }
+
+    setConfirmTargets(targets);
+    setConfirmRows(
+      targets.map((target) => ({ url: target, title: "", site: "", tags: [], error: "" })),
+    );
+    setConfirmTags("");
+    setConfirmCollection("");
+    setConfirmOpen(true);
+    setConfirmLoading(true);
+    if (!collections.length) {
+      void api.listCollections().then(setCollections).catch(() => {});
+    }
+    // 并行预解析：用户看得到「下的是什么」，解析失败也不拦下载。
+    const rows = await Promise.all(
+      targets.map(async (target) => {
+        try {
+          const info = await api.netDlPreview(target);
+          return {
+            url: target,
+            title: info.title || shortUrl(target),
+            site: info.site || "",
+            tags: info.tags.map((pair) => pair[1]).filter(Boolean),
+            error: "",
+          };
+        } catch (e) {
+          return { url: target, title: shortUrl(target), site: "", tags: [], error: String(e) };
+        }
+      }),
+    );
+    setConfirmRows(rows);
+    setConfirmLoading(false);
+  };
+
+  /** 确认层「确认下载」：意图随任务带下去，入库时补标签 / 进收藏夹。 */
+  const confirmSubmit = async () => {
+    const intent: DownloadIntent = {
+      tags: parseIntentTags(confirmTags),
+      collectionId: confirmCollection === "" ? null : Number(confirmCollection),
+    };
+    const targets = confirmTargets;
+    setConfirmOpen(false);
+    await submitTargets(targets, intent);
   };
 
   /** 预览单项：解析标题/标签/页数，填进卡片（不下载）。 */
@@ -486,6 +569,110 @@ export default function NetGalleryDialog({
             </button>
           </div>
         </section>
+
+        {confirmOpen ? (
+          <div className="net-confirm">
+            <div className="net-confirm-card">
+              <header className="net-confirm-head">
+                <div>
+                  <h3>下载前确认</h3>
+                  <p>
+                    先看清是哪一本。作品页标签仍会自动带上，这里只补额外的分类/标签；
+                    下完可直接进收藏夹。
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="icon-button"
+                  aria-label="取消"
+                  onClick={() => setConfirmOpen(false)}
+                >
+                  <CloseIcon />
+                </button>
+              </header>
+
+              <ul className="net-confirm-list">
+                {confirmRows.map((row) => (
+                  <li key={row.url}>
+                    <span className="net-confirm-title" title={row.url}>
+                      {row.title || shortUrl(row.url)}
+                    </span>
+                    {row.site ? <span className="net-dl-site-chip">{row.site}</span> : null}
+                    <span className="net-confirm-tags">
+                      {row.tags.length
+                        ? row.tags.slice(0, 8).join(" / ")
+                        : row.error
+                          ? "解析失败（仍可下载）"
+                          : confirmLoading
+                            ? "解析中…"
+                            : "无标签"}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+
+              <label className="net-confirm-field">
+                <span>追加标签</span>
+                <input
+                  value={confirmTags}
+                  onChange={(event) => setConfirmTags(event.target.value)}
+                  placeholder="逗号分隔；指定分类写成 作者:Leonat、作品:公主連結"
+                  spellCheck={false}
+                />
+              </label>
+              <label className="net-confirm-field">
+                <span>放入收藏夹</span>
+                <select
+                  value={confirmCollection}
+                  onChange={(event) =>
+                    setConfirmCollection(
+                      event.target.value === "" ? "" : Number(event.target.value),
+                    )
+                  }
+                >
+                  <option value="">不加入</option>
+                  {collections.map((collection) => (
+                    <option key={collection.id} value={collection.id}>
+                      {collection.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <footer className="net-confirm-foot">
+                <label className="net-confirm-skip">
+                  <input
+                    type="checkbox"
+                    checked={confirmOff}
+                    onChange={(event) => {
+                      const off = event.target.checked;
+                      setConfirmOff(off);
+                      localStorage.setItem("hx-dl-confirm", off ? "0" : "1");
+                    }}
+                  />
+                  以后不再确认
+                </label>
+                <div className="net-confirm-actions">
+                  <button
+                    type="button"
+                    className="btn btn-quiet"
+                    onClick={() => setConfirmOpen(false)}
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={confirmLoading}
+                    onClick={() => void confirmSubmit()}
+                  >
+                    {confirmLoading ? "解析中…" : `确认下载 ${confirmTargets.length} 项`}
+                  </button>
+                </div>
+              </footer>
+            </div>
+          </div>
+        ) : null}
 
         {error ? <p className="net-dl-error">{error}</p> : null}
 

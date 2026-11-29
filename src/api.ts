@@ -4,6 +4,7 @@ import type {
   ArchiveQuery,
   BulkTagReport,
   Collection,
+  DownloadIntent,
   ImportOptions,
   ImportReport,
   LibraryState,
@@ -87,8 +88,8 @@ export const api = {
 
   // ---------- 网络画集多任务管理器（2026-11-26：并行 + 单项启停） ----------
   /** 以指定 id 启动一项下载（id 由前端 crypto.randomUUID() 生成）。 */
-  netDlStartTask: (taskId: string, url: string) =>
-    invoke<void>("net_dl_start_task", { taskId, url }),
+  netDlStartTask: (taskId: string, url: string, intent?: DownloadIntent | null) =>
+    invoke<void>("net_dl_start_task", { taskId, url, intent: intent ?? null }),
   /** 一次拉回所有任务的进度快照。 */
   netDlStatusAll: () => invoke<[string, NetDlStatus][]>("net_dl_status_all"),
   /** 只取消某一项（立即 kill 在途 curl）。 */
@@ -488,6 +489,24 @@ export const api = {
       collections: number;
       recent: { id: number; title: string; pages: number; bytes: number }[];
     }>("library_overview"),
+
+  /** 1.3.5 M7-B2：收藏夹树合并预览（画匣 + 影匣，只读对照，不合并存储）。 */
+  collectionsOverview: () =>
+    invoke<{
+      picture: {
+        id: number;
+        name: string;
+        count: number;
+        isDefault: boolean;
+        icon: string;
+        color: string;
+      }[];
+      video: {
+        root: string;
+        error: string;
+        items: { id: number; name: string; group: string; kind: string; count: number }[];
+      };
+    }>("collections_overview"),
   browserActiveUrl: (label: string) => invoke<string>("browser_active_url", { label }),
   /** 1.3.1：在新独立窗口打开网址（书签右键「在新窗口中打开」）。 */
   d2OpenWindow: (url: string) => invoke<void>("d2_open_window", { url }),
