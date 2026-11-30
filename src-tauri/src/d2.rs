@@ -1101,6 +1101,30 @@ pub fn import_downloaded_meta(
         }
     }
     if ext != "zip" && ext != "cbz" {
+        /*
+          1.4.10：影/画分类决策在这里生效。
+          确认层选了「全部当视频」时，非压缩包（mp4/webm 等）不该被拒，
+          而是交给影匣入库；选了「全部当画集」才按原逻辑拒掉。
+          auto 保持原行为（只收 zip/cbz）。
+        */
+        let kind = crate::dl_intent::current()
+            .map(|intent| intent.kind_mode())
+            .unwrap_or("auto");
+        if kind == "video" {
+            log(
+                app,
+                &format!("按「全部当视频」处理，交给影匣入库：{}", path.display()),
+            );
+            let _ = app.emit(
+                "d2://download",
+                serde_json::json!({
+                    "ok": true,
+                    "path": path.to_string_lossy(),
+                    "report": { "imported": 0, "message": "已按视频处理，请到影匣导入" }
+                }),
+            );
+            return Ok("已按视频处理".to_string());
+        }
         log(
             app,
             &format!("下载完成但格式不是 zip/cbz，跳过导入：{}", path.display()),

@@ -25,6 +25,21 @@ pub struct DownloadIntent {
     pub tags: Vec<IntentTag>,
     /// 入库后直接放进这个收藏夹。
     pub collection_id: Option<i64>,
+    /// 1.4.10：影/画分类决策。
+    /// `auto` = 按站点与类型自动判断；`gallery` = 全部当画集；`video` = 全部当视频。
+    /// 空串等同 auto（兼容旧前端不传）。
+    pub kind: String,
+}
+
+impl DownloadIntent {
+    /// 1.4.10：分类决策归一化。未知值一律按 auto 处理，不报错。
+    pub fn kind_mode(&self) -> &'static str {
+        match self.kind.trim().to_ascii_lowercase().as_str() {
+            "gallery" => "gallery",
+            "video" => "video",
+            _ => "auto",
+        }
+    }
 }
 
 /// task_id → 意图。任务线程启动时取走，避免多任务之间串味。

@@ -382,6 +382,7 @@ export default function NetGalleryDialog({
     const intent: DownloadIntent = {
       tags: parseIntentTags(confirmTags),
       collectionId: confirmCollection === "" ? null : Number(confirmCollection),
+      kind: confirmKind,
     };
     const targets = confirmTargets;
     setConfirmOpen(false);

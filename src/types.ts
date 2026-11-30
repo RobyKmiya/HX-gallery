@@ -392,6 +392,11 @@ export interface DownloadIntentTag {
 export interface DownloadIntent {
   tags: DownloadIntentTag[];
   collectionId: number | null;
+  /**
+   * 1.4.10：影/画分类决策。
+   * auto = 按站点与类型自动判断；gallery = 全部当画集；video = 全部当视频。
+   */
+  kind?: "auto" | "gallery" | "video";
 }
 
 /** 站点登录态快照一条（Cookie 密文不下发，只显示站点与保存时间）。 */
