@@ -54,6 +54,9 @@ pub struct VideoQuery {
     /// 1.3.6 M7-B3：只看某个影匣收藏夹（0 = 全部）。
     #[serde(default)]
     pub collection: i64,
+    /// 1.4.5：只看影匣里标了收藏的视频（同步影匣的 favorite 字段）。
+    #[serde(default)]
+    pub favorite_only: bool,
     #[serde(default)]
     pub page: usize,
     #[serde(default)]
@@ -285,6 +288,10 @@ pub fn video_library_page(app: AppHandle, query: VideoQuery) -> Result<VideoPage
             " AND EXISTS (SELECT 1 FROM collection_videos cv WHERE cv.video_id = v.id AND cv.collection_id = {})",
             query.collection
         ));
+    }
+    // 1.4.5：只看收藏（同步影匣的 favorite 字段）。
+    if query.favorite_only {
+        where_sql.push_str(" AND v.favorite = 1");
     }
     let order = match query.sort.as_str() {
         "duration" => "v.duration_sec DESC",

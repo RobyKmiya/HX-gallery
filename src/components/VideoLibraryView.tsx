@@ -87,6 +87,8 @@ export default function VideoLibraryView({
   const [withThumb, setWithThumb] = useState(0);
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState("added");
+  /** 1.4.5：只看收藏（同步影匣的 favorite 字段）。 */
+  const [favoriteOnly, setFavoriteOnly] = useState(false);
   /** 1.3.6 M7-B3：按影匣收藏夹筛选（0 = 全部）。1.4.1 起可由侧栏受控。 */
   const [collectionState, setCollectionState] = useState(initialCollection);
   const collection = collectionProp ?? collectionState;
@@ -123,6 +125,7 @@ export default function VideoLibraryView({
           search: overrideSearch ?? search,
           sort,
           collection,
+          favorite_only: favoriteOnly,
           page: nextPage,
           pageSize,
         });
@@ -141,7 +144,7 @@ export default function VideoLibraryView({
         setFirstLoad(false);
       }
     },
-    [search, sort, collection],
+    [search, sort, collection, favoriteOnly],
   );
 
   useEffect(() => {
@@ -159,7 +162,7 @@ export default function VideoLibraryView({
   // 切搜索/排序/收藏夹 → 重置分页重新拉第一页。
   useEffect(() => {
     if (!active) return;
-    const key = `${sort}|${collection}`;
+    const key = `${sort}|${collection}|${favoriteOnly}`;
     if (queryKeyRef.current !== key) {
       queryKeyRef.current = key;
       setFirstLoad(true);
@@ -168,7 +171,7 @@ export default function VideoLibraryView({
     }
     void load(1, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, sort, collection, refreshToken]);
+  }, [active, sort, collection, favoriteOnly, refreshToken]);
 
   const runSearch = () => {
     setFirstLoad(true);
@@ -298,6 +301,15 @@ export default function VideoLibraryView({
             <option value="rating">评分</option>
             <option value="name">文件名</option>
           </select>
+          {/* 1.4.5：只看收藏——同步影匣的 favorite 字段。 */}
+          <button
+            type="button"
+            className={`btn btn-compact${favoriteOnly ? " btn-primary" : ""}`}
+            onClick={() => setFavoriteOnly((v) => !v)}
+            title="只看影匣里标了收藏的视频"
+          >
+            ★ 只看收藏
+          </button>
           <button type="button" className="btn btn-primary btn-compact" onClick={runSearch}>
             搜索
           </button>

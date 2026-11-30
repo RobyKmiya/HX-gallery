@@ -199,6 +199,21 @@ pub fn open_library(root: &Path) -> Result<LibraryContext, String> {
     let db_path = gallery_dir.join("library.db");
     let conn = open_connection(&db_path)?;
 
+    /*
+      1.4.5（管理员点名「agent 更新画廊时旧版本 I/O 错误，无法正常使用」）：
+      根因是**陈旧的 -shm 文件**。画匣进程长时间持有 library.db-shm，
+      而另一个进程（agent 的脚本 / CLI）绕过 WAL 协议写主库并 checkpoint，
+      wal-index 与主库的 change counter 失配，之后任何读都报 disk I/O error。
+      库本身是好的，坏的是那个 shm。
+
+      自愈：打开后跑一次 quick_check，失败就删掉 -shm（SQLite 会重建），
+      再重开一次。只在「确实坏了」时才动文件，正常启动零开销。
+    */
+    let conn = match heal_stale_shm(&conn, &db_path) {
+        Ok(healed) => healed,
+        Err(error) => return Err(error),
+    };
+
     migrate(&conn, &gallery_dir)?;
     sync_meta_schema(&gallery_dir, &mut meta)?;
     // 启动期每日快照（尽力而为，失败不影响打开库）。
@@ -234,6 +249,43 @@ fn open_connection(db_path: &Path) -> Result<Connection, String> {
     let conn = Connection::open(db_path).map_err(|e| format!("无法打开数据库: {e}"))?;
     configure_connection(&conn)?;
     Ok(conn)
+}
+
+/// 1.4.5：陈旧 `-shm` 自愈。
+///
+/// 现象：开库报 `disk I/O error`，但库文件本身完好。
+/// 根因：画匣进程持有旧 `library.db-shm`，另一进程绕过 WAL 协议写主库并
+/// checkpoint，wal-index 与主库 change counter 失配。
+///
+/// 做法：跑一次 `quick_check`。通过就原样返回（正常启动零开销）；
+/// 失败就删掉 `-shm`（SQLite 会重建），重开一次再验。
+/// **绝不删主库、绝不删 -wal**——-wal 里可能有未 checkpoint 的数据。
+fn heal_stale_shm(conn: &Connection, db_path: &Path) -> Result<Connection, String> {
+    let healthy = conn
+        .query_row("PRAGMA quick_check", [], |row| row.get::<_, String>(0))
+        .map(|result| result.eq_ignore_ascii_case("ok"))
+        .unwrap_or(false);
+    if healthy {
+        return Ok(Connection::open(db_path).map_err(|e| format!("无法打开数据库: {e}"))?);
+    }
+
+    eprintln!("库自检未通过，尝试清理陈旧 -shm 后重开：{}", db_path.display());
+    let shm = db_path.with_extension("db-shm");
+    if shm.exists() {
+        let _ = std::fs::remove_file(&shm);
+    }
+    let reopened = Connection::open(db_path).map_err(|e| format!("无法打开数据库: {e}"))?;
+    configure_connection(&reopened)?;
+    let healthy_again = reopened
+        .query_row("PRAGMA quick_check", [], |row| row.get::<_, String>(0))
+        .map(|result| result.eq_ignore_ascii_case("ok"))
+        .unwrap_or(false);
+    if healthy_again {
+        eprintln!("清理 -shm 后库恢复正常");
+        Ok(reopened)
+    } else {
+        Err("库自检未通过，清理 -shm 后仍失败；请检查磁盘或从备份恢复".to_string())
+    }
 }
 
 fn configure_connection(conn: &Connection) -> Result<(), String> {

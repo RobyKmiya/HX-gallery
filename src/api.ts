@@ -455,6 +455,8 @@ export const api = {
     sort?: string;
     /** 1.3.6 M7-B3：只看影匣某个收藏夹（0/不传 = 全部）。 */
     collection?: number;
+    /** 1.4.5：只看影匣里标了收藏的视频。 */
+    favorite_only?: boolean;
     page?: number;
     pageSize?: number;
   }) =>
