@@ -12,7 +12,13 @@ import CopyTitleButton from "./CopyTitleButton";
 import PageOpsPanel from "./PageOpsPanel";
 import { formatBytes, formatDateTime } from "../format";
 import { inferMediaKind } from "../media-kind";
-import { parseTagInput, summarizeByCategory, tagsFromHtml, tagsToCopyText } from "../tags";
+import {
+  parseTagInput,
+  summarizeByCategory,
+  tagMatchesKeyword,
+  tagsFromHtml,
+  tagsToCopyText,
+} from "../tags";
 import type {
   ArchiveCardData,
   BulkTagReport,
@@ -255,24 +261,14 @@ export default function DetailDrawer({
     const attached = new Set(tags.map((tag) => tag.id));
     return knownTags
       .filter((tag) => !attached.has(tag.id))
-      .filter(
-        (tag) =>
-          !query ||
-          tag.name.toLowerCase().includes(query) ||
-          (tag.translatedName?.toLowerCase().includes(query) ?? false),
-      )
+      .filter((tag) => tagMatchesKeyword(tag, query))
       .slice(0, 8);
   }, [knownTags, tags, tagInput]);
 
   const tagPickerOptions = useMemo(() => {
     const query = tagPickerQuery.trim().toLowerCase();
     return knownTags
-      .filter(
-        (tag) =>
-          !query ||
-          tag.name.toLowerCase().includes(query) ||
-          (tag.translatedName?.toLowerCase().includes(query) ?? false),
-      )
+      .filter((tag) => tagMatchesKeyword(tag, query))
       .slice(0, 80);
   }, [knownTags, tagPickerQuery]);
 

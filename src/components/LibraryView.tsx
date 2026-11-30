@@ -18,6 +18,7 @@ import { LibraryActionsContext } from "../libraryActions";
 import { usePersistentFlag, usePersistentSize } from "../layout";
 import { formatBytes } from "../format";
 import { rangeSelection } from "../selection";
+import { tagMatchesKeyword } from "../tags";
 import type {
   ArchiveCardData,
   ArchivePage,
@@ -2111,14 +2112,9 @@ export default function LibraryView({
     collections.find((collection) => collection.id === activeCollectionId) ??
     null;
   const activeTags = tags.filter((tag) => activeTagIds.includes(tag.id));
-  const filteredTagOptions = tags.filter((tag) => {
-    const keyword = tagQuery.trim().toLowerCase();
-    if (!keyword) return true;
-    return (
-      tag.name.toLowerCase().includes(keyword) ||
-      (tag.translatedName?.toLowerCase().includes(keyword) ?? false)
-    );
-  });
+  const filteredTagOptions = tags.filter((tag) =>
+    tagMatchesKeyword(tag, tagQuery.trim().toLowerCase()),
+  );
   const hasTagFilter = activeTagIds.length > 0;
   const hasRatingFilter = ratingBuckets.length > 0;
   const hasReadFilter = readStatuses.length > 0;

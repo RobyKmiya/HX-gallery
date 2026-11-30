@@ -2587,6 +2587,53 @@ pub fn link_tags_in_tx(
                 tag_id
             }
             None => {
+                // v14：和 add_tag 一样先认别名——批量粘贴里的「巨乳」应挂回主标签
+                // 「big breasts」，不能再新建一条同义标签把合并成果冲掉。
+                if let Some(target) = resolve_alias(transaction, &name)? {
+                    let alive: bool = transaction
+                        .query_row(
+                            "SELECT 1 FROM tags WHERE id = ?1 AND deleted_at IS NULL",
+                            params![target],
+                            |_| Ok(true),
+                        )
+                        .optional()
+                        .map_err(|e| format!("检查别名主标签失败: {e}"))?
+                        .unwrap_or(false);
+                    if alive {
+                        report.existing += 1;
+                        if let Some(path) = category.as_deref() {
+                            let current: Option<String> = transaction
+                                .query_row(
+                                    "SELECT category FROM tags WHERE id = ?1",
+                                    params![target],
+                                    |row| row.get(0),
+                                )
+                                .optional()
+                                .map_err(|e| format!("读取标签分类失败: {e}"))?
+                                .flatten();
+                            if current.as_deref().unwrap_or("").trim().is_empty() {
+                                transaction
+                                    .execute(
+                                        "UPDATE tags SET category = ?1 WHERE id = ?2",
+                                        params![path, target],
+                                    )
+                                    .map_err(|e| format!("更新标签分类失败: {e}"))?;
+                                report.categorized += 1;
+                            }
+                        }
+                        let linked = transaction
+                            .execute(
+                                "INSERT OR IGNORE INTO archive_tags(archive_id, tag_id)
+                                 VALUES (?1, ?2)",
+                                params![archive_id, target],
+                            )
+                            .map_err(|e| format!("为画集添加标签失败: {e}"))?;
+                        if linked > 0 {
+                            report.linked += 1;
+                        }
+                        continue;
+                    }
+                }
                 let translated = translate::translate_tag(&name).map(str::to_string);
                 let source = translated.as_ref().map(|_| "dictionary");
                 let translated_at = translated.as_ref().map(|_| fsutil::now_ms());
@@ -3250,19 +3297,47 @@ pub fn merge_tags(
         // v14：来源标签名转成目标标签的别名，然后删掉这条标签行。
         // 别名会进 tag_text，所以原来能搜到「huge breasts」的画集，合并后
         // 用主标签名、中文译名或这个别名都能搜到。
-        let source_name: String = tx
+        //
+        // 两件必须一起搬，否则「合并的合并」会断链（管理员 2026-11-30：
+        // 原位置应继续引用，不允许出现缺失）：
+        // 1) 来源标签自己的中文译名也收进别名——否则原来用译名搜得到的那批画集，
+        //    合并后只剩主标签的译名，来源那侧的叫法当场失联；
+        // 2) 来源标签身上原有的别名整批改挂到目标——tag_aliases 挂的是 tags(id)
+        //    且 ON DELETE CASCADE，来源行一删，二级别名会被连带清空，
+        //    B→C 之后 A 就彻底查不到了。
+        let (source_name, source_zh): (String, Option<String>) = tx
             .query_row(
-                "SELECT name FROM tags WHERE id = ?1",
+                "SELECT name, translated_name FROM tags WHERE id = ?1",
                 params![source_id],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .map_err(|e| format!("读取来源标签名失败: {e}"))?;
+        let now = fsutil::now_ms();
         tx.execute(
             "INSERT OR IGNORE INTO tag_aliases(tag_id, alias, source, created_at)
              VALUES (?1, ?2, 'merge', ?3)",
-            params![target_id, source_name, fsutil::now_ms()],
+            params![target_id, source_name, now],
         )
         .map_err(|e| format!("写入合并别名失败: {e}"))?;
+        if let Some(zh) = source_zh
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            tx.execute(
+                "INSERT OR IGNORE INTO tag_aliases(tag_id, alias, source, created_at)
+                 VALUES (?1, ?2, 'merge', ?3)",
+                params![target_id, zh, now],
+            )
+            .map_err(|e| format!("写入合并译名别名失败: {e}"))?;
+        }
+        // UPDATE OR IGNORE：别名全局 NOCASE UNIQUE，目标已经持有同名别名的那些行
+        // 会被跳过（跳过是对的，名字没丢），剩下的整批改挂到目标，再删来源行。
+        tx.execute(
+            "UPDATE OR IGNORE tag_aliases SET tag_id = ?1 WHERE tag_id = ?2",
+            params![target_id, source_id],
+        )
+        .map_err(|e| format!("迁移来源标签别名失败: {e}"))?;
         tx.execute("DELETE FROM tags WHERE id = ?1", params![source_id])
             .map_err(|e| format!("删除来源标签失败: {e}"))?;
     }

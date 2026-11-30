@@ -387,3 +387,30 @@ export function summarizeByCategory(tags: ParsedTag[]): [string, number][] {
   }
   return [...counts.entries()];
 }
+
+/**
+ * 标签是否命中搜索词（v14 别名口径）。
+ *
+ * 一个标签有四个名字：原文名、原始名、中文译名、别名（合并进来的近义词）。
+ * 四个都要认——否则「巨乳」并进 big breasts 之后，在筛选框里敲「巨乳」
+ * 就找不到它了，等于合并把可搜性弄丢了（管理员 2026-11-30：原位置应继续引用）。
+ *
+ * keyword 传已 trim + toLowerCase 的值；空串视为全部命中。
+ */
+export function tagMatchesKeyword(
+  tag: {
+    name: string;
+    originalName?: string;
+    translatedName?: string | null;
+    aliases?: string[];
+  },
+  keyword: string,
+): boolean {
+  if (!keyword) return true;
+  if (tag.name.toLowerCase().includes(keyword)) return true;
+  if (tag.originalName?.toLowerCase().includes(keyword)) return true;
+  if (tag.translatedName?.toLowerCase().includes(keyword)) return true;
+  return (tag.aliases ?? []).some((alias) =>
+    alias.toLowerCase().includes(keyword),
+  );
+}

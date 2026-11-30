@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import type { Queue, QueueFillReport, Tag } from "../types";
+import { tagMatchesKeyword } from "../tags";
 import { CloseIcon, PlusIcon, RefreshIcon, TrashIcon } from "./Icons";
 
 interface QueuePanelProps {
@@ -68,11 +69,7 @@ export default function QueuePanel({
     const keyword = tagQuery.trim().toLowerCase();
     if (!keyword) return pickableTags.slice(0, 60);
     return pickableTags
-      .filter(
-        (tag) =>
-          tag.name.toLowerCase().includes(keyword) ||
-          (tag.translatedName?.toLowerCase().includes(keyword) ?? false),
-      )
+      .filter((tag) => tagMatchesKeyword(tag, keyword))
       .slice(0, 60);
   }, [pickableTags, tagQuery]);
 

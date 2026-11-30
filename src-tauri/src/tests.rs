@@ -3254,3 +3254,114 @@ fn loose_collection_roundtrip_scan_collect_extract() {
     assert_eq!(files_before.len(), files_after.len(), "删区不动文件");
 }
 
+/// v14 收口（管理员 2026-11-30）：合并链必须不断。
+///
+/// 场景：A「巨乳」先并进 B「big breasts」，B 又并进 C「huge breasts」。
+/// 期望：C 上同时留着 A 的名字、A 的中文译名、B 的名字；三步都还能搜回同一批画集，
+/// 而不是 B 一被删就把挂在 B 身上的 A 一起带走（tag_aliases 是 ON DELETE CASCADE）。
+#[test]
+fn merge_chain_keeps_every_name_reachable() {
+    let fixture = Fixture::new();
+    write_zip(&fixture.source.join("链式合并.cbz"), &["001.png"], 12);
+    importer::import_with_progress(
+        &fixture.library,
+        &fixture.covers,
+        archive_files(&fixture.source),
+        ImportOptions::default(),
+        |_| {},
+    );
+    let mut context = db::open_library(&fixture.library).unwrap();
+    let page = library::query_archives(
+        &context.conn,
+        &fixture.library,
+        &fixture.covers,
+        &ArchiveQuery::default(),
+    )
+    .unwrap();
+    let archive_id = page.items[0].id;
+
+    // 三个名字都选不会被词典归一的：否则 add_tag 会把「巨乳」直接并成
+    // big breasts，A 和 B 拿到同一个 id，这条链根本搭不起来。
+    let a = db::add_tag(&context.conn, archive_id, "甲组近义词").unwrap();
+    let b = db::add_tag(&context.conn, archive_id, "乙组主名").unwrap();
+    let c = db::add_tag(&context.conn, archive_id, "丙组总名").unwrap();
+    assert_ne!(a.id, b.id);
+    assert_ne!(b.id, c.id);
+
+    // A 自己再带一个二级别名，模拟「中文译名 + 另一种写法」的真实库状态。
+    db::add_tag_alias(&context.conn, a.id, "甲的另一种写法", None).unwrap();
+
+    let merged = db::merge_tags(&mut context.conn, &[a.id], b.id).unwrap();
+    assert!(merged.aliases.iter().any(|alias| alias == "甲的另一种写法"));
+
+    let merged = db::merge_tags(&mut context.conn, &[b.id], c.id).unwrap();
+    for name in ["乙组主名", "甲组近义词", "甲的另一种写法"] {
+        assert!(
+            merged.aliases.iter().any(|alias| alias.eq_ignore_ascii_case(name)),
+            "二级合并后别名 {name} 应仍在目标上，实际：{:?}",
+            merged.aliases
+        );
+        assert_eq!(
+            db::resolve_alias(&context.conn, name).unwrap(),
+            Some(c.id),
+            "别名 {name} 应仍能解析到最终主标签"
+        );
+    }
+
+    let remaining = db::list_tags(&context.conn).unwrap();
+    assert!(
+        remaining.iter().all(|tag| tag.id != a.id && tag.id != b.id),
+        "两个来源标签行都应已物理删除"
+    );
+    assert!(remaining.iter().any(|tag| tag.id == c.id));
+}
+
+/// v14 收口：批量贴标签时，别名写进来要挂回主标签，不能再造一条同义标签。
+#[test]
+fn bulk_link_resolves_alias_instead_of_creating_twin() {
+    let fixture = Fixture::new();
+    write_zip(&fixture.source.join("别名批量.cbz"), &["001.png"], 21);
+    importer::import_with_progress(
+        &fixture.library,
+        &fixture.covers,
+        archive_files(&fixture.source),
+        ImportOptions::default(),
+        |_| {},
+    );
+    let context = db::open_library(&fixture.library).unwrap();
+    let page = library::query_archives(
+        &context.conn,
+        &fixture.library,
+        &fixture.covers,
+        &ArchiveQuery::default(),
+    )
+    .unwrap();
+    let archive_id = page.items[0].id;
+
+    // 用不会被词典归一的词：走 canonical_tag_name 的别名不会被改写，
+    // 才能确认它进的是「认别名」分支，而不是「名字撞上现有标签」那条。
+    let main = db::add_tag(&context.conn, archive_id, "丁组主名").unwrap();
+    db::add_tag_alias(&context.conn, main.id, "丁组的别名写法", None).unwrap();
+    let before = db::list_tags(&context.conn).unwrap().len();
+
+    let report = db::link_tags_in_tx(
+        &context.conn,
+        archive_id,
+        &[TagDraft {
+            name: "丁组的别名写法".to_string(),
+            category: None,
+        }],
+    )
+    .unwrap();
+    assert_eq!(report.added, 0, "别名不应新建标签");
+    assert_eq!(report.existing, 1);
+
+    let after = db::list_tags(&context.conn).unwrap();
+    assert_eq!(after.len(), before, "标签总数不应变化");
+    let attached = db::archive_tags(&context.conn, archive_id).unwrap();
+    assert!(
+        attached.iter().any(|tag| tag.id == main.id),
+        "别名应把画集挂到主标签上"
+    );
+}
+
