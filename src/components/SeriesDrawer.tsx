@@ -40,7 +40,32 @@ export default function SeriesDrawer({
   const [note, setNote] = useState(series.note ?? "");
   const [busy, setBusy] = useState(false);
   /** 详情 = 看信息改信息；封面墙 = 大封面简明信息，点图直接读。 */
-  const [view, setView] = useState<"detail" | "grid">("detail");
+  const [view, setView] = useState<"detail" | "grid" | "pager">("detail");
+  /**
+   * 1.4.4（管理员点名「合集的详情有多页，按集数排列」）：
+   * pager 视图下当前停在第几话（0-based）。翻页就是换这一话的详情。
+   */
+  const [pagerIndex, setPagerIndex] = useState(0);
+  /**
+   * 1.4.4：封面墙卡片宽度（拖条控制）。
+   * 存本机，下次打开还是这个大小。
+   */
+  const [coverSize, setCoverSize] = useState(() => {
+    try {
+      const raw = window.localStorage.getItem("huaxia.series.coverSize");
+      const parsed = raw === null ? Number.NaN : Number(raw);
+      return Number.isFinite(parsed) ? Math.min(320, Math.max(110, parsed)) : 160;
+    } catch {
+      return 160;
+    }
+  });
+  useEffect(() => {
+    try {
+      window.localStorage.setItem("huaxia.series.coverSize", String(coverSize));
+    } catch {
+      // 存不了就只在本次生效
+    }
+  }, [coverSize]);
   /** 排序只是视图层面：只有「集数顺序」是真实存储顺序，其他排序下隐藏调序按钮。 */
   const [sortBy, setSortBy] = useState<"position" | "title" | "pages">(
     "position",
@@ -53,6 +78,16 @@ export default function SeriesDrawer({
             ? a.title.localeCompare(b.title, "zh-Hans-CN")
             : b.pageCount - a.pageCount,
         );
+
+  /** 1.4.4：逐话详情的当前项（夹在合法范围内，避免越界）。 */
+  const pagerSafeIndex = Math.min(
+    Math.max(pagerIndex, 0),
+    Math.max(sortedItems.length - 1, 0),
+  );
+  const pagerItem = sortedItems[pagerSafeIndex];
+  const pagerRealIndex = pagerItem
+    ? items.findIndex((entry) => entry.archiveId === pagerItem.archiveId)
+    : 0;
 
   useEffect(() => {
     setItems(series.items);
@@ -198,6 +233,14 @@ export default function SeriesDrawer({
           >
             封面墙
           </button>
+          {/* 1.4.4：逐话详情——像单画廊详情那样一话一页，可翻。 */}
+          <button
+            type="button"
+            className={`filter-chip${view === "pager" ? " is-active" : ""}`}
+            onClick={() => setView("pager")}
+          >
+            逐话详情
+          </button>
         </div>
         <select
           value={sortBy}
@@ -213,43 +256,151 @@ export default function SeriesDrawer({
       </div>
 
       {view === "grid" ? (
-        <div className="series-grid">
-          {sortedItems.map((item) => {
-            const realIndex = items.findIndex(
-              (entry) => entry.archiveId === item.archiveId,
-            );
-            return (
-              <button
-                key={item.archiveId}
-                type="button"
-                className="series-grid-card"
-                onClick={() => onReadArchive(item.archiveId)}
-                title={`阅读 ${item.title}`}
-                aria-label={`阅读 ${item.title}`}
-              >
-                <span className="series-grid-cover">
-                  {item.coverPath ? (
-                    <img src={assetUrl(item.coverPath)} alt="" loading="lazy" />
-                  ) : (
-                    <BookIcon width={26} height={26} />
+        <>
+          {/*
+            1.4.4（管理员点名「封面墙补充功能，封面大小拖条」）：
+            拖条控制封面卡片宽度，网格用 auto-fill 自动换行——
+            拖大就少列、拖小就多列，不需要手写断点。
+          */}
+          <div className="series-grid-size">
+            <span>封面大小</span>
+            <input
+              type="range"
+              min={110}
+              max={320}
+              step={10}
+              value={coverSize}
+              onChange={(event) => setCoverSize(Number(event.target.value))}
+              aria-label="封面大小"
+            />
+            <strong>{coverSize}px</strong>
+          </div>
+          <div
+            className="series-grid"
+            style={{
+              gridTemplateColumns: `repeat(auto-fill, minmax(${coverSize}px, 1fr))`,
+            }}
+          >
+            {sortedItems.map((item) => {
+              const realIndex = items.findIndex(
+                (entry) => entry.archiveId === item.archiveId,
+              );
+              return (
+                <button
+                  key={item.archiveId}
+                  type="button"
+                  className="series-grid-card"
+                  onClick={() => onReadArchive(item.archiveId)}
+                  title={`阅读 ${item.title}`}
+                  aria-label={`阅读 ${item.title}`}
+                >
+                  <span className="series-grid-cover">
+                    {item.coverPath ? (
+                      <img src={assetUrl(item.coverPath)} alt="" loading="lazy" />
+                    ) : (
+                      <BookIcon width={26} height={26} />
+                    )}
+                    {item.archiveId === series.coverArchiveId && (
+                      <span className="series-grid-cover-badge">封面</span>
+                    )}
+                    {item.missing && (
+                      <span className="series-grid-cover-badge is-missing">缺失</span>
+                    )}
+                  </span>
+                  <span className="series-grid-label">
+                    {item.label ?? `第 ${realIndex + 1} 话`}
+                  </span>
+                  <span className="series-grid-title" title={item.title}>
+                    {item.title}
+                  </span>
+                  <span className="series-grid-meta">{item.pageCount} 页</span>
+                </button>
+              );
+            })}
+          </div>
+        </>
+      ) : view === "pager" ? (
+        /*
+          1.4.4：逐话详情。
+          像单画廊的详情那样一话一页，左右翻；每页展示这一话的封面、标题、
+          页数、集数标签、缺失状态，以及「阅读这一话」入口。
+        */
+        <div className="series-pager">
+          <div className="series-pager-nav">
+            <button
+              type="button"
+              className="btn btn-quiet btn-compact"
+              disabled={pagerSafeIndex <= 0}
+              onClick={() => setPagerIndex(pagerSafeIndex - 1)}
+              title="上一话"
+            >
+              ← 上一话
+            </button>
+            <span className="series-pager-count">
+              第 {pagerSafeIndex + 1} / {sortedItems.length} 话
+            </span>
+            <button
+              type="button"
+              className="btn btn-quiet btn-compact"
+              disabled={pagerSafeIndex >= sortedItems.length - 1}
+              onClick={() => setPagerIndex(pagerSafeIndex + 1)}
+              title="下一话"
+            >
+              下一话 →
+            </button>
+          </div>
+
+          {pagerItem ? (
+            <div className="series-pager-body">
+              <div className="series-pager-cover">
+                {pagerItem.coverPath ? (
+                  <img src={assetUrl(pagerItem.coverPath)} alt="" loading="lazy" />
+                ) : (
+                  <BookIcon width={40} height={40} />
+                )}
+              </div>
+              <div className="series-pager-info">
+                <h3 title={pagerItem.title}>{pagerItem.title}</h3>
+                <dl>
+                  <div>
+                    <dt>集数</dt>
+                    <dd>{pagerItem.label ?? `第 ${pagerRealIndex + 1} 话`}</dd>
+                  </div>
+                  <div>
+                    <dt>页数</dt>
+                    <dd>{pagerItem.pageCount} 页</dd>
+                  </div>
+                  <div>
+                    <dt>状态</dt>
+                    <dd>
+                      {pagerItem.missing ? (
+                        <em className="series-missing">
+                          <AlertIcon width={10} height={10} /> 文件缺失
+                        </em>
+                      ) : (
+                        "正常"
+                      )}
+                    </dd>
+                  </div>
+                  {pagerItem.archiveId === series.coverArchiveId && (
+                    <div>
+                      <dt>封面</dt>
+                      <dd>这是合集的封面话</dd>
+                    </div>
                   )}
-                  {item.archiveId === series.coverArchiveId && (
-                    <span className="series-grid-cover-badge">封面</span>
-                  )}
-                  {item.missing && (
-                    <span className="series-grid-cover-badge is-missing">缺失</span>
-                  )}
-                </span>
-                <span className="series-grid-label">
-                  {item.label ?? `第 ${realIndex + 1} 话`}
-                </span>
-                <span className="series-grid-title" title={item.title}>
-                  {item.title}
-                </span>
-                <span className="series-grid-meta">{item.pageCount} 页</span>
-              </button>
-            );
-          })}
+                </dl>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-compact"
+                  onClick={() => onReadArchive(pagerItem.archiveId)}
+                >
+                  阅读这一话
+                </button>
+              </div>
+            </div>
+          ) : (
+            <p className="series-empty">这个合集还没有内容。</p>
+          )}
         </div>
       ) : (
       <div className="series-items">

@@ -335,18 +335,22 @@ pub fn video_library_page(app: AppHandle, query: VideoQuery) -> Result<VideoPage
             let id: i64 = row.get(0)?;
             let path: String = row.get(1)?;
             let duration: f64 = row.get(3)?;
-            // 1.4.0：中间帧封面。缓存命中直接返回；没命中才去抽一帧。
-            // 抽帧失败（没 ffmpeg / 盘没醒 / 视频坏）返回空，前端退回占位，
-            // 绝不让封面拖垮整个网格。
-            let mid_cover = crate::vcover::ensure_cover(
-                &app,
-                id,
-                Path::new(&path),
-                mtime,
-                duration,
-            )
-            .map(|p| p.to_string_lossy().to_string())
-            .unwrap_or_default();
+            // 1.4.4：查询只查缓存，**绝不在这里抽帧**。
+            // 以前一页 48 条就是 48 次 ffmpeg 子进程，全卡在 IPC 线程上，
+            // 界面直接白屏。现在没命中就返回空（前端显示占位），
+            // 抽帧丢到后台线程，下次查询自然命中。
+            let mid_cover = crate::vcover::cached_cover(&app, id, mtime)
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_default();
+            if mid_cover.is_empty() {
+                crate::vcover::spawn_cover_job(
+                    app.clone(),
+                    id,
+                    PathBuf::from(&path),
+                    mtime,
+                    duration,
+                );
+            }
             Ok(VideoItem {
                 id,
                 path,

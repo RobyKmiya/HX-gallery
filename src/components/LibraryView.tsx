@@ -3168,17 +3168,27 @@ export default function LibraryView({
       >
         {looseView && <LoosePanel variant="page" onNotify={notify} />}
         {/*
-          1.4.0：影匣形态。主内容区整个换成视频库，画廊的顶栏/网格/详情全部让位。
-          侧栏骨架不动（位置一致），只有导航项名字和主内容区不同。
+          1.4.4（管理员点名「来回按就会卡住白屏」）：
+          以前切形态是三元表达式，切走就把 VideoLibraryView 整个卸载，
+          切回来重新挂载 → 重新拉数据 → 白屏一下。
+          现在视频库常驻 DOM，只用 CSS 隐藏；画廊那半边仍是三元（它本来就常驻，
+          由 activeKind 控制显隐）。切回来视频库是热的，不白屏。
         */}
-        {videoMode ? (
+        <div
+          style={{
+            display: videoMode ? "block" : "none",
+            position: "absolute",
+            inset: 0,
+          }}
+        >
           <VideoLibraryView
-            active={activeKind === "home"}
+            active={videoMode && activeKind === "home"}
             collection={videoCollection}
             onCollectionChange={setVideoCollection}
             refreshToken={videoRefreshToken}
           />
-        ) : (
+        </div>
+        {!videoMode && (
         <>
         <header className="topbar">
           <div className="topbar-title">

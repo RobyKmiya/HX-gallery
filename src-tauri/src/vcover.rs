@@ -120,6 +120,32 @@ fn quiet_command(exe: &Path) -> std::process::Command {
     command
 }
 
+/// 只查缓存，**不抽帧**。
+///
+/// 1.4.4（管理员点名「卡顿依旧严重」）：以前 `video_library_page` 在查询循环里
+/// 直接调 `ensure_cover`，一页 48 条就是 48 次 ffmpeg 子进程，全卡在 IPC 线程上，
+/// 界面直接白屏。现在查询只查缓存（纯文件存在性判断，微秒级），
+/// 没命中就返回空，前端先显示占位；抽帧交给 `spawn_cover_job` 后台慢慢补。
+pub fn cached_cover(app: &AppHandle, video_id: i64, mtime: i64) -> Option<PathBuf> {
+    let dir = cache_dir(app)?;
+    let out = cache_file(&dir, video_id, mtime);
+    if out.is_file() {
+        Some(out)
+    } else {
+        None
+    }
+}
+
+/// 后台抽帧：不阻塞调用方，抽完写缓存，下次查询就能命中。
+///
+/// 用 `std::thread::spawn` 而不是 async——ffmpeg 是阻塞子进程，
+/// 放 tokio 线程池里会占住 worker。
+pub fn spawn_cover_job(app: AppHandle, video_id: i64, source: PathBuf, mtime: i64, duration: f64) {
+    std::thread::spawn(move || {
+        let _ = ensure_cover(&app, video_id, &source, mtime, duration);
+    });
+}
+
 /// 抽中间帧当封面。已有缓存直接返回路径，不碰源文件。
 ///
 /// `duration_sec` 来自库里的元数据；为 0 时退回 45 秒（与影匣同口径）。
