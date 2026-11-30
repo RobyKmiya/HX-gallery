@@ -10773,3 +10773,67 @@ body.is-pointer-dragging * {
   color: var(--accent);
   text-decoration: underline;
 }
+
+/* 标签别名（v14）：合并来的近义词/另一种写法 */
+.tag-row-alias-field {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.tag-alias-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.tag-alias-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(232, 163, 92, 0.35);
+  background: rgba(232, 163, 92, 0.12);
+  color: var(--accent-strong);
+  font-size: 11px;
+}
+
+.tag-alias-chip button {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-size: 12px;
+  line-height: 1;
+  padding: 0 0 0 3px;
+  opacity: 0.75;
+}
+
+.tag-alias-chip button:hover {
+  opacity: 1;
+}
+
+.tag-alias-input {
+  min-width: 110px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px dashed var(--border);
+  background: transparent;
+  color: var(--text);
+  font-size: 11px;
+}
+
+.tag-alias-empty {
+  font-style: normal;
+  font-size: 11px;
+  color: var(--faint);
+}
+
+/* 详情：推断类别（影匣融合 M7-C1） */
+.media-kind-reason {
+  margin-left: 6px;
+  font-size: 10px;
+  color: var(--faint);
+}

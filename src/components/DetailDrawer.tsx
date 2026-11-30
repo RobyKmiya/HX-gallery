@@ -11,6 +11,7 @@ import { api, assetUrl } from "../api";
 import CopyTitleButton from "./CopyTitleButton";
 import PageOpsPanel from "./PageOpsPanel";
 import { formatBytes, formatDateTime } from "../format";
+import { inferMediaKind } from "../media-kind";
 import { parseTagInput, summarizeByCategory, tagsFromHtml, tagsToCopyText } from "../tags";
 import type {
   ArchiveCardData,
@@ -693,6 +694,9 @@ export default function DetailDrawer({
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
   };
+
+  // 影匣融合 M7-C1：按文件名/页数/标签推断类别（只提示，不写库）。
+  const mediaKind = inferMediaKind({ ...card, tags });
 
   const hasProgress = card.lastPage > 0 && card.pageCount > 0;
   const finished = hasProgress && card.lastPage >= card.pageCount;
@@ -1388,6 +1392,13 @@ export default function DetailDrawer({
           <div>
             <dt>页数</dt>
             <dd>{card.pageCount > 0 ? `${card.pageCount} 页` : "—"}</dd>
+          </div>
+          <div title={mediaKind.reason}>
+            <dt>类别</dt>
+            <dd>
+              {mediaKind.label}
+              <span className="media-kind-reason">（{mediaKind.reason}）</span>
+            </dd>
           </div>
           <div>
             <dt>阅读进度</dt>

@@ -15,7 +15,7 @@ use crate::models::{
 };
 use crate::translate;
 
-pub(crate) const SCHEMA_VERSION: i64 = 13;
+pub(crate) const SCHEMA_VERSION: i64 = 14;
 
 /// 待看目录默认放几本。
 pub const DEFAULT_QUEUE_SIZE: i64 = 10;
@@ -100,9 +100,14 @@ const FULL_TEXT_SCHEMA: &str = r#"
     END;
 "#;
 
-/// tag_text 的取值表达式：该画集全部有效标签的「原文名 译名」空格拼接。
+/// tag_text 的取值表达式：该画集全部有效标签的「原文名 译名」空格拼接，
+/// 再接上它们的别名（v14）。别名也进索引，所以搜「huge breasts」或「巨乳萝莉」
+/// 都能落到主标签所在的那几本画集上。
 /// 标签名与译名本身不含空格（导入清洗保证），空格分隔刚好配合 trigram 切词。
-const TAG_TEXT_EXPR: &str = "COALESCE((SELECT group_concat(t.name || ' ' || COALESCE(t.translated_name, ''), ' ') \
+const TAG_TEXT_EXPR: &str = "COALESCE((SELECT group_concat(\
+ t.name || ' ' || COALESCE(t.translated_name, '')\
+ || COALESCE((SELECT ' ' || group_concat(a.alias, ' ') FROM tag_aliases a WHERE a.tag_id = t.id), '')\
+ , ' ') \
 FROM tags t WHERE t.deleted_at IS NULL AND t.id IN (SELECT tag_id FROM archive_tags WHERE archive_id = archives.id)), '')";
 
 /// tag_text 冗余列的维护触发器：标签挂上/摘下、改名/翻译/回收时重算受影响画集。
@@ -120,9 +125,33 @@ const TAG_TEXT_MAINTENANCE_SCHEMA_BODY: &str = r#"
         UPDATE archives SET tag_text = {expr}
         WHERE id IN (SELECT archive_id FROM archive_tags WHERE tag_id = old.id);
     END;
+
+    -- v14：别名增删也要重算，否则新加的别名当场搜不到。
+    CREATE TRIGGER IF NOT EXISTS tag_aliases_tagtext_ai AFTER INSERT ON tag_aliases BEGIN
+        UPDATE archives SET tag_text = {expr}
+        WHERE id IN (SELECT archive_id FROM archive_tags WHERE tag_id = new.tag_id);
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS tag_aliases_tagtext_ad AFTER DELETE ON tag_aliases BEGIN
+        UPDATE archives SET tag_text = {expr}
+        WHERE id IN (SELECT archive_id FROM archive_tags WHERE tag_id = old.tag_id);
+    END;
 "#;
 
 fn ensure_tag_text_schema(conn: &Connection) -> Result<(), String> {
+    // v14：tag_text 表达式引用了 tag_aliases，旧库升级时这张表可能还没建，
+    // 必须先建表再建触发器，否则 v1→v13 的迁移会在这里断掉。
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS tag_aliases (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+            alias TEXT NOT NULL COLLATE NOCASE UNIQUE,
+            source TEXT,
+            created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_tag_aliases_tag ON tag_aliases(tag_id);",
+    )
+    .map_err(|e| format!("创建标签别名表失败: {e}"))?;
     conn.execute_batch(&TAG_TEXT_MAINTENANCE_SCHEMA_BODY.replace("{expr}", TAG_TEXT_EXPR))
         .map_err(|e| format!("创建标签文本触发器失败: {e}"))
 }
@@ -742,6 +771,157 @@ pub fn site_login_cookies(conn: &Connection, host: &str) -> Result<Option<Vec<u8
     Ok(None)
 }
 
+/// 去掉旧版合并标记后缀：`huge breasts（已合并#498）` → `huge breasts`。
+/// 之前为了绕开 UNIQUE 约束，把软删标签名后加过这个后缀；迁移时还原成干净别名。
+fn strip_merge_suffix(name: &str) -> String {
+    for marker in ["（已合并#", "（已删#"] {
+        if let Some(pos) = name.rfind(marker) {
+            if name.ends_with('）') {
+                return name[..pos].trim().to_string();
+            }
+        }
+    }
+    name.trim().to_string()
+}
+
+/// v14 迁移：`merged_into` 非空的旧标签 → 别名表，然后物理删除该行。
+/// 关联（archive_tags）在合并当时就已经搬到主标签，这里只搬名字。
+fn migrate_merged_tags_to_aliases(conn: &Connection) -> Result<(), String> {
+    let rows: Vec<(i64, String, i64)> = {
+        let mut statement = conn
+            .prepare("SELECT id, name, merged_into FROM tags WHERE merged_into IS NOT NULL")
+            .map_err(|e| format!("读取待迁移标签失败: {e}"))?;
+        let iter = statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .map_err(|e| format!("读取待迁移标签失败: {e}"))?;
+        iter.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| format!("读取待迁移标签失败: {e}"))?
+    };
+
+    let mut moved = 0usize;
+    for (id, name, target) in rows {
+        let target_alive: bool = conn
+            .query_row(
+                "SELECT 1 FROM tags WHERE id = ?1 AND deleted_at IS NULL",
+                params![target],
+                |_| Ok(true),
+            )
+            .optional()
+            .map_err(|e| format!("检查合并目标失败: {e}"))?
+            .unwrap_or(false);
+        if !target_alive {
+            continue; // 目标也进了回收站，这条留着让管理员自己处理
+        }
+        let alias = strip_merge_suffix(&name);
+        if !alias.is_empty() {
+            // 主标签自己占着这个名字时不能再建同名别名（alias 列 NOCASE UNIQUE）
+            let clash: bool = conn
+                .query_row(
+                    "SELECT 1 FROM tags WHERE name = ?1 COLLATE NOCASE LIMIT 1",
+                    params![alias],
+                    |_| Ok(true),
+                )
+                .optional()
+                .map_err(|e| format!("检查别名冲突失败: {e}"))?
+                .unwrap_or(false);
+            if !clash {
+                conn.execute(
+                    "INSERT OR IGNORE INTO tag_aliases(tag_id, alias, source, created_at)
+                     VALUES (?1, ?2, 'merged', ?3)",
+                    params![target, alias, fsutil::now_ms()],
+                )
+                .map_err(|e| format!("写入标签别名失败: {e}"))?;
+            }
+        }
+        conn.execute("DELETE FROM tags WHERE id = ?1", params![id])
+            .map_err(|e| format!("清理已合并标签行失败: {e}"))?;
+        moved += 1;
+    }
+    if moved > 0 {
+        eprintln!("merged tags migrated to aliases: {moved}");
+    }
+    Ok(())
+}
+
+/// 按别名找主标签（搜索框、加标签时都要用）。
+pub fn resolve_alias(conn: &Connection, alias: &str) -> Result<Option<i64>, String> {
+    conn.query_row(
+        "SELECT tag_id FROM tag_aliases WHERE alias = ?1 COLLATE NOCASE LIMIT 1",
+        params![alias],
+        |row| row.get(0),
+    )
+    .optional()
+    .map_err(|e| format!("查询标签别名失败: {e}"))
+}
+
+pub fn list_tag_aliases(conn: &Connection, tag_id: i64) -> Result<Vec<String>, String> {
+    let mut statement = conn
+        .prepare("SELECT alias FROM tag_aliases WHERE tag_id = ?1 ORDER BY id ASC")
+        .map_err(|e| format!("准备别名查询失败: {e}"))?;
+    let rows = statement
+        .query_map(params![tag_id], |row| row.get::<_, String>(0))
+        .map_err(|e| format!("查询标签别名失败: {e}"))?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format!("读取标签别名失败: {e}"))
+}
+
+pub fn add_tag_alias(
+    conn: &Connection,
+    tag_id: i64,
+    alias: &str,
+    source: Option<&str>,
+) -> Result<Vec<String>, String> {
+    let alias = normalize_label(alias, MAX_TAG_NAME, "别名")?;
+    let tag_alive: bool = conn
+        .query_row(
+            "SELECT 1 FROM tags WHERE id = ?1 AND deleted_at IS NULL",
+            params![tag_id],
+            |_| Ok(true),
+        )
+        .optional()
+        .map_err(|e| format!("检查标签失败: {e}"))?
+        .unwrap_or(false);
+    if !tag_alive {
+        return Err("标签不存在或在回收站".to_string());
+    }
+    // 别名不能和任何现存标签同名，否则「一个名字两个主」会乱
+    let clash: bool = conn
+        .query_row(
+            "SELECT 1 FROM tags WHERE name = ?1 COLLATE NOCASE AND id <> ?2 LIMIT 1",
+            params![alias, tag_id],
+            |_| Ok(true),
+        )
+        .optional()
+        .map_err(|e| format!("检查同名标签失败: {e}"))?
+        .unwrap_or(false);
+    if clash {
+        return Err(format!("已有同名标签「{alias}」，请先合并到本标签再作别名"));
+    }
+    conn.execute(
+        "INSERT INTO tag_aliases(tag_id, alias, source, created_at) VALUES (?1, ?2, ?3, ?4)",
+        params![tag_id, alias, source.unwrap_or("manual"), fsutil::now_ms()],
+    )
+    .map_err(|e| format!("新增别名失败: {e}"))?;
+    list_tag_aliases(conn, tag_id)
+}
+
+pub fn remove_tag_alias(
+    conn: &Connection,
+    tag_id: i64,
+    alias: &str,
+) -> Result<Vec<String>, String> {
+    let changed = conn
+        .execute(
+            "DELETE FROM tag_aliases WHERE tag_id = ?1 AND alias = ?2 COLLATE NOCASE",
+            params![tag_id, alias],
+        )
+        .map_err(|e| format!("删除别名失败: {e}"))?;
+    if changed == 0 {
+        return Err("别名不存在".to_string());
+    }
+    list_tag_aliases(conn, tag_id)
+}
+
 /// 标签归一：把「中文固定词」或「非规范拼写」的标签改到词典的英文规范名上。
 ///
 /// 背景（管理员 2026-11-22）：他习惯贴中文标签，但 exhentai 源标签是英文，
@@ -793,13 +973,35 @@ fn unify_dictionary_tags(conn: &Connection) -> Result<(), String> {
                 .map_err(|e| format!("迁移标签挂载失败: {e}"))?;
                 conn.execute("DELETE FROM archive_tags WHERE tag_id = ?1", params![id])
                     .map_err(|e| format!("清理旧标签挂载失败: {e}"))?;
+                // v14：被并掉的旧名转成别名（可搜、可查、可还原），再物理删掉占位行。
                 conn.execute(
-                    "UPDATE tags SET deleted_at = ?1, merged_into = ?2 WHERE id = ?3",
-                    params![now, target, id],
+                    "INSERT OR IGNORE INTO tag_aliases(tag_id, alias, source, created_at)
+                     VALUES (?1, ?2, 'dictionary', ?3)",
+                    params![target, name, now],
                 )
-                .map_err(|e| format!("软删旧标签失败: {e}"))?;
+                .map_err(|e| format!("写入标签别名失败: {e}"))?;
+                conn.execute("DELETE FROM tags WHERE id = ?1", params![id])
+                    .map_err(|e| format!("清理已合并标签行失败: {e}"))?;
             }
             None => {
+                // v14：回收站里的标签名仍占着 tags.name 的唯一位，直接改名会报
+                // 「UNIQUE constraint failed: tags.name」把整个开库流程打断。
+                // 这种情况宁可跳过归一，也不让应用起不来。
+                let blocked: bool = conn
+                    .query_row(
+                        "SELECT 1 FROM tags
+                         WHERE name = ?1 COLLATE NOCASE AND id <> ?2
+                         LIMIT 1",
+                        params![canonical, id],
+                        |_| Ok(true),
+                    )
+                    .optional()
+                    .map_err(|e| format!("检查同名占位失败: {e}"))?
+                    .unwrap_or(false);
+                if blocked {
+                    eprintln!("tag unify skipped (name occupied by recycled tag): {canonical}");
+                    continue;
+                }
                 conn.execute(
                     "UPDATE tags
                      SET name = ?1,
@@ -978,6 +1180,18 @@ fn create_schema(conn: &Connection) -> Result<(), String> {
 
         CREATE INDEX IF NOT EXISTS idx_tags_deleted_at ON tags(deleted_at);
         CREATE INDEX IF NOT EXISTS idx_tags_category ON tags(category);
+
+        -- v14：标签别名。合并掉的近义词留在这里，指向主标签；
+        -- 搜索（tag_text）会把别名一起收录，所以别名照样能搜到主标签下的画集。
+        CREATE TABLE IF NOT EXISTS tag_aliases (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+            alias TEXT NOT NULL COLLATE NOCASE UNIQUE,
+            source TEXT,
+            created_at INTEGER NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_tag_aliases_tag ON tag_aliases(tag_id);
 
         CREATE TABLE IF NOT EXISTS tag_categories (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1270,6 +1484,23 @@ fn upgrade_schema(conn: &Connection) -> Result<(), String> {
             ON series_items(archive_id);",
     )
     .map_err(|e| format!("创建合集表失败: {e}"))?;
+
+    // v14：标签别名表 + 把历史上「合并后软删」的标签转成别名。
+    // 旧模型把被合并的标签留在 tags 里（deleted_at + merged_into），名字仍占
+    // tags.name 的 UNIQUE 位，开库改名迁移会撞「UNIQUE constraint failed」；
+    // 新模型把这些行搬进 tag_aliases 后物理删除，名字空间只剩主标签。
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS tag_aliases (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+            alias TEXT NOT NULL COLLATE NOCASE UNIQUE,
+            source TEXT,
+            created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_tag_aliases_tag ON tag_aliases(tag_id);",
+    )
+    .map_err(|e| format!("创建标签别名表失败: {e}"))?;
+    migrate_merged_tags_to_aliases(conn)?;
 
     conn.execute(
         "UPDATE tags SET original_name = name
@@ -1875,22 +2106,48 @@ fn read_tag(row: &rusqlite::Row<'_>, count_index: usize) -> rusqlite::Result<Tag
         deleted_at: row.get(8)?,
         count: row.get(count_index)?,
         weight: row.get(9)?,
+        aliases: Vec::new(),
     })
 }
 
 fn tag_by_id(conn: &Connection, tag_id: i64) -> Result<Tag, String> {
-    conn.query_row(
-        &format!(
-            "SELECT {TAG_SELECT},
+    let mut tag = conn
+        .query_row(
+            &format!(
+                "SELECT {TAG_SELECT},
                     (SELECT COUNT(*) FROM archive_tags x WHERE x.tag_id = t.id)
              FROM tags t WHERE t.id = ?1"
-        ),
-        params![tag_id],
-        |row| read_tag(row, 10),
-    )
-    .optional()
-    .map_err(|e| format!("读取标签失败: {e}"))?
-    .ok_or_else(|| "标签不存在，可能已被删除".to_string())
+            ),
+            params![tag_id],
+            |row| read_tag(row, 10),
+        )
+        .optional()
+        .map_err(|e| format!("读取标签失败: {e}"))?
+        .ok_or_else(|| "标签不存在，可能已被删除".to_string())?;
+    tag.aliases = list_tag_aliases(conn, tag_id)?;
+    Ok(tag)
+}
+
+/// 批量补别名：一次查询把 tag_id → 别名列表拿回来，避免每个标签一条 SQL。
+fn attach_aliases(conn: &Connection, tags: &mut [Tag]) -> Result<(), String> {
+    use std::collections::HashMap;
+    let mut statement = conn
+        .prepare("SELECT tag_id, alias FROM tag_aliases ORDER BY id ASC")
+        .map_err(|e| format!("准备别名查询失败: {e}"))?;
+    let rows = statement
+        .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))
+        .map_err(|e| format!("查询标签别名失败: {e}"))?;
+    let mut map: HashMap<i64, Vec<String>> = HashMap::new();
+    for row in rows {
+        let (tag_id, alias) = row.map_err(|e| format!("读取标签别名失败: {e}"))?;
+        map.entry(tag_id).or_default().push(alias);
+    }
+    for tag in tags.iter_mut() {
+        if let Some(list) = map.get(&tag.id) {
+            tag.aliases = list.clone();
+        }
+    }
+    Ok(())
 }
 
 pub fn list_tags(conn: &Connection) -> Result<Vec<Tag>, String> {
@@ -1910,8 +2167,11 @@ pub fn list_tags(conn: &Connection) -> Result<Vec<Tag>, String> {
         .query_map([], |row| read_tag(row, 10))
         .map_err(|e| format!("查询标签失败: {e}"))?;
 
-    rows.collect::<Result<Vec<_>, _>>()
-        .map_err(|e| format!("读取标签失败: {e}"))
+    let mut tags = rows
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format!("读取标签失败: {e}"))?;
+    attach_aliases(conn, &mut tags)?;
+    Ok(tags)
 }
 
 pub fn list_deleted_tags(conn: &Connection) -> Result<Vec<Tag>, String> {
@@ -2150,6 +2410,26 @@ pub fn add_tag(conn: &Connection, archive_id: i64, name: &str) -> Result<Tag, St
             }
         }
         None => {
+            // v14：名字没对上标签，再看它是不是某个主标签的别名——是就挂到主标签上。
+            if let Some(target) = resolve_alias(conn, &name)? {
+                let alive: bool = conn
+                    .query_row(
+                        "SELECT 1 FROM tags WHERE id = ?1 AND deleted_at IS NULL",
+                        params![target],
+                        |_| Ok(true),
+                    )
+                    .optional()
+                    .map_err(|e| format!("检查别名主标签失败: {e}"))?
+                    .unwrap_or(false);
+                if alive {
+                    conn.execute(
+                        "INSERT OR IGNORE INTO archive_tags(archive_id, tag_id) VALUES (?1, ?2)",
+                        params![archive_id, target],
+                    )
+                    .map_err(|e| format!("为画集添加标签失败: {e}"))?;
+                    return tag_by_id(conn, target);
+                }
+            }
             let translated = translate::translate_tag(&name).map(str::to_string);
             let source = translated.as_ref().map(|_| "dictionary");
             let translated_at = translated.as_ref().map(|_| fsutil::now_ms());
@@ -2967,11 +3247,24 @@ pub fn merge_tags(
             params![source_id],
         )
         .map_err(|e| format!("清理来源标签关联失败: {e}"))?;
+        // v14：来源标签名转成目标标签的别名，然后删掉这条标签行。
+        // 别名会进 tag_text，所以原来能搜到「huge breasts」的画集，合并后
+        // 用主标签名、中文译名或这个别名都能搜到。
+        let source_name: String = tx
+            .query_row(
+                "SELECT name FROM tags WHERE id = ?1",
+                params![source_id],
+                |row| row.get(0),
+            )
+            .map_err(|e| format!("读取来源标签名失败: {e}"))?;
         tx.execute(
-            "UPDATE tags SET deleted_at = ?1, merged_into = ?2 WHERE id = ?3",
-            params![fsutil::now_ms(), target_id, source_id],
+            "INSERT OR IGNORE INTO tag_aliases(tag_id, alias, source, created_at)
+             VALUES (?1, ?2, 'merge', ?3)",
+            params![target_id, source_name, fsutil::now_ms()],
         )
-        .map_err(|e| format!("标记来源标签失败: {e}"))?;
+        .map_err(|e| format!("写入合并别名失败: {e}"))?;
+        tx.execute("DELETE FROM tags WHERE id = ?1", params![source_id])
+            .map_err(|e| format!("删除来源标签失败: {e}"))?;
     }
 
     tx.commit()

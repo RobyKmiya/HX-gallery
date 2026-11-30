@@ -143,6 +143,8 @@ export interface Tag {
   count: number;
   /** 待看目录挑选权重。默认 100；0 表示不想看到带此标签的画集。 */
   weight: number;
+  /** 别名（v14）：合并进来的近义词、手工登记的写法；能搜到但不显示在卡片上。 */
+  aliases: string[];
 }
 
 export interface TagEdge {

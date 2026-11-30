@@ -1154,10 +1154,26 @@ fn search_tag_lifecycle_and_collection_management() {
     assert_eq!(merged.id, landscape.id);
     assert_eq!(merged.count, 2);
     assert!(db::restore_tag(&context.conn, sunset.id).is_err());
-    assert!(db::list_deleted_tags(&context.conn)
-        .unwrap()
-        .iter()
-        .any(|tag| tag.id == sunset.id && tag.merged_into == Some(landscape.id)));
+    // v14：合并后来源标签物理删除，名字变成目标标签的别名（可搜、可查、可还原）
+    assert!(
+        merged
+            .aliases
+            .iter()
+            .any(|alias| alias.eq_ignore_ascii_case("Sunset")),
+        "合并后应有别名 Sunset，实际：{:?}",
+        merged.aliases
+    );
+    assert_eq!(
+        db::resolve_alias(&context.conn, "Sunset").unwrap(),
+        Some(landscape.id)
+    );
+    assert!(
+        db::list_tags(&context.conn)
+            .unwrap()
+            .iter()
+            .all(|tag| tag.id != sunset.id),
+        "来源标签行应已删除"
+    );
 
     db::delete_tag(&context.conn, forest_tag.id).unwrap();
     assert!(db::archive_tags(&context.conn, forest).unwrap().is_empty());

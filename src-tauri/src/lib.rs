@@ -1693,6 +1693,37 @@ async fn merge_tags(
     .await
 }
 
+/// 给标签加别名（v14）：合并来源名、另一种写法（中文/日文/复数形态）。
+/// 别名进 tag_text 索引，所以搜别名能落到主标签的同一批画集。
+#[tauri::command]
+async fn tag_alias_add(
+    state: State<'_, AppState>,
+    tag_id: i64,
+    alias: String,
+) -> Result<Vec<String>, String> {
+    run_blocking(state, move |state| {
+        with_library(state, |library| {
+            db::add_tag_alias(&library.conn, tag_id, &alias, None)
+        })
+    })
+    .await
+}
+
+/// 删掉标签的一个别名。
+#[tauri::command]
+async fn tag_alias_remove(
+    state: State<'_, AppState>,
+    tag_id: i64,
+    alias: String,
+) -> Result<Vec<String>, String> {
+    run_blocking(state, move |state| {
+        with_library(state, |library| {
+            db::remove_tag_alias(&library.conn, tag_id, &alias)
+        })
+    })
+    .await
+}
+
 #[tauri::command]
 async fn set_tag_translations(
     state: State<'_, AppState>,
@@ -3447,6 +3478,8 @@ pub fn run() {    // 单实例守卫必须在建窗口之前抢：抢不到说�
             update_tag,
             set_tag_translations,
             merge_tags,
+            tag_alias_add,
+            tag_alias_remove,
             delete_tag,
             restore_tag,
             purge_tag,

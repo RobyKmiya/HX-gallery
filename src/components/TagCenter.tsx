@@ -221,6 +221,9 @@ export default function TagCenter({
             tag.name.toLowerCase().includes(keyword) ||
             tag.originalName.toLowerCase().includes(keyword) ||
             translated.includes(keyword) ||
+            (tag.aliases ?? []).some((alias) =>
+              alias.toLowerCase().includes(keyword),
+            ) ||
             String(tag.number) === keyword.replace(/^#/, "")
           );
         })
@@ -423,7 +426,8 @@ export default function TagCenter({
       await loadTags();
       await onChanged();
       onNotify(
-        `已把 ${sources.length} 个标签合并到「${merged.translatedName || merged.name}」`,
+        `已把 ${sources.length} 个标签合并到「${merged.translatedName || merged.name}」；` +
+          `原名已存为别名（搜索照旧命中，可在该标签下查看/删除）`,
         "success",
       );
     } catch (error) {
@@ -886,6 +890,42 @@ function TagRow({
   const [category, setCategory] = useState(tag.category ?? "");
   const [busy, setBusy] = useState(false);
   const [weightDraft, setWeightDraft] = useState(String(tag.weight));
+  /** 别名（v14）：合并进来的近义词、手工登记的写法。 */
+  const [aliases, setAliases] = useState<string[]>(tag.aliases ?? []);
+  const [aliasDraft, setAliasDraft] = useState("");
+  const [aliasBusy, setAliasBusy] = useState(false);
+
+  useEffect(() => {
+    setAliases(tag.aliases ?? []);
+  }, [tag.aliases]);
+
+  const addAlias = async () => {
+    const value = aliasDraft.trim();
+    if (!value || aliasBusy) return;
+    setAliasBusy(true);
+    try {
+      setAliases(await api.tagAliasAdd(tag.id, value));
+      setAliasDraft("");
+      onNotify(`已给「${tag.translatedName || tag.name}」加上别名「${value}」`, "success");
+    } catch (error) {
+      onNotify(`加别名失败：${String(error)}`, "error");
+    } finally {
+      setAliasBusy(false);
+    }
+  };
+
+  const removeAlias = async (alias: string) => {
+    if (aliasBusy) return;
+    setAliasBusy(true);
+    try {
+      setAliases(await api.tagAliasRemove(tag.id, alias));
+      onNotify(`已删除别名「${alias}」`, "success");
+    } catch (error) {
+      onNotify(`删别名失败：${String(error)}`, "error");
+    } finally {
+      setAliasBusy(false);
+    }
+  };
   const [weightBusy, setWeightBusy] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   /** 1.3.2：标签行右键菜单。 */
@@ -1127,6 +1167,38 @@ function TagRow({
               </option>
             ))}
           </select>
+        </label>
+        <label className="tag-row-alias-field" title="别名：合并进来的近义词、另一种写法；搜索能命中，卡片上只显示主名">
+          <span>别名</span>
+          <div className="tag-alias-chips">
+            {aliases.length === 0 && <em className="tag-alias-empty">无</em>}
+            {aliases.map((alias) => (
+              <span className="tag-alias-chip" key={alias}>
+                {alias}
+                <button
+                  type="button"
+                  disabled={aliasBusy}
+                  onClick={() => void removeAlias(alias)}
+                  title={`删除别名「${alias}」`}
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+            <input
+              className="tag-alias-input"
+              value={aliasDraft}
+              disabled={aliasBusy}
+              placeholder="加别名后回车"
+              onChange={(event) => setAliasDraft(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  void addAlias();
+                }
+              }}
+            />
+          </div>
         </label>
         <label title="待看目录随机挑选时的权重；0 表示不想看到带这个标签的画集">
           <span>权重</span>

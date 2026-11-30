@@ -167,6 +167,12 @@ export const api = {
   setTagTranslations: (updates: TagTranslationInput[]) =>
     invoke<number>("set_tag_translations", { updates }),
 
+  /** 给标签加一个别名（合并进来的近义词、另一种写法）。返回最新别名列表。 */
+  tagAliasAdd: (tagId: number, alias: string) =>
+    invoke<string[]>("tag_alias_add", { tagId, alias }),
+  /** 删掉一个别名。 */
+  tagAliasRemove: (tagId: number, alias: string) =>
+    invoke<string[]>("tag_alias_remove", { tagId, alias }),
   mergeTags: (sourceIds: number[], targetId: number) =>
     invoke<Tag>("merge_tags", { sourceIds, targetId }),
 
