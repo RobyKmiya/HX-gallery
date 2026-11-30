@@ -477,6 +477,11 @@ export interface StageItem {
   sizeBytes: number;
   /** 压缩包里的图片张数；批量较大时后端不数，为 null。 */
   pageCount: number | null;
+  /**
+   * 1.4.8：包内视频条目数（杂包分流用）。
+   * 0 = 纯图片包；>0 且 pageCount > videoCount = 杂包，前端给用户选怎么导。
+   */
+  videoCount?: number;
   /** 库里已有同名同大小的记录，导入时会被跳过。 */
   duplicate: boolean;
   /** 文件本身就在库目录内，导入只建索引、不复制。 */

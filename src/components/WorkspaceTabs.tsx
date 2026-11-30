@@ -1246,6 +1246,8 @@ export default function WorkspaceTabs({
     <div style={{ display: "flex", flexDirection: "column", height: "100vh" }}>
       <div
         className="workspace-tabs"
+        data-drop-action="newtab"
+        data-drop-label="新标签打开"
         style={{
           display: "flex",
           alignItems: "center",

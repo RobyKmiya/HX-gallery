@@ -91,6 +91,14 @@ const ImportDialog = forwardRef<ImportDialogHandle, ImportDialogProps>(
     /** 密码输入：一行一个（ZIP/CBZ 支持；7z/RAR 加密会提示先解压）。 */
     const [passwordText, setPasswordText] = useState("");
     const [collectionId, setCollectionId] = useState<number | "">("");
+  /** 1.4.8：杂包分流——只导图片（视频条目跳过）。 */
+  const [imagesOnly, setImagesOnly] = useState(() => {
+    try {
+      return window.localStorage.getItem("huaxia.import.imagesOnly") === "1";
+    } catch {
+      return false;
+    }
+  });
     const [preserveStructure, setPreserveStructure] = useState(false);
     /** 每行单独的标签文本（按 path 存）。空字符串＝这行用全局标签。 */
     const [rowTagText, setRowTagText] = useState<Record<string, string>>({});
@@ -180,6 +188,10 @@ const ImportDialog = forwardRef<ImportDialogHandle, ImportDialogProps>(
       0,
     );
     const knownPages = importable.filter((item) => item.pageCount !== null);
+  /** 1.4.8：同时含图片和视频的包数（杂包分流提示用）。 */
+  const mixedCount = importable.filter(
+    (item) => (item.videoCount ?? 0) > 0 && (item.pageCount ?? 0) > (item.videoCount ?? 0),
+  ).length;
     const pageTotal = knownPages.reduce(
       (sum, item) => sum + (item.pageCount ?? 0),
       0,
@@ -408,6 +420,12 @@ const ImportDialog = forwardRef<ImportDialogHandle, ImportDialogProps>(
                               <i />
                               <span>{item.pageCount} 页</span>
                             </>
+                          )}
+                          {/* 1.4.8：杂包标记——包内既有图又有视频时明确标出来。 */}
+                          {(item.videoCount ?? 0) > 0 && (
+                            <span className="import-badge is-mixed">
+                              含 {item.videoCount} 个视频
+                            </span>
                           )}
                           {item.duplicate && (
                             <span className="import-badge is-dup">
@@ -677,6 +695,41 @@ const ImportDialog = forwardRef<ImportDialogHandle, ImportDialogProps>(
                       : `${duplicateCount} 本疑似重复，导入时跳过`
                     : "压缩包会复制进库目录"}
                 </span>
+              </div>
+            )}
+
+            {/*
+              1.4.8：杂包分流决策。
+              包内既有图又有视频时，明确告诉用户「会怎么导」，并给一个开关：
+              - 默认「整包入库」：图和视频都进画匣，阅读器里图翻页、视频播放。
+              - 勾「只导图片」：视频条目跳过（适合只想看图、视频留给影匣）。
+              选择存本机，下次记住。
+            */}
+            {mixedCount > 0 && (
+              <div className="import-mixed-note">
+                <p>
+                  有 <b>{mixedCount}</b> 个包同时含图片和视频。
+                  默认整包入库（阅读器里图翻页、视频直接播）。
+                </p>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={imagesOnly}
+                    onChange={(event) => {
+                      const next = event.target.checked;
+                      setImagesOnly(next);
+                      try {
+                        window.localStorage.setItem(
+                          "huaxia.import.imagesOnly",
+                          next ? "1" : "0",
+                        );
+                      } catch {
+                        // 存不了就只在本次生效
+                      }
+                    }}
+                  />
+                  <span>只导图片，视频条目跳过</span>
+                </label>
               </div>
             )}
 

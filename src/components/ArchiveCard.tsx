@@ -127,6 +127,9 @@ function ArchiveCard({
   return (
     <article
       data-card-id={card.id}
+      data-drop-action="newseries"
+      data-drop-id={card.id}
+      data-drop-label={`与「${card.title}」建新合集`}
       className={`archive-card${card.missing ? " is-missing" : ""}${
         selectionMode ? " is-selecting" : ""
       }${selected ? " is-selected" : ""}${holoOn ? " holo-host" : ""}`}

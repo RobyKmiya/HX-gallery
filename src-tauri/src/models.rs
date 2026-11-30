@@ -245,6 +245,9 @@ pub struct StageItem {
     pub in_library: bool,
     /// 无法导入的原因；非空时这一行是「不可导入」状态。
     pub issue: Option<String>,
+    /// 1.4.8：包内视频条目数（杂包分流用）。0 = 纯图片包。
+    #[serde(default)]
+    pub video_count: i64,
 }
 
 #[derive(Debug, Clone, Serialize)]

@@ -157,11 +157,25 @@ pub fn count_pages(path: &Path) -> Result<i64, String> {
     Ok(total as i64)
 }
 
+/// 1.4.8：数包内视频条目（杂包分流用）。
+pub fn count_videos(path: &Path) -> Result<i64, String> {
+    let entries = container::list_entries(path)?;
+    let total = entries
+        .iter()
+        .filter(|entry| !is_ignored_entry(&entry.name) && is_video_name(&entry.name))
+        .count();
+    Ok(total as i64)
+}
+
 #[derive(Debug, Default)]
 pub struct ArchiveInspection {
     pub page_count: i64,
     pub cover_key: Option<String>,
     pub error: Option<String>,
+    /// 1.4.8：包内视频条目数（杂包分流用）。
+    pub video_count: i64,
+    /// 1.4.8：包内图片条目数。
+    pub image_count: i64,
 }
 
 pub fn is_supported_archive(path: &Path) -> bool {
@@ -230,6 +244,8 @@ fn inspection_error(message: impl Into<String>) -> ArchiveInspection {
         page_count: 0,
         cover_key: None,
         error: Some(message.into()),
+        video_count: 0,
+        image_count: 0,
     }
 }
 
@@ -264,6 +280,13 @@ pub fn inspect_archive_with_password(
     if images.is_empty() {
         return inspection_error("压缩包内没有可识别的图片或视频");
     }
+
+    // 1.4.8：杂包分流——数一下图片和视频各多少，前端据此给用户选。
+    let video_count = images
+        .iter()
+        .filter(|entry| is_video_name(&entry.name))
+        .count() as i64;
+    let image_count = images.len() as i64 - video_count;
 
     images.sort_by(|left, right| natord::compare(&left.name, &right.name));
 
@@ -308,6 +331,8 @@ pub fn inspect_archive_with_password(
         page_count,
         cover_key: if cover_ready() { Some(cover_key) } else { None },
         error,
+        video_count,
+        image_count,
     }
 }
 

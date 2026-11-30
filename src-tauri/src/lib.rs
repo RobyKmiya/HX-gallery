@@ -856,6 +856,14 @@ async fn stage_import_paths(
                 None
             };
 
+            // 1.4.8：杂包分流——数一下包内视频条目。
+            // 只在「要数页数」的规模内做（同一份 list_entries，不额外开包）。
+            let video_count = if issue.is_none() && with_pages {
+                archive::count_videos(&input.source).unwrap_or(0)
+            } else {
+                0
+            };
+
             let duplicate = issue.is_none()
                 && with_duplicates
                 && db::has_similar_archive(&connection, &file_name, size_bytes).unwrap_or(false);
@@ -870,6 +878,7 @@ async fn stage_import_paths(
                 duplicate,
                 in_library: input.in_library,
                 issue,
+                video_count,
             });
         }
 
