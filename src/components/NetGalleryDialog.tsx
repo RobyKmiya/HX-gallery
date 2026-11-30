@@ -131,6 +131,18 @@ export default function NetGalleryDialog({
 
   /** 1.3.5 M7-A2：下载前确认层。默认开启，可在面板里勾「以后不再确认」。 */
   const [confirmOpen, setConfirmOpen] = useState(false);
+  /** 1.4.9：影/画分类决策（auto = 按站点与类型自动判断）。 */
+  const [confirmKind, setConfirmKind] = useState<"auto" | "gallery" | "video">(
+    () => {
+      try {
+        const raw = window.localStorage.getItem("huaxia.dl.confirmKind");
+        if (raw === "gallery" || raw === "video") return raw;
+        return "auto";
+      } catch {
+        return "auto";
+      }
+    },
+  );
   const [confirmTargets, setConfirmTargets] = useState<string[]>([]);
   const [confirmRows, setConfirmRows] = useState<
     { url: string; title: string; site: string; tags: string[]; error: string }[]
@@ -361,6 +373,12 @@ export default function NetGalleryDialog({
 
   /** 确认层「确认下载」：意图随任务带下去，入库时补标签 / 进收藏夹。 */
   const confirmSubmit = async () => {
+    // 1.4.9：记住影/画分类选择，下次沿用。
+    try {
+      window.localStorage.setItem("huaxia.dl.confirmKind", confirmKind);
+    } catch {
+      // 存不了就只在本次生效
+    }
     const intent: DownloadIntent = {
       tags: parseIntentTags(confirmTags),
       collectionId: confirmCollection === "" ? null : Number(confirmCollection),
@@ -619,6 +637,25 @@ export default function NetGalleryDialog({
                   placeholder="逗号分隔；指定分类写成 作者:Leonat、作品:公主連結"
                   spellCheck={false}
                 />
+              </label>
+              {/*
+                1.4.9（设计5）：影/画分类决策。
+                下载器统一后，同一批链接里可能既有画集也有视频。
+                这里给一个分类选择，默认「自动判断」（按解析出的站点/类型走），
+                也可以强制全部当画集或全部当视频。
+              */}
+              <label className="net-confirm-field">
+                <span>影画分类</span>
+                <select
+                  value={confirmKind}
+                  onChange={(event) =>
+                    setConfirmKind(event.target.value as "auto" | "gallery" | "video")
+                  }
+                >
+                  <option value="auto">自动判断（按站点与类型）</option>
+                  <option value="gallery">全部当画集（进画匣库）</option>
+                  <option value="video">全部当视频（进影匣库）</option>
+                </select>
               </label>
               <label className="net-confirm-field">
                 <span>放入收藏夹</span>
