@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "画匣",
+  "productName": "影画匣",
   "version": "1.4.2",
   "identifier": "com.archivegallery.desktop",
   "build": {
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "画匣 · 本地画廊",
+        "title": "影画匣 · 本地画廊",
         "width": 1280,
         "height": 820,
         "minWidth": 640,
@@ -25,7 +25,7 @@
       },
       {
         "label": "splash",
-        "title": "画匣",
+        "title": "影画匣",
         "url": "splash.html",
         "width": 460,
         "height": 300,

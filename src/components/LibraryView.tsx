@@ -66,6 +66,7 @@ import TagCenter from "./TagCenter";
 import Toast, { type ToastData, type ToastKind } from "./Toast";
 import TrashCenter from "./TrashCenter";
 import VideoLibraryView from "./VideoLibraryView";
+import VideoQueuePanel from "./VideoQueuePanel";
 import {AlertIcon,
   BookIcon,
   CheckIcon,
@@ -501,6 +502,8 @@ export default function LibraryView({
   >([]);
   const [videoRefreshToken, setVideoRefreshToken] = useState(0);
   const [videoCollectionsCollapsed, setVideoCollectionsCollapsed] = useState(false);
+  /** 1.4.3：影匣独立的待看目录（不跟画匣的混）。 */
+  const [videoQueueOpen, setVideoQueueOpen] = useState(false);
 
   // 切到影匣形态时拉一次收藏夹列表（掉盘就空着，不报错）。
   useEffect(() => {
@@ -526,6 +529,19 @@ export default function LibraryView({
     }
   });
   const toggleCollectionsCollapsed = useCallback(() => {
+    /*
+      1.4.3（管理员点名「收藏键依旧按不动」）：
+      根因是列表的折叠条件带 `!sidebarCollapsed && sidebarWidth >= 150`——
+      侧栏一收窄，条件恒为 false，列表永远展开，点按钮看起来毫无反应。
+      现在收窄时点它先展开侧栏（收窄状态下本来也看不到列表），
+      展开状态下才真正折叠/展开。
+    */
+    if (sidebarCollapsed || sidebarWidth < 150) {
+      setSidebarCollapsed(false);
+      if (sidebarWidth < 150) setSidebarWidth(262);
+      setCollectionsCollapsed(false);
+      return;
+    }
     setCollectionsCollapsed((previous) => {
       const next = !previous;
       try {
@@ -535,7 +551,7 @@ export default function LibraryView({
       }
       return next;
     });
-  }, []);
+  }, [sidebarCollapsed, sidebarWidth, setSidebarCollapsed, setSidebarWidth]);
 
   // A9 分区指示条：测量当前 is-active 项在侧栏里的位置，切换时用 CSS transition 滑过去。
   const sidebarNavRef = useRef<HTMLElement | null>(null);
@@ -875,7 +891,7 @@ export default function LibraryView({
       "d2://download",
       (event) => {
         if (event.payload.ok) {
-          notify("网页下载已自动导入画匣", "success");
+          notify("网页下载已自动导入影画匣", "success");
           // 防抖：并行下载几乎同时完成，别一秒里刷四五次。
           if (downloadRefreshRef.current !== null) {
             window.clearTimeout(downloadRefreshRef.current);
@@ -926,7 +942,7 @@ export default function LibraryView({
         }
         notify(
           status.lastResult === "running"
-            ? "上次更新被中断了，当前还是已安装的版本（可在「更新画匣」里重试）"
+            ? "上次更新被中断了，当前还是已安装的版本（可在「更新影画匣」里重试）"
             : `上次更新没成功：${status.lastMessage || "构建或安装出错"}（当前仍是已安装的版本）`,
           "error",
         );
@@ -2697,6 +2713,36 @@ export default function LibraryView({
 
               <div className="nav-divider" aria-hidden="true" />
 
+              {/* 1.4.3：影匣形态补齐与画匣同源的三项。
+                  管理员点名：tag 管理中心（与画匣同源）、待看目录（影匣独立）、
+                  设置（全局同源）。位置与画匣导航完全一致。 */}
+              <button
+                type="button"
+                className="nav-item nav-item-tags"
+                onClick={() => onOpenTab?.("tags")}
+                title="管理标签、搜索标签（与画匣同源）"
+              >
+                <TagIcon width={16} height={16} />
+                <span className="nav-label">标签中心</span>
+                <span className="nav-count">
+                  <span className="count-roll" key={tags.length}>
+                    {tags.length}
+                  </span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                className="nav-item"
+                onClick={() => setVideoQueueOpen(true)}
+                title="影匣独立的待看目录：随机挑一批视频排队看"
+              >
+                <BookIcon width={16} height={16} />
+                <span className="nav-label">待看目录</span>
+              </button>
+
+              <div className="nav-divider" aria-hidden="true" />
+
               <button
                 type="button"
                 className="nav-item"
@@ -2705,6 +2751,16 @@ export default function LibraryView({
               >
                 <RefreshIcon width={16} height={16} />
                 <span className="nav-label">刷新影匣</span>
+              </button>
+
+              <button
+                type="button"
+                className="nav-item"
+                onClick={() => onOpenTab?.("settings")}
+                title="统一设置（全局同源，含浏览器内部设置）"
+              >
+                <GearIcon width={16} height={16} />
+                <span className="nav-label">设置</span>
               </button>
             </>
           ) : (
@@ -2740,16 +2796,10 @@ export default function LibraryView({
             <span className="nav-label">链接下载</span>
           </button>
 
-          {/* 1.4.0：视频库入口。以前只能从新页 ▶ 或库概览进，主页左侧没有门。 */}
-          <button
-            type="button"
-            className="nav-item"
-            onClick={() => onOpenTab?.("video")}
-            title="打开影匣视频库（同源只读，不复制文件）"
-          >
-            <FilmIcon />
-            <span className="nav-label">视频库</span>
-          </button>
+          {/*
+            1.4.3（管理员点名）：删掉这里的「视频库」入口。
+            最上面的影匣/画匣主按钮已经能切到影匣形态，这里再放一个是多余的。
+          */}
 
           <button
             type="button"
@@ -2936,7 +2986,8 @@ export default function LibraryView({
               onClick={() => setLooseView((open) => !open)}
               title="散图收藏夹：单图多区收藏，文件夹形式只记引用"
             >
-              <FolderIcon width={16} height={16} />
+              {/* 1.4.3：散图收藏夹用「相框」图标，和普通收藏夹的爱心区分开。 */}
+              <CollectionGlyph icon="image" size={16} />
               <span className="nav-label">散图收藏夹</span>
             </button>
           </div>
@@ -4623,6 +4674,19 @@ export default function LibraryView({
           onNotify={notify}
           onOpenQueue={openQueue}
           onChanged={() => void loadPage(1, true, true)}
+        />
+      )}
+
+      {/*
+        1.4.3：影匣独立的待看目录。
+        与画匣的 QueuePanel 完全分开——影匣看的是视频，画匣看的是画集，
+        两边的队列不该混。这里给一个轻量面板：随机挑一批视频排队，
+        点一条就播放，看完自动下一条。
+      */}
+      {videoQueueOpen && (
+        <VideoQueuePanel
+          onClose={() => setVideoQueueOpen(false)}
+          onNotify={notify}
         />
       )}
 

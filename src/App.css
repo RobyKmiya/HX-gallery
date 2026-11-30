@@ -4768,33 +4768,133 @@ body.is-splitting {
   outline: none;
 }
 
-/* 1.4.1：滚轮攒里程的虚影提示。
-   贴在画面右侧一条细带，长度 = 攒到阈值的比例。
-   往下滚从顶部往下长，往上滚从底部往上长——方向一眼可辨。 */
-.reader-wheel-hint {
-  position: absolute;
-  top: 12%;
-  bottom: 12%;
-  right: 10px;
-  width: 3px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08);
-  pointer-events: none;
-  z-index: 6;
-  overflow: hidden;
+/* 1.4.3：影匣待看目录面板。 */
+.video-queue-panel {
+  width: min(720px, 92vw);
+  max-height: 82vh;
   display: flex;
   flex-direction: column;
+  gap: 12px;
+  padding: 18px 20px;
+  border-radius: 14px;
+  border: 1px solid var(--border-strong);
+  background: linear-gradient(180deg, #17191f, #101216);
+  box-shadow: 0 24px 60px -20px rgba(0, 0, 0, 0.8);
 }
-.reader-wheel-hint.is-up {
-  flex-direction: column-reverse;
+.video-queue-panel header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
 }
-.reader-wheel-hint-fill {
-  display: block;
+.video-queue-panel h2 {
+  margin: 0 0 4px;
+  font-size: 16px;
+}
+.video-queue-actions {
+  display: flex;
+  gap: 8px;
+}
+.video-queue-list {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 0;
+}
+.video-queue-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.video-queue-item:hover {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text);
+}
+.video-queue-item.is-done {
+  opacity: 0.55;
+}
+.video-queue-index {
+  flex: 0 0 auto;
+  min-width: 22px;
+  font-size: 10.5px;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+.video-queue-thumb {
+  flex: 0 0 auto;
+  width: 56px;
+  height: 32px;
+  border-radius: 5px;
+  overflow: hidden;
+  background: #0d0f14;
+}
+.video-queue-thumb img {
   width: 100%;
-  background: var(--accent);
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.video-queue-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.video-queue-duration {
+  flex: 0 0 auto;
+  font-size: 10.5px;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+.video-queue-done {
+  flex: 0 0 auto;
+  font-size: 10px;
+  color: var(--success);
+}
+
+/* 1.4.3：滚轮里程条（重做）。
+   放右下角边角、长度缩短、轨道有宽度但不填充颜色、
+   位移点是纯色圆点（跟主题色）、从中点出发。 */
+.reader-wheel-hint {
+  position: absolute;
+  right: 18px;
+  bottom: 18px;
+  width: 6px;
+  height: 96px;
+  pointer-events: none;
+  z-index: 6;
+  /* 透明度由 JS 按设置写进 style，这里不写死 */
+}
+.reader-wheel-hint-track {
+  position: absolute;
+  inset: 0;
   border-radius: 999px;
-  transition: height 0.08s linear;
-  box-shadow: 0 0 8px rgba(232, 163, 92, 0.6);
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  box-sizing: border-box;
+}
+.reader-wheel-hint-dot {
+  position: absolute;
+  left: 50%;
+  width: 10px;
+  height: 10px;
+  margin-left: -5px;
+  margin-top: -5px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 6px rgba(232, 163, 92, 0.7);
+  transition: top 0.06s linear;
 }
 
 .reader-page-name {

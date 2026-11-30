@@ -23,7 +23,7 @@ export default function Welcome({
           <span className="brand-mark brand-mark-large">
             <LogoIcon width={22} height={22} />
           </span>
-          <span>画匣</span>
+          <span>影画匣</span>
         </div>
 
         <p className="welcome-eyebrow">LOCAL ARCHIVE GALLERY</p>

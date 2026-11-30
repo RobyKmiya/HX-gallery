@@ -1,11 +1,13 @@
 import type { CollectionIcon } from "../types";
 
-/** 收藏夹可选的形状（管理员 11-22：五角星/爱心/圆形/正方形）。 */
+/** 收藏夹可选的形状（管理员 11-22：五角星/爱心/圆形/正方形；1.4.3 加文件夹/图片）。 */
 export const COLLECTION_ICONS: CollectionIcon[] = [
   "star",
   "heart",
   "circle",
   "square",
+  "folder",
+  "image",
 ];
 
 export const COLLECTION_COLORS = [
@@ -71,6 +73,21 @@ export default function CollectionGlyph({
       return (
         <svg {...common}>
           <rect x="3.4" y="3.4" width="17.2" height="17.2" rx="2.6" />
+        </svg>
+      );
+    case "folder":
+      return (
+        <svg {...common}>
+          <path d="M3.5 7.2a2 2 0 0 1 2-2h4l1.8 2.2h7.2a2 2 0 0 1 2 2v8.4a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" />
+        </svg>
+      );
+    case "image":
+      // 1.4.3：散图收藏夹专用——相框里一座小山 + 太阳，和爱心一眼分得开。
+      return (
+        <svg {...common}>
+          <rect x="3.4" y="4.6" width="17.2" height="14.8" rx="2.4" />
+          <circle cx="8.6" cy="9.4" r="1.5" />
+          <path d="M4.2 17.2l4.6-4.4 3.2 3 2.6-2.4 4.8 4.2" />
         </svg>
       );
     case "heart":

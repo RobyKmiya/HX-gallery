@@ -551,14 +551,15 @@ export default function SettingsDialog({
                 </p>
                 <WheelThresholdSlider
                   storageKey="huaxia.reader.wheelImage"
-                  label="图片翻页里程"
+                  label="图片翻页里程（图片不显示里程条）"
                   fallback={120}
                 />
                 <WheelThresholdSlider
                   storageKey="huaxia.reader.wheelVideo"
-                  label="影像翻页里程"
-                  fallback={420}
+                  label="影像翻页里程（默认 3 下滚轮）"
+                  fallback={300}
                 />
+                <WheelHintSettings />
                 <WheelActionPicker />
                 <PlayOrderPicker />
 
@@ -1145,6 +1146,79 @@ function WheelThresholdSlider({
         <span>轻（易翻）</span>
         <span>重（防误触）</span>
       </div>
+    </div>
+  );
+}
+
+/**
+ * 1.4.3：里程条显示开关 + 透明度。
+ *
+ * 管理员要求：显示与否可配；不启用时默认「翻一页视频换一个」（即不显示提示，
+ * 但阈值仍然生效）；透明度 0~100% 可调。
+ */
+function WheelHintSettings() {
+  const [enabled, setEnabled] = useState(() => {
+    try {
+      return window.localStorage.getItem("huaxia.reader.wheelHint") !== "0";
+    } catch {
+      return true;
+    }
+  });
+  const [opacity, setOpacity] = useState(() => {
+    try {
+      const raw = window.localStorage.getItem("huaxia.reader.wheelOpacity");
+      const parsed = raw === null ? Number.NaN : Number(raw);
+      return Number.isFinite(parsed) ? parsed : 70;
+    } catch {
+      return 70;
+    }
+  });
+  return (
+    <div className="wheel-slider-row">
+      <div className="wheel-slider-head">
+        <span>里程条显示</span>
+      </div>
+      <label style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer" }}>
+        <input
+          type="checkbox"
+          checked={enabled}
+          onChange={(event) => {
+            const next = event.target.checked;
+            setEnabled(next);
+            try {
+              window.localStorage.setItem("huaxia.reader.wheelHint", next ? "1" : "0");
+            } catch {
+              // 同上
+            }
+          }}
+        />
+        <span>在视频页显示里程条</span>
+      </label>
+      <div className="wheel-slider-head" style={{ marginTop: 8 }}>
+        <span>里程条透明度</span>
+        <strong>{opacity}%</strong>
+      </div>
+      <input
+        type="range"
+        min={0}
+        max={100}
+        step={5}
+        value={opacity}
+        disabled={!enabled}
+        onChange={(event) => {
+          const next = Number(event.target.value);
+          setOpacity(next);
+          try {
+            window.localStorage.setItem("huaxia.reader.wheelOpacity", String(next));
+          } catch {
+            // 同上
+          }
+        }}
+      />
+      <p className="settings-hint">
+        图片页永远不显示里程条（会遮挡画面）。关掉后视频页也不显示，
+        但阈值仍然生效——滚够里程照样翻页。
+      </p>
     </div>
   );
 }

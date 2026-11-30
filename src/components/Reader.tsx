@@ -35,10 +35,13 @@ import { usePersistentFlag, usePersistentSize } from "../layout";
 import { inferMediaKind } from "../media-kind";
 import { profileForKind, readerProfileEnabled } from "../reader-profile";
 import {
+  WHEEL_RESET_MS,
   WheelAccumulator,
   readImageThreshold,
   readVideoThreshold,
   readWheelAction,
+  readWheelHintEnabled,
+  readWheelOpacity,
 } from "../wheel-threshold";
 import { nextIndex, readPlayOrder } from "../play-order";
 import PageOpsPanel from "./PageOpsPanel";
@@ -422,13 +425,16 @@ export default function Reader({
   /** 档案只在每本第一次进时套一次，用 ref 记住已经套过哪本。 */
   const profileAppliedRef = useRef<number | null>(null);
   /**
-   * 1.4.1：滚轮攒里程时的虚影提示。
-   * progress 0~1 是攒到阈值的比例，direction 决定往上还是往下画。
+   * 1.4.3：滚轮里程条状态。
+   * position 0~1（0.5 = 中点，位移点从这里出发），progress 是攒到阈值的比例。
    */
   const [wheelHint, setWheelHint] = useState<{
     progress: number;
+    position: number;
     direction: -1 | 0 | 1;
   } | null>(null);
+  /** 1.4.3：复位定时器（滚轮停 1 秒收回中点）。 */
+  const resetTimerRef = useRef<number | null>(null);
   /** 幻灯播放：不看动图帧数，定时翻页。Ctrl+1~9 设每页秒数，Ctrl+0 关闭。 */
   const [slideshow, setSlideshow] = useState(false);
   const [slideSeconds, setSlideSeconds] = useState(3);
@@ -1663,17 +1669,40 @@ const archiveEpochRef = useRef(0);
       const threshold = isVideoPage ? readVideoThreshold() : readImageThreshold();
       const direction = wheelAcc.push(delta, threshold, now);
 
-      // 虚影提示：攒行程时实时跟进，翻页或归零时收起。
+      /*
+        1.4.3（管理员点名）：
+        - **图片页任何情况下不呼出里程条**——图片要「呼出即翻页」，
+          提示会遮挡画面。所以只有视频页才显示。
+        - 里程条显示与否可配（readWheelHintEnabled），关掉就完全静默。
+        - 位移点从中点出发（position 0.5 = 中点）。
+        - 滚轮停 1 秒且没到尽头就复位。
+      */
       if (direction === 0) {
+        if (!isVideoPage || !readWheelHintEnabled()) {
+          setWheelHint(null);
+          return;
+        }
         const progress = wheelAcc.progress(threshold);
         setWheelHint(
           progress > 0.02
-            ? { progress, direction: wheelAcc.direction() }
+            ? {
+                progress,
+                position: wheelAcc.position(threshold),
+                direction: wheelAcc.direction(),
+              }
             : null,
         );
+        // 复位定时器：1 秒没新输入就收回中点。
+        if (resetTimerRef.current) window.clearTimeout(resetTimerRef.current);
+        resetTimerRef.current = window.setTimeout(() => {
+          wheelAcc.reset();
+          setWheelHint(null);
+        }, WHEEL_RESET_MS);
         return;
       }
 
+      // 翻页了：清提示、清定时器。
+      if (resetTimerRef.current) window.clearTimeout(resetTimerRef.current);
       setWheelHint(null);
       pausePlayback();
       if (direction > 0) goNext();
@@ -2547,19 +2576,23 @@ const archiveEpochRef = useRef(0);
           onDoubleClick={handleStageDoubleClick}
         >
           {/*
-            1.4.1：滚轮攒里程的虚影提示。
-            一条贴在画面边缘的细条，长度 = 攒到阈值的比例，
-            方向跟着滚轮走（往下滚从顶部往下长，往上滚从底部往上长）。
-            攒够就翻页并收起，所以它只在「快翻还没翻」时出现。
+            1.4.3：滚轮里程条（重做）。
+            - 只在视频页出现（图片页不呼出，避免遮挡画面）。
+            - 放右下角边角，长度缩短。
+            - 轨道有宽度但不填充颜色；位移点是纯色圆点，跟主题色。
+            - 位移点从中点出发（position 0.5），往上往下各走一半。
+            - 透明度由设置控制 0~100%。
           */}
           {wheelHint && (
             <div
-              className={`reader-wheel-hint is-${wheelHint.direction > 0 ? "down" : "up"}`}
+              className="reader-wheel-hint"
+              style={{ opacity: readWheelOpacity() / 100 }}
               aria-hidden="true"
             >
+              <span className="reader-wheel-hint-track" />
               <span
-                className="reader-wheel-hint-fill"
-                style={{ height: `${Math.round(wheelHint.progress * 100)}%` }}
+                className="reader-wheel-hint-dot"
+                style={{ top: `${Math.round(wheelHint.position * 100)}%` }}
               />
             </div>
           )}

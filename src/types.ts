@@ -177,7 +177,18 @@ export interface TagGraph {
   edges: TagEdge[];
 }
 
-export type CollectionIcon = "star" | "heart" | "circle" | "square";
+/**
+ * 收藏夹图标形状。
+ * 1.4.3：新增 folder / image 两种——散图收藏夹用 image，普通收藏夹用 heart，
+ * 两者不再撞脸（管理员点名「散图收藏夹和默认收藏夹图标冲突」）。
+ */
+export type CollectionIcon =
+  | "star"
+  | "heart"
+  | "circle"
+  | "square"
+  | "folder"
+  | "image";
 
 export interface Collection {
   id: number;

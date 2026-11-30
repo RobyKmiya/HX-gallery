@@ -81,7 +81,7 @@ export default function BootScreen({ walls }: { walls: WallpaperSource[] }) {
       <div className="boot-shade" aria-hidden="true" />
       <div className="boot-core">
         <span className="boot-mark" aria-hidden="true" />
-        <p className="boot-brand">画匣</p>
+        <p className="boot-brand">影画匣</p>
         <div className="boot-bar" role="progressbar" aria-label="启动进度">
           <span className="boot-bar-breath" />
           <span className="boot-bar-sweep" />
