@@ -31,6 +31,8 @@ import {
   type GestureSlot,
 } from "../gestures";
 import { usePersistentFlag, usePersistentSize } from "../layout";
+import { inferMediaKind } from "../media-kind";
+import { profileForKind, readerProfileEnabled } from "../reader-profile";
 import PageOpsPanel from "./PageOpsPanel";
 import Splitter from "./Splitter";
 import type {
@@ -370,6 +372,10 @@ export default function Reader({
   });
   /** 播放是否正在进行（模式开着也可以用空格暂停）。 */
   const [playing, setPlaying] = useState(false);
+  /** M7-C2：本次套用的阅读器档案名（null = 没套，不显示）。 */
+  const [profileLabel, setProfileLabel] = useState<string | null>(null);
+  /** 档案只在每本第一次进时套一次，用 ref 记住已经套过哪本。 */
+  const profileAppliedRef = useRef<number | null>(null);
   /** 幻灯播放：不看动图帧数，定时翻页。Ctrl+1~9 设每页秒数，Ctrl+0 关闭。 */
   const [slideshow, setSlideshow] = useState(false);
   const [slideSeconds, setSlideSeconds] = useState(3);
@@ -387,6 +393,30 @@ export default function Reader({
     window.addEventListener(SHORTCUTS_CHANGED_EVENT, sync);
     return () => window.removeEventListener(SHORTCUTS_CHANGED_EVENT, sync);
   }, []);
+
+  /**
+   * 影匣融合 M7-C2：按类别套一次阅读器档案。
+   *
+   * 只在「本本第一次进」时跑一次（key = card.id）。档案是默认值不是命令：
+   * 用户在阅读器里手动改双页/沉浸/播放，当场生效并写回记忆，档案不会
+   * 每翻一页把选择顶回去。关掉设置里的开关就整段跳过，行为回到 1.3.8。
+   */
+  useEffect(() => {
+    if (profileAppliedRef.current === card.id) return;
+    profileAppliedRef.current = card.id;
+    if (!readerProfileEnabled()) {
+      setProfileLabel(null);
+      return;
+    }
+    const guess = inferMediaKind(card);
+    const profile = profileForKind(guess.kind, card.pageCount ?? 0);
+    setSpread(profile.spread);
+    setImmersive(profile.immersive);
+    setPlayback(profile.playback);
+    setZoomMode(profile.zoomMode);
+    setProfileLabel(profile.label);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [card.id]);
 
   /** 鼠标手势（6 槽位）与点击分区边界，均可在设置里改。 */
   const [gestures, setGestures] = useState(loadGestures);
@@ -1935,6 +1965,11 @@ const archiveEpochRef = useRef(0);
           </div>
         </div>
         <div className="reader-head-meta">
+          {profileLabel && (
+            <span className="reader-profile-chip" title="按画集类别自动套用的阅读档案；手动改过就以手动为准">
+              {profileLabel}
+            </span>
+          )}
           <span className="reader-page-counter">
             {pageCount > 0 ? pageLabel : "—"}
           </span>

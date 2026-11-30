@@ -527,6 +527,11 @@ export default function SettingsDialog({
               <>
                 <h3>阅读偏好</h3>
                 <PrefToggle
+                  flagKey="huaxia.reader.autoProfile"
+                  label="按画集类别自动套用阅读档案"
+                  hint="漫画双页沉浸、写真单页撑宽、动图自动播放。只在打开画集时套一次默认值，手动改过就以手动为准；关掉则完全按记忆走。"
+                />
+                <PrefToggle
                   flagKey="huaxia.reader.showPageHud"
                   label="沉浸模式显示页码与进度线"
                   hint="关掉后沉浸阅读只剩画面本身，更彻底的沉浸（下次打开阅读生效）。"

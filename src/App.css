@@ -4567,6 +4567,19 @@ body.is-splitting {
   white-space: nowrap;
 }
 
+/* M7-C2：本次套用的阅读档案名。低调一条，不抢页码的注意力。 */
+.reader-profile-chip {
+  font-size: 11px;
+  color: var(--text-dim);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 1px 8px;
+  white-space: nowrap;
+  max-width: 22vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .reader-page-name {
   max-width: 16vw;
   overflow: hidden;
