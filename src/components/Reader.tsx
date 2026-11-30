@@ -40,6 +40,7 @@ import {
   readVideoThreshold,
   readWheelAction,
 } from "../wheel-threshold";
+import { nextIndex, readPlayOrder } from "../play-order";
 import PageOpsPanel from "./PageOpsPanel";
 import Splitter from "./Splitter";
 import type {
@@ -337,15 +338,19 @@ export default function Reader({
    * 既看不清也点不准——点哪个按钮就只留那一个。
    */
   const [panel, setPanel] = useState<
-    "pageops" | "thumbs" | "bookmarks" | "loose" | "prefs" | null
+    "pageops" | "thumbs" | "bookmarks" | "loose" | "prefs" | "playlist" | null
   >(null);
   const togglePanel = useCallback(
-    (next: "pageops" | "thumbs" | "bookmarks" | "loose" | "prefs") => {
+    (
+      next: "pageops" | "thumbs" | "bookmarks" | "loose" | "prefs" | "playlist",
+    ) => {
       setPanel((current) => (current === next ? null : next));
     },
     [],
   );
   const bookmarksOpen = panel === "bookmarks";
+  /** 1.4.1：播放列表（播放详情）。打开时能看整本的页/视频清单并跳转。 */
+  const playlistOpen = panel === "playlist";
   /** 阅读设置面板（顶栏齿轮）：手势 + 快捷键速查，就地改就地生效。 */
   const prefsOpen = panel === "prefs";
   /** 沉浸（无框）阅读：顶栏 / 底栏 / 进度条一律不占位、不自动冒头，只留角落一颗淡点还原。 */
@@ -953,9 +958,17 @@ const archiveEpochRef = useRef(0);
 
     const timer = window.setTimeout(() => {
       const count = info.pageCount;
-      const nextIndex = page + (spread ? 2 : 1);
-      if (nextIndex < count) {
-        setPage(nextIndex);
+      // 1.4.1：自动推进按播放排序走（队列循环 / 单个 / 随机循环）。
+      // 单个模式返回 -1 = 停在当前，不自动走。
+      const order = readPlayOrder();
+      const target = nextIndex(page, count, order, 1);
+      if (target >= 0) {
+        setPage(target);
+        return;
+      }
+      if (order === "single") {
+        // 单个模式：播完就停，不换本也不报「到最后一页」。
+        setPlaying(false);
         return;
       }
       if (onSwitchArchive && hasNextArchive) {
@@ -1718,8 +1731,18 @@ const archiveEpochRef = useRef(0);
   };
 
   const handleImageLoad = useCallback(
-    (index: number, event: ReactSyntheticEvent<HTMLImageElement>) => {
-      const { naturalWidth, naturalHeight } = event.currentTarget;
+    (
+      index: number,
+      event: ReactSyntheticEvent<HTMLImageElement | HTMLVideoElement>,
+    ) => {
+      // 1.4.1：视频页也走这里（用元数据就绪当就绪信号）。
+      // 视频没有 naturalWidth，用 videoWidth；两者都没有就按 0 处理，
+      // 只是拿不到原始尺寸，不影响显示。
+      const target = event.currentTarget;
+      const naturalWidth =
+        "naturalWidth" in target ? target.naturalWidth : target.videoWidth;
+      const naturalHeight =
+        "naturalHeight" in target ? target.naturalHeight : target.videoHeight;
       setNaturals((previous) => ({
         ...previous,
         [index]: { width: naturalWidth, height: naturalHeight },
@@ -2117,6 +2140,17 @@ const archiveEpochRef = useRef(0);
             >
               <GridIcon width={16} height={16} />
             </button>
+            {/* 1.4.1：播放列表（播放详情）。打开时能看整本清单并跳转。 */}
+            <button
+              type="button"
+              className={`icon-button${playlistOpen ? " is-active" : ""}`}
+              onClick={() => togglePanel("playlist")}
+              disabled={pageCount === 0}
+              aria-label="播放列表"
+              title="播放列表（看整本清单并跳转）"
+            >
+              <PlayIcon width={16} height={16} />
+            </button>
             {/* 书签：双页模式左/右各一枚（星形半实心，实心半边即方向）；已有书签整枚填实。 */}
             {spread ? (
               <>
@@ -2397,6 +2431,65 @@ const archiveEpochRef = useRef(0);
       </div>
 
       <div className="reader-body">
+        {/*
+          1.4.1：播放列表（播放详情）。
+          列出整本的页与视频，标出当前项、标出视频页（▶），点哪条跳哪条。
+          与缩略图栏互斥（同一个 panel 状态），不会叠在一起。
+        */}
+        {playlistOpen && pageCount > 0 && (
+          <aside className="reader-playlist" aria-label="播放列表">
+            <header>
+              <h3>播放列表</h3>
+              <button
+                type="button"
+                className="icon-button"
+                onClick={() => setPanel(null)}
+                aria-label="关闭播放列表"
+                title="关闭播放列表"
+              >
+                <CloseIcon width={14} height={14} />
+              </button>
+            </header>
+            <p className="reader-playlist-meta">
+              共 {pageCount} 项 · 当前第 {page + 1} 项
+            </p>
+            <div className="reader-playlist-list">
+              {Array.from({ length: pageCount }, (_, index) => {
+                // 页名不额外请求（逐页 IPC 太重）：当前页用真实名字，
+                // 挂载池里有的用池里的，其余显示序号。
+                // 视频页靠扩展名判断，拿不到名字就按图片处理——
+                // 只是图标不同，不影响跳转。
+                const name =
+                  index === page
+                    ? (pageData?.name ?? `第 ${index + 1} 页`)
+                    : (pool[index]?.name ?? `第 ${index + 1} 页`);
+                const ext = name.split(".").pop()?.toLowerCase() ?? "";
+                const isVideo = VIDEO_PAGE_EXT.has(ext);
+                return (
+                  <button
+                    type="button"
+                    key={index}
+                    className={`reader-playlist-item${
+                      index === page ? " is-active" : ""
+                    }`}
+                    onClick={() => {
+                      pausePlayback();
+                      goTo(index);
+                    }}
+                    title={name}
+                  >
+                    <span className="reader-playlist-index">{index + 1}</span>
+                    <span className="reader-playlist-kind">
+                      {isVideo ? "▶" : "▣"}
+                    </span>
+                    <span className="reader-playlist-name">{name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </aside>
+        )}
+
         {thumbsOpen && pageCount > 0 && (
           <>
           <aside
@@ -2484,7 +2577,29 @@ const archiveEpochRef = useRef(0);
             title="拖动调整「下一页区」边界"
           />
           {pageData && mainSrc &&
-            (spread ? (
+            (isVideoPage ? (
+              /*
+                1.4.1：万能播放——压缩包里的视频页直接播。
+                用原生 <video>，WebView2 自带解码，不引第三方播放器。
+                只收 mp4/m4v/webm/ogv（后端 is_video_name 白名单），
+                mkv/avi 这些解不了的仍归影匣。
+              */
+              <video
+                key={`${pageData.index}-${pageToken(pageData.index)}`}
+                className="reader-video"
+                src={mainSrc}
+                controls
+                autoPlay
+                playsInline
+                preload="auto"
+                onLoadedMetadata={(event) => {
+                  // 视频页没有「图片加载完成」的概念，用元数据就绪当就绪信号，
+                  // 否则播放模式的计时器会一直等不到。
+                  handleImageLoad(pageData.index, event);
+                }}
+                onError={() => handleImageError(pageData.index)}
+              />
+            ) : spread ? (
               <div className="reader-spread">
                 <img
                   key={`${pageData.index}-${pageToken(pageData.index)}`}

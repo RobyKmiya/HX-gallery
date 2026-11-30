@@ -109,7 +109,10 @@ fn build_entries(items: Vec<container::ContainerEntry>) -> Vec<ReaderEntry> {
     let mut entries = Vec::new();
 
     for item in items {
-        if is_ignored_entry(&item.name) || !is_image_name(&item.name) {
+        // 1.4.1：视频条目也进页列表（万能播放，图影混排）。
+        if is_ignored_entry(&item.name)
+            || !(is_image_name(&item.name) || crate::archive::is_video_name(&item.name))
+        {
             continue;
         }
 
@@ -393,6 +396,21 @@ fn mime_for(extension: &str) -> &'static str {
         "gif" => "image/gif",
         "webp" => "image/webp",
         "bmp" => "image/bmp",
+        "tif" | "tiff" => "image/tiff",
+        "avif" => "image/avif",
+        // 1.4.1：万能播放——压缩包里混着视频时，按容器给正确 MIME，
+        // 否则 <video> 拿到 application/octet-stream 会直接拒播。
+        "mp4" | "m4v" => "video/mp4",
+        "webm" => "video/webm",
+        "mkv" => "video/x-matroska",
+        "mov" => "video/quicktime",
+        "avi" => "video/x-msvideo",
+        "wmv" => "video/x-ms-wmv",
+        "flv" => "video/x-flv",
+        "ts" => "video/mp2t",
+        "mpg" | "mpeg" => "video/mpeg",
+        "3gp" => "video/3gpp",
+        "ogv" => "video/ogg",
         _ => "application/octet-stream",
     }
 }

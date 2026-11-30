@@ -148,7 +148,10 @@ pub fn count_pages(path: &Path) -> Result<i64, String> {
 
     let total = entries
         .iter()
-        .filter(|entry| !is_ignored_entry(&entry.name) && is_image_name(&entry.name))
+        .filter(|entry| {
+            !is_ignored_entry(&entry.name)
+                && (is_image_name(&entry.name) || is_video_name(&entry.name))
+        })
         .count();
 
     Ok(total as i64)
@@ -173,8 +176,27 @@ pub(crate) fn is_image_name(name: &str) -> bool {
         .to_ascii_lowercase();
     matches!(
         extension.as_str(),
-        "jpg" | "jpeg" | "jfif" | "png" | "webp" | "gif" | "bmp" | "tif" | "tiff"
+        "jpg" | "jpeg" | "jfif" | "png" | "webp" | "gif" | "bmp" | "tif" | "tiff" | "avif"
     )
+}
+
+/**
+ * 1.4.1：压缩包里的视频条目。
+ *
+ * 管理员要「万能播放，图与影兼容」——杂包里混着 mp4/webm 时，
+ * 这些条目也要进页列表，阅读器遇到就切 <video> 播。
+ *
+ * 只收浏览器原生能解的容器（Chromium/WebView2 支持 mp4(h264)/webm/ogv）。
+ * mkv/avi/wmv/flv 这些 WebView2 解不了，收进来只会得到一个黑框，
+ * 所以**故意不收**——它们仍由影匣（ffmpeg 路线）负责。
+ */
+pub(crate) fn is_video_name(name: &str) -> bool {
+    let extension = name
+        .rsplit('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    matches!(extension.as_str(), "mp4" | "m4v" | "webm" | "ogv")
 }
 
 pub(crate) fn is_ignored_entry(name: &str) -> bool {
@@ -233,11 +255,14 @@ pub fn inspect_archive_with_password(
 
     let mut images: Vec<ContainerEntry> = entries
         .into_iter()
-        .filter(|entry| !is_ignored_entry(&entry.name) && is_image_name(&entry.name))
+        .filter(|entry| {
+            !is_ignored_entry(&entry.name)
+                && (is_image_name(&entry.name) || is_video_name(&entry.name))
+        })
         .collect();
 
     if images.is_empty() {
-        return inspection_error("压缩包内没有可识别的图片");
+        return inspection_error("压缩包内没有可识别的图片或视频");
     }
 
     images.sort_by(|left, right| natord::compare(&left.name, &right.name));

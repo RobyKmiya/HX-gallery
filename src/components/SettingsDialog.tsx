@@ -560,6 +560,7 @@ export default function SettingsDialog({
                   fallback={420}
                 />
                 <WheelActionPicker />
+                <PlayOrderPicker />
 
                 <p className="settings-hint">
                   图片管理在阅读器工具栏（图片角标按钮）和详情页都有：可增删 zip/cbz
@@ -1182,6 +1183,55 @@ function WheelActionPicker() {
       <p className="settings-hint">
         画廊里图和影混在一起，默认让滚轮统一管翻页最省心；
         想分离控制时再改成音量。
+      </p>
+    </div>
+  );
+}
+
+/**
+ * 1.4.1：播放排序。
+ *
+ * 队列循环 / 单个 / 随机循环。图和影杂糅的包也走同一套——
+ * 播完一张图或一段视频，按这个规则决定下一个是谁。
+ */
+function PlayOrderPicker() {
+  const [order, setOrder] = useState<"loop" | "single" | "shuffle">(() => {
+    try {
+      const raw = window.localStorage.getItem("huaxia.reader.playOrder");
+      if (raw === "single" || raw === "shuffle") return raw;
+      return "loop";
+    } catch {
+      return "loop";
+    }
+  });
+  return (
+    <div className="wheel-slider-row">
+      <div className="wheel-slider-head">
+        <span>播放排序</span>
+      </div>
+      <select
+        value={order}
+        onChange={(event) => {
+          const next =
+            event.target.value === "single"
+              ? "single"
+              : event.target.value === "shuffle"
+                ? "shuffle"
+                : "loop";
+          setOrder(next);
+          try {
+            window.localStorage.setItem("huaxia.reader.playOrder", next);
+          } catch {
+            // 同上
+          }
+        }}
+      >
+        <option value="loop">队列循环（播完接下一个，到头回绕）</option>
+        <option value="single">单个（播完就停）</option>
+        <option value="shuffle">随机循环（不重复刚看过的）</option>
+      </select>
+      <p className="settings-hint">
+        手动翻页永远按顺序走，不受随机影响——明确要「下一个」时不该被随机跳走。
       </p>
     </div>
   );

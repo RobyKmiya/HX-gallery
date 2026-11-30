@@ -4681,6 +4681,93 @@ body.is-splitting {
   text-overflow: ellipsis;
 }
 
+/* 1.4.1：播放列表（播放详情）。 */
+.reader-playlist {
+  width: 260px;
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--border);
+  background: var(--bg-elev);
+  min-height: 0;
+}
+.reader-playlist header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px 6px;
+}
+.reader-playlist header h3 {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 650;
+}
+.reader-playlist-meta {
+  margin: 0 12px 8px;
+  font-size: 10.5px;
+  color: var(--faint);
+}
+.reader-playlist-list {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 0 6px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.reader-playlist-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.reader-playlist-item:hover {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text);
+}
+.reader-playlist-item.is-active {
+  background: rgba(232, 163, 92, 0.12);
+  border-color: rgba(232, 163, 92, 0.24);
+  color: var(--accent-strong);
+}
+.reader-playlist-index {
+  flex: 0 0 auto;
+  min-width: 26px;
+  font-size: 10.5px;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+.reader-playlist-kind {
+  flex: 0 0 auto;
+  font-size: 10px;
+  color: var(--accent);
+}
+.reader-playlist-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 1.4.1：万能播放——压缩包里的视频页。 */
+.reader-video {
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  background: #000;
+  border-radius: 6px;
+  outline: none;
+}
+
 /* 1.4.1：滚轮攒里程的虚影提示。
    贴在画面右侧一条细带，长度 = 攒到阈值的比例。
    往下滚从顶部往下长，往上滚从底部往上长——方向一眼可辨。 */
