@@ -470,7 +470,46 @@ export default function LibraryView({
    * 管理员要求「视觉元素的位置要一致」。
    */
   const [videoMode, setVideoMode] = usePersistentFlag("huaxia.layout.videoMode", false);
-  const toggleMode = useCallback(() => setVideoMode(!videoMode), [setVideoMode, videoMode]);
+  /**
+   * 1.4.1：切换形态时整块翻转，每次随机翻 1/3/5/7/9 次。
+   *
+   * 为什么是奇数：360° 的奇数倍才回到正面，偶数倍会停在背面（镜像）。
+   * 次数写进 CSS 变量 --flip-turns，动画只负责转，JS 只管次数。
+   * 动画期间加 is-flipping，结束（animationend）摘掉，避免下次不重播。
+   */
+  const [flipping, setFlipping] = useState(false);
+  const [flipTurns, setFlipTurns] = useState(1);
+  const toggleMode = useCallback(() => {
+    const turns = [1, 3, 5, 7, 9][Math.floor(Math.random() * 5)];
+    setFlipTurns(turns);
+    setFlipping(true);
+    setVideoMode(!videoMode);
+  }, [setVideoMode, videoMode]);
+
+  /**
+   * 1.4.1：影匣形态的独立导航状态。
+   *
+   * 管理员点名「影匣界面没有对应的导航条」——以前切到影匣形态，侧栏还是画匣的
+   * 全部画集/收藏夹/待看目录，点了没反应。现在影匣有自己的：
+   * - 影匣收藏夹（从 vault.db 只读拉，可点筛选）
+   * - 影匣待看目录（独立，不跟画匣的混）
+   * - 刷新（只刷影匣，不动画匣库）
+   */
+  const [videoCollection, setVideoCollection] = useState(0);
+  const [videoCollections, setVideoCollections] = useState<
+    { id: number; name: string; group: string; count: number }[]
+  >([]);
+  const [videoRefreshToken, setVideoRefreshToken] = useState(0);
+  const [videoCollectionsCollapsed, setVideoCollectionsCollapsed] = useState(false);
+
+  // 切到影匣形态时拉一次收藏夹列表（掉盘就空着，不报错）。
+  useEffect(() => {
+    if (!videoMode) return;
+    void api
+      .videoCollections()
+      .then((data) => setVideoCollections(data.items))
+      .catch(() => setVideoCollections([]));
+  }, [videoMode, videoRefreshToken]);
 
   /** 主界面 SERIES 合集区折叠记忆（管理员：折叠后就不展示合集，反之常显）。 */
   const [seriesCollapsed, setSeriesCollapsed] = usePersistentFlag(
@@ -2519,8 +2558,12 @@ export default function LibraryView({
           */}
           <button
             type="button"
-            className={`brand-mark brand-switch${videoMode ? " is-video" : ""}`}
+            className={`brand-mark brand-switch${videoMode ? " is-video" : ""}${
+              flipping ? " is-flipping" : ""
+            }`}
+            style={{ ["--flip-turns" as string]: flipTurns } as React.CSSProperties}
             onClick={toggleMode}
+            onAnimationEnd={() => setFlipping(false)}
             title={
               videoMode
                 ? "当前：影匣形态（视频预览）· 点一下回到画匣"
@@ -2577,12 +2620,95 @@ export default function LibraryView({
           )}
         </section>
 
-        <nav className="sidebar-nav" ref={sidebarNavRef} aria-label="画廊导航">
+        <nav className="sidebar-nav" ref={sidebarNavRef} aria-label={videoMode ? "影匣导航" : "画廊导航"}>
           <span
             className={`nav-active-indicator${navIndicator.visible ? "" : " is-hidden"}`}
             style={{ top: navIndicator.top, height: navIndicator.height }}
             aria-hidden="true"
           />
+          {/*
+            1.4.1：影匣形态的独立导航。
+            位置与画匣导航完全一致（同一个 nav 容器、同样的 nav-item 结构），
+            只有名字和功能不同——管理员要求「视觉元素的位置要一致」。
+          */}
+          {videoMode ? (
+            <>
+              <button
+                type="button"
+                className={`nav-item${videoCollection === 0 ? " is-active" : ""}`}
+                onClick={() => setVideoCollection(0)}
+                title="影匣全部视频"
+              >
+                <FilmIcon />
+                <span className="nav-label">全部视频</span>
+              </button>
+
+              <button
+                type="button"
+                className="nav-item nav-group-toggle"
+                onClick={() => setVideoCollectionsCollapsed((v) => !v)}
+                aria-expanded={!videoCollectionsCollapsed}
+                title={videoCollectionsCollapsed ? "展开影匣收藏夹" : "折叠影匣收藏夹"}
+              >
+                <FolderIcon />
+                <span className={`nav-caret${videoCollectionsCollapsed ? "" : " is-open"}`}>▸</span>
+                <span className="nav-label">影匣收藏夹</span>
+                <span className="nav-count">
+                  <span className="count-roll" key={videoCollections.length}>
+                    {videoCollections.length}
+                  </span>
+                </span>
+              </button>
+
+              <div
+                className={`nav-collection-list${
+                  videoCollectionsCollapsed && !sidebarCollapsed && sidebarWidth >= 150
+                    ? " is-collapsed"
+                    : ""
+                }`}
+                aria-hidden={videoCollectionsCollapsed && !sidebarCollapsed && sidebarWidth >= 150}
+              >
+                {videoCollections.length === 0 ? (
+                  <p className="nav-empty-hint">影匣库没连上，或还没有收藏夹</p>
+                ) : (
+                  videoCollections.map((entry) => (
+                    <div
+                      className={`nav-row${videoCollection === entry.id ? " is-active" : ""}`}
+                      key={entry.id}
+                    >
+                      <button
+                        type="button"
+                        className={`nav-item${videoCollection === entry.id ? " is-active" : ""}`}
+                        onClick={() => setVideoCollection(entry.id)}
+                        title={`${entry.group ? `${entry.group} / ` : ""}${entry.name}（${entry.count}）`}
+                      >
+                        <CollectionGlyph icon="heart" color={undefined} size={18} />
+                        <span className="nav-label">{entry.name}</span>
+                        <span className="nav-count">
+                          <span className="count-roll" key={entry.count}>
+                            {entry.count}
+                          </span>
+                        </span>
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              <div className="nav-divider" aria-hidden="true" />
+
+              <button
+                type="button"
+                className="nav-item"
+                onClick={() => setVideoRefreshToken((v) => v + 1)}
+                title="重新读取影匣库（外接盘唤醒后点这个）"
+              >
+                <RefreshIcon width={16} height={16} />
+                <span className="nav-label">刷新影匣</span>
+              </button>
+            </>
+          ) : (
+          <>
           <button
             type="button"
             className={`nav-item${
@@ -2646,9 +2772,11 @@ export default function LibraryView({
 
           <div
             className={`nav-collection-list${
-              collectionsCollapsed && sidebarWidth >= 150 ? " is-collapsed" : ""
+              collectionsCollapsed && !sidebarCollapsed && sidebarWidth >= 150
+                ? " is-collapsed"
+                : ""
             }`}
-            aria-hidden={collectionsCollapsed && sidebarWidth >= 150}
+            aria-hidden={collectionsCollapsed && !sidebarCollapsed && sidebarWidth >= 150}
           >
             {collections.map((collection, index) => {
             const isRenaming = renamingCollectionId === collection.id;
@@ -2812,6 +2940,19 @@ export default function LibraryView({
               <span className="nav-label">散图收藏夹</span>
             </button>
           </div>
+
+          {/* 1.4.1（管理员点名）：新建收藏夹挪到列表末尾。
+              以前它挂在 nav 最底部、在回收站下面，离收藏夹列表隔着一整段，
+              新建完还得往上找——现在紧跟最后一个收藏夹，位置符合直觉。 */}
+          <button
+            type="button"
+            className="nav-item nav-item-add"
+            onClick={() => setCollectionCreateIntent("browse")}
+            title="新建收藏夹"
+          >
+            <PlusIcon width={15} height={15} />
+            <span className="nav-label">新建收藏夹</span>
+          </button>
           </div>
 
           <div className="nav-divider" aria-hidden="true" />
@@ -2911,16 +3052,8 @@ export default function LibraryView({
             <TrashIcon width={16} height={16} />
             <span className="nav-label">回收站</span>
           </button>
-
-          <button
-            type="button"
-            className="nav-item nav-item-add"
-            onClick={() => setCollectionCreateIntent("browse")}
-            title="新建收藏夹"
-          >
-            <PlusIcon width={15} height={15} />
-            <span className="nav-label">新建收藏夹</span>
-          </button>
+          </>
+          )}
         </nav>
 
 
@@ -2988,7 +3121,12 @@ export default function LibraryView({
           侧栏骨架不动（位置一致），只有导航项名字和主内容区不同。
         */}
         {videoMode ? (
-          <VideoLibraryView active={activeKind === "home"} />
+          <VideoLibraryView
+            active={activeKind === "home"}
+            collection={videoCollection}
+            onCollectionChange={setVideoCollection}
+            refreshToken={videoRefreshToken}
+          />
         ) : (
         <>
         <header className="topbar">

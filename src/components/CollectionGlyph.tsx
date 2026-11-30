@@ -21,7 +21,8 @@ export const COLLECTION_COLORS = [
 
 interface CollectionGlyphProps {
   icon: CollectionIcon;
-  color: string;
+  /** 描边色。1.4.1 起可省略——省略时用主题色（--accent）。 */
+  color?: string;
   size?: number;
 }
 

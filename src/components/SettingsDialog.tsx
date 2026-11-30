@@ -10,6 +10,7 @@ import {
 } from "../tabSettings";
 import type { Collection, LibraryState, ViewMode } from "../types";
 import { formatBytes } from "../format";
+import { WHEEL_THRESHOLD_MAX, WHEEL_THRESHOLD_MIN } from "../wheel-threshold";
 import {
   DEFAULT_SHORTCUTS,
   SHORTCUT_LABELS,
@@ -541,6 +542,25 @@ export default function SettingsDialog({
                   label="翻页过渡动画（可选）"
                   hint="动效批复 A16：翻页时新页按方向轻滑入。默认关，想要再开。"
                 />
+
+                {/* 1.4.1：滚轮里程条。拖到哪就是哪，不写死数字。 */}
+                <h3>滚轮翻页里程</h3>
+                <p className="settings-hint">
+                  滚轮不再一滚就翻——先攒行程，攒够里程才翻一次，防误触。
+                  图片和影像分开配：影像默认更重，看长视频时不容易被碰走。
+                </p>
+                <WheelThresholdSlider
+                  storageKey="huaxia.reader.wheelImage"
+                  label="图片翻页里程"
+                  fallback={120}
+                />
+                <WheelThresholdSlider
+                  storageKey="huaxia.reader.wheelVideo"
+                  label="影像翻页里程"
+                  fallback={420}
+                />
+                <WheelActionPicker />
+
                 <p className="settings-hint">
                   图片管理在阅读器工具栏（图片角标按钮）和详情页都有：可增删 zip/cbz
                   的单页，删除先进回收站。
@@ -1069,6 +1089,100 @@ function PrefToggle({
         <span>{label}</span>
       </label>
       <p className="settings-hint">{hint}</p>
+    </div>
+  );
+}
+
+/**
+ * 1.4.1：滚轮里程条。
+ *
+ * 管理员要「图像化配置，自行拖拽里程条」——所以不用数字输入框，
+ * 直接给一条可拖的 range，右边实时显示当前值。
+ * 拖到哪就是哪，Reader 那边读同一个 localStorage 键。
+ */
+function WheelThresholdSlider({
+  storageKey,
+  label,
+  fallback,
+}: {
+  storageKey: string;
+  label: string;
+  fallback: number;
+}) {
+  const [value, setValue] = useState(() => {
+    try {
+      const raw = window.localStorage.getItem(storageKey);
+      const parsed = raw === null ? Number.NaN : Number(raw);
+      return Number.isFinite(parsed) ? parsed : fallback;
+    } catch {
+      return fallback;
+    }
+  });
+  return (
+    <div className="wheel-slider-row">
+      <div className="wheel-slider-head">
+        <span>{label}</span>
+        <strong>{value}</strong>
+      </div>
+      <input
+        type="range"
+        min={WHEEL_THRESHOLD_MIN}
+        max={WHEEL_THRESHOLD_MAX}
+        step={10}
+        value={value}
+        onChange={(event) => {
+          const next = Number(event.target.value);
+          setValue(next);
+          try {
+            window.localStorage.setItem(storageKey, String(next));
+          } catch {
+            // 存不了就只在本次生效
+          }
+        }}
+      />
+      <div className="wheel-slider-scale">
+        <span>轻（易翻）</span>
+        <span>重（防误触）</span>
+      </div>
+    </div>
+  );
+}
+
+/** 1.4.1：滚轮动作绑定。默认翻页；想分离控制可改音量。 */
+function WheelActionPicker() {
+  const [action, setAction] = useState<"flip" | "volume">(() => {
+    try {
+      return window.localStorage.getItem("huaxia.reader.wheelAction") === "volume"
+        ? "volume"
+        : "flip";
+    } catch {
+      return "flip";
+    }
+  });
+  return (
+    <div className="wheel-slider-row">
+      <div className="wheel-slider-head">
+        <span>滚轮动作</span>
+      </div>
+      <select
+        value={action}
+        onChange={(event) => {
+          const next = event.target.value === "volume" ? "volume" : "flip";
+          setAction(next);
+          try {
+            window.localStorage.setItem("huaxia.reader.wheelAction", next);
+          } catch {
+            // 同上
+          }
+        }}
+      >
+        <option value="flip">翻页（默认，图影统一）</option>
+        <option value="volume">音量（分离控制）</option>
+      </select>
+      <p className="settings-hint">
+        画廊里图和影混在一起，默认让滚轮统一管翻页最省心；
+        想分离控制时再改成音量。
+      </p>
     </div>
   );
 }

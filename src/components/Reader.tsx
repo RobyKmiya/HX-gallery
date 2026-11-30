@@ -2,6 +2,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type MouseEvent as ReactMouseEvent,
@@ -33,6 +34,12 @@ import {
 import { usePersistentFlag, usePersistentSize } from "../layout";
 import { inferMediaKind } from "../media-kind";
 import { profileForKind, readerProfileEnabled } from "../reader-profile";
+import {
+  WheelAccumulator,
+  readImageThreshold,
+  readVideoThreshold,
+  readWheelAction,
+} from "../wheel-threshold";
 import PageOpsPanel from "./PageOpsPanel";
 import Splitter from "./Splitter";
 import type {
@@ -104,6 +111,28 @@ interface ReaderProps {
 }
 
 type ZoomMode = "fit" | "width" | "actual";
+
+/**
+ * 1.4.1：算作「视频页」的扩展名。
+ *
+ * 滚轮阈值图/影分开配，靠这个集合判断当前页是不是视频。
+ * 与后端 is_image_name 的白名单互补——不在图片白名单里的常见视频容器都算。
+ */
+const VIDEO_PAGE_EXT = new Set([
+  "mp4",
+  "mkv",
+  "webm",
+  "mov",
+  "avi",
+  "wmv",
+  "flv",
+  "m4v",
+  "ts",
+  "rmvb",
+  "mpg",
+  "mpeg",
+  "3gp",
+]);
 
 /** 页元数据缓存上限。条目只有页号/文件名/版本号，没有字节——放开到整包都装得下，
  *  配合「已显示的页不再卸载」（管理员要求随机翻页流畅）：不再 trim 已经看过的页。 */
@@ -372,10 +401,29 @@ export default function Reader({
   });
   /** 播放是否正在进行（模式开着也可以用空格暂停）。 */
   const [playing, setPlaying] = useState(false);
+  /**
+   * 1.4.1：当前页是不是视频页。
+   *
+   * 滚轮阈值图/影分开配，所以这里要能判断。判据是当前页文件名扩展名——
+   * 视频页的阈值更重（默认 420 vs 图片 120），免得看视频时被误触跳走。
+   */
+  const isVideoPage = useMemo(() => {
+    const name = pageData?.name ?? "";
+    const ext = name.split(".").pop()?.toLowerCase() ?? "";
+    return VIDEO_PAGE_EXT.has(ext);
+  }, [pageData?.name]);
   /** M7-C2：本次套用的阅读器档案名（null = 没套，不显示）。 */
   const [profileLabel, setProfileLabel] = useState<string | null>(null);
   /** 档案只在每本第一次进时套一次，用 ref 记住已经套过哪本。 */
   const profileAppliedRef = useRef<number | null>(null);
+  /**
+   * 1.4.1：滚轮攒里程时的虚影提示。
+   * progress 0~1 是攒到阈值的比例，direction 决定往上还是往下画。
+   */
+  const [wheelHint, setWheelHint] = useState<{
+    progress: number;
+    direction: -1 | 0 | 1;
+  } | null>(null);
   /** 幻灯播放：不看动图帧数，定时翻页。Ctrl+1~9 设每页秒数，Ctrl+0 关闭。 */
   const [slideshow, setSlideshow] = useState(false);
   const [slideSeconds, setSlideSeconds] = useState(3);
@@ -1535,9 +1583,14 @@ const archiveEpochRef = useRef(0);
     const stage = stageRef.current;
     if (!stage) return;
 
-    let accumulated = 0;
-    let lastWheelAt = 0;
-    let lastFlipAt = 0;
+    /**
+     * 1.4.1：滚轮翻页改成「攒里程」。
+     *
+     * 老逻辑是「时间窗 200ms + 固定 40 阈值」，一滚就翻，管理员说容易误触。
+     * 现在用 WheelAccumulator：方向一致才累加，攒够阈值才翻一次，
+     * 阈值图/影分开配（视频更重），攒的过程中给虚影提示。
+     */
+    const wheelAcc = new WheelAccumulator();
 
     const handleWheel = (event: WheelEvent) => {
       if (event.ctrlKey || event.metaKey) {
@@ -1587,19 +1640,28 @@ const archiveEpochRef = useRef(0);
 
       event.preventDefault();
 
-      const now = performance.now();
-      if (now - lastWheelAt > 200) accumulated = 0;
-      lastWheelAt = now;
-      if (now - lastFlipAt < 480) {
-        accumulated = 0;
+      // 1.4.1：滚轮动作可另绑音量（默认翻页）。
+      if (readWheelAction() === "volume") {
+        setWheelHint(null);
         return;
       }
-      accumulated += delta;
-      if (Math.abs(accumulated) < 40) return;
 
-      const direction = accumulated > 0 ? 1 : -1;
-      accumulated = 0;
-      lastFlipAt = now;
+      const now = performance.now();
+      const threshold = isVideoPage ? readVideoThreshold() : readImageThreshold();
+      const direction = wheelAcc.push(delta, threshold, now);
+
+      // 虚影提示：攒行程时实时跟进，翻页或归零时收起。
+      if (direction === 0) {
+        const progress = wheelAcc.progress(threshold);
+        setWheelHint(
+          progress > 0.02
+            ? { progress, direction: wheelAcc.direction() }
+            : null,
+        );
+        return;
+      }
+
+      setWheelHint(null);
       pausePlayback();
       if (direction > 0) goNext();
       else goPrev();
@@ -1607,7 +1669,7 @@ const archiveEpochRef = useRef(0);
 
     stage.addEventListener("wheel", handleWheel, { passive: false });
     return () => stage.removeEventListener("wheel", handleWheel);
-  }, [goNext, goPrev, zoomIn, zoomOut, pausePlayback]);
+  }, [goNext, goPrev, zoomIn, zoomOut, pausePlayback, isVideoPage]);
 
   const commitPageInput = useCallback(() => {
     const count = info?.pageCount ?? 0;
@@ -2391,6 +2453,23 @@ const archiveEpochRef = useRef(0);
           onClick={handleStageClick}
           onDoubleClick={handleStageDoubleClick}
         >
+          {/*
+            1.4.1：滚轮攒里程的虚影提示。
+            一条贴在画面边缘的细条，长度 = 攒到阈值的比例，
+            方向跟着滚轮走（往下滚从顶部往下长，往上滚从底部往上长）。
+            攒够就翻页并收起，所以它只在「快翻还没翻」时出现。
+          */}
+          {wheelHint && (
+            <div
+              className={`reader-wheel-hint is-${wheelHint.direction > 0 ? "down" : "up"}`}
+              aria-hidden="true"
+            >
+              <span
+                className="reader-wheel-hint-fill"
+                style={{ height: `${Math.round(wheelHint.progress * 100)}%` }}
+              />
+            </div>
+          )}
           {/* 分区边界：两条可拖动的竖线，平时几乎看不见，悬停变亮。 */}
           <div
             className={`reader-zone-handle is-left${zoneDragging === "left" ? " is-dragging" : ""}`}

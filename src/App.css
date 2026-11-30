@@ -328,6 +328,36 @@ svg {
   box-shadow: 0 8px 20px -8px rgba(232, 163, 92, 0.75);
 }
 
+/* 1.4.1（管理员点名）：左上角主按钮 = 双形态开关，切换时整块翻转。
+   每次随机翻 1/3/5/7/9 次（奇数保证最终朝向正确），
+   次数由 JS 写进 --flip-turns，动画只负责转。 */
+.brand-switch {
+  cursor: pointer;
+  border: none;
+  padding: 0;
+  transition: box-shadow 0.18s ease;
+}
+.brand-switch:hover {
+  box-shadow: 0 10px 24px -8px rgba(232, 163, 92, 0.9);
+}
+.brand-switch.is-video {
+  background: linear-gradient(140deg, #4a8fd6, #2b5f9e);
+  color: #eaf3ff;
+  box-shadow: 0 8px 20px -8px rgba(74, 143, 214, 0.75);
+}
+@keyframes hx-brand-flip {
+  from { transform: rotateY(0deg); }
+  to { transform: rotateY(calc(var(--flip-turns, 1) * 360deg)); }
+}
+.brand-switch.is-flipping {
+  animation: hx-brand-flip 0.62s cubic-bezier(0.4, 0.05, 0.2, 1);
+  transform-style: preserve-3d;
+  backface-visibility: visible;
+}
+@media (prefers-reduced-motion: reduce) {
+  .brand-switch.is-flipping { animation: none; }
+}
+
 .brand-mark-large {
   width: 42px;
   height: 42px;
@@ -568,6 +598,14 @@ body.is-splitting {
 
 .sidebar.is-collapsed .sidebar-collapse { margin-left: 0; }
 .sidebar.is-collapsed .nav-item { justify-content: center; padding: 9px 0; }
+/* 1.4.1：收窄时收藏夹列表必须保持可见（只留图标），否则「折叠」按钮点了没反应
+   —— 以前 .is-collapsed 把整个列表 display:none，用户以为按钮坏了。 */
+.sidebar.is-collapsed .nav-collection-list {
+  display: flex;
+  max-height: none;
+  overflow: visible;
+  opacity: 1;
+}
 .sidebar.is-collapsed .nav-row { display: block; }
 /* 按钮里的文字是裸文本节点，用 font-size:0 收掉，图标有显式尺寸不受影响 */
 .sidebar.is-collapsed .sidebar-actions .btn {
@@ -794,6 +832,14 @@ body.is-splitting {
   font-size: 10.5px;
   color: var(--faint);
   letter-spacing: 0.03em;
+  /* 1.4.1（管理员点名）：版本号固定在侧栏最底部，不随内容多少上下位移。
+     margin-top:auto 把它顶到底，侧栏内容再长也不会把它推走。 */
+  margin-top: auto;
+  flex: 0 0 auto;
+  min-height: 22px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .footer-dot {
@@ -4567,6 +4613,61 @@ body.is-splitting {
   white-space: nowrap;
 }
 
+/* 1.4.1：滚轮里程条（设置 → 阅读）。 */
+.wheel-slider-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 12px 0 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.02);
+}
+.wheel-slider-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.wheel-slider-head strong {
+  font-size: 13px;
+  color: var(--accent-strong);
+  font-variant-numeric: tabular-nums;
+}
+.wheel-slider-row input[type="range"] {
+  width: 100%;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.wheel-slider-scale {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10.5px;
+  color: var(--faint);
+}
+.wheel-slider-row select {
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+/* 1.4.1：影匣导航的空态提示（影匣库没连上时）。 */
+.nav-empty-hint {
+  margin: 4px 10px;
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: var(--faint);
+}
+.sidebar.is-collapsed .nav-empty-hint,
+.sidebar.is-compact .nav-empty-hint {
+  display: none;
+}
+
 /* M7-C2：本次套用的阅读档案名。低调一条，不抢页码的注意力。 */
 .reader-profile-chip {
   font-size: 11px;
@@ -4578,6 +4679,35 @@ body.is-splitting {
   max-width: 22vw;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* 1.4.1：滚轮攒里程的虚影提示。
+   贴在画面右侧一条细带，长度 = 攒到阈值的比例。
+   往下滚从顶部往下长，往上滚从底部往上长——方向一眼可辨。 */
+.reader-wheel-hint {
+  position: absolute;
+  top: 12%;
+  bottom: 12%;
+  right: 10px;
+  width: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  pointer-events: none;
+  z-index: 6;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.reader-wheel-hint.is-up {
+  flex-direction: column-reverse;
+}
+.reader-wheel-hint-fill {
+  display: block;
+  width: 100%;
+  background: var(--accent);
+  border-radius: 999px;
+  transition: height 0.08s linear;
+  box-shadow: 0 0 8px rgba(232, 163, 92, 0.6);
 }
 
 .reader-page-name {

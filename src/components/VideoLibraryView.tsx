@@ -64,10 +64,21 @@ function coverSrc(item: VideoItem): string {
 export default function VideoLibraryView({
   active,
   initialCollection = 0,
+  collection: collectionProp,
+  onCollectionChange,
+  refreshToken = 0,
 }: {
   active: boolean;
   /** 1.3.6 M7-B3：从库概览带进来的影匣收藏夹 id（0 = 全部）。 */
   initialCollection?: number;
+  /**
+   * 1.4.1：受控收藏夹筛选。侧栏（影匣形态的独立导航）点哪个收藏夹，
+   * 这里就跟着筛哪个——以前筛选只能在下拉里点，侧栏点了没反应。
+   */
+  collection?: number;
+  onCollectionChange?: (id: number) => void;
+  /** 1.4.1：侧栏「刷新」按钮递增这个值，触发重新拉取。 */
+  refreshToken?: number;
 }) {
   const [items, setItems] = useState<VideoItem[]>([]);
   const [total, setTotal] = useState(0);
@@ -76,8 +87,13 @@ export default function VideoLibraryView({
   const [withThumb, setWithThumb] = useState(0);
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState("added");
-  /** 1.3.6 M7-B3：按影匣收藏夹筛选（0 = 全部）。 */
-  const [collection, setCollection] = useState(initialCollection);
+  /** 1.3.6 M7-B3：按影匣收藏夹筛选（0 = 全部）。1.4.1 起可由侧栏受控。 */
+  const [collectionState, setCollectionState] = useState(initialCollection);
+  const collection = collectionProp ?? collectionState;
+  const setCollection = (id: number) => {
+    setCollectionState(id);
+    onCollectionChange?.(id);
+  };
   const [collections, setCollections] = useState<
     { id: number; name: string; group: string; count: number }[]
   >([]);
@@ -152,7 +168,7 @@ export default function VideoLibraryView({
     }
     void load(1, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, sort, collection]);
+  }, [active, sort, collection, refreshToken]);
 
   const runSearch = () => {
     setFirstLoad(true);
