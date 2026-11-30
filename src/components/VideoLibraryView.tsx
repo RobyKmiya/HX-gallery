@@ -1,14 +1,19 @@
 /**
- * 1.3.3 M7-B：影匣视频库（同源只读）。
+ * 1.4.0：影匣视频库（同源只读）——影匣形态的主视图。
  *
- * 铁律：视频仍在影匣库原位（F:\...\Supervideo），这里只读同一份 vault.db，
- * 不复制、不转码、不另建库。条目信息管理继续由影匣负责；画匣只负责
- * 「下过的视频在哪、是什么、带什么 tag」一眼看清。
+ * 铁律不变：视频仍在影匣库原位（F:\...\Supervideo），这里只读同一份 vault.db，
+ * 不复制、不转码、不另建库。条目信息管理继续由影匣负责。
  *
- * tag 以影匣 tag_text 为准（旧数据 tag 跑进备注时后端兜底解析），备注单独展示。
+ * 1.4.0 三件改造：
+ * 1. **无限滚动**：划到底自动续载，不再点「加载更多」。哨兵进视口下方 800px
+ *    就触发；loading 期间拆掉观察器防重入，载完重挂；列表不满一屏会连发补齐。
+ * 2. **中间帧封面**：后端抽视频中间帧存到 C 盘缓存，这里用 vcover:// 读。
+ *    外接盘休眠时已缓存的封面照样秒开——这正是「本地懒加载加快启动」。
+ * 3. **等待窗口与重试**：外接盘没醒时后端会退避重试 5 次（约 3.7 秒），
+ *    这期间显示「正在唤醒外接盘」的等待动画，绝不白屏；失败给重试按钮。
  */
-import { useEffect, useMemo, useState } from "react";
-import { api, vhumbUrl } from "../api";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { api, vcoverUrl, vhumbUrl } from "../api";
 import { notifyModalClose, notifyModalOpen } from "../modalBus";
 import ContextMenu, { SEP, item as menuItem } from "./ContextMenu";
 
@@ -27,6 +32,8 @@ interface VideoItem {
   note: string;
   tags: string[];
   thumb: string;
+  /** 1.4.0：中间帧封面（本地缓存路径）。空 = 抽不出来，退回 thumb 或占位。 */
+  cover: string;
   added_at: number;
 }
 
@@ -45,6 +52,13 @@ function humanDuration(seconds: number): string {
   return h > 0
     ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`
     : `${m}:${String(s).padStart(2, "0")}`;
+}
+
+/** 卡片封面：优先中间帧，其次影匣接触表，都没有就首字母占位。 */
+function coverSrc(item: VideoItem): string {
+  if (item.cover) return vcoverUrl(item.cover);
+  if (item.thumb) return vhumbUrl(item.thumb);
+  return "";
 }
 
 export default function VideoLibraryView({
@@ -71,32 +85,48 @@ export default function VideoLibraryView({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [ctx, setCtx] = useState<{ x: number; y: number; item: VideoItem } | null>(null);
+  /** 1.4.0：首次加载（含外接盘唤醒）与「加载更多」分开显示，文案不一样。 */
+  const [firstLoad, setFirstLoad] = useState(true);
   const pageSize = 48;
 
-  const load = async (nextPage: number, replace: boolean, overrideSearch?: string) => {
-    setLoading(true);
-    setError("");
-    try {
-      const data = await api.videoLibraryPage({
-        search: overrideSearch ?? search,
-        sort,
-        collection,
-        page: nextPage,
-        pageSize,
-      });
-      setTotal(data.total);
-      setRoot(data.root);
-      setTagged(data.tagged);
-      setWithThumb(data.with_thumb);
-      setItems((prev) => (replace ? data.items : [...prev, ...data.items]));
-      setPage(nextPage);
-    } catch (e) {
-      setError(String(e));
-      if (replace) setItems([]);
-    } finally {
-      setLoading(false);
-    }
-  };
+  /** 防重入：哨兵和滚动事件可能同时触发。 */
+  const loadingRef = useRef(false);
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const gridRef = useRef<HTMLDivElement | null>(null);
+  /** 当前查询条件（切条件时重置分页，避免旧结果拼进新结果）。 */
+  const queryKeyRef = useRef("");
+
+  const load = useCallback(
+    async (nextPage: number, replace: boolean, overrideSearch?: string) => {
+      if (loadingRef.current) return;
+      loadingRef.current = true;
+      setLoading(true);
+      setError("");
+      try {
+        const data = await api.videoLibraryPage({
+          search: overrideSearch ?? search,
+          sort,
+          collection,
+          page: nextPage,
+          pageSize,
+        });
+        setTotal(data.total);
+        setRoot(data.root);
+        setTagged(data.tagged);
+        setWithThumb(data.with_thumb);
+        setItems((prev) => (replace ? data.items : [...prev, ...data.items]));
+        setPage(nextPage);
+      } catch (e) {
+        setError(String(e));
+        if (replace) setItems([]);
+      } finally {
+        loadingRef.current = false;
+        setLoading(false);
+        setFirstLoad(false);
+      }
+    },
+    [search, sort, collection],
+  );
 
   useEffect(() => {
     if (!active) return;
@@ -110,65 +140,107 @@ export default function VideoLibraryView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active]);
 
+  // 切搜索/排序/收藏夹 → 重置分页重新拉第一页。
   useEffect(() => {
     if (!active) return;
+    const key = `${sort}|${collection}`;
+    if (queryKeyRef.current !== key) {
+      queryKeyRef.current = key;
+      setFirstLoad(true);
+      setItems([]);
+      setPage(1);
+    }
     void load(1, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, sort, collection]);
 
-  const runSearch = () => void load(1, true);
+  const runSearch = () => {
+    setFirstLoad(true);
+    setItems([]);
+    setPage(1);
+    void load(1, true);
+  };
+
+  /**
+   * 1.4.0 无限滚动：哨兵进视口下方 800px 就续载。
+   *
+   * 三条防呆（影匣 0.1.13 踩过的坑）：
+   * - loading 期间拆掉观察器，避免一次滚动连发好几页；
+   * - 载完重挂，且列表不满一屏时会立刻再次触发，自动补齐；
+   * - 已经到底（items.length >= total）就不再挂。
+   */
+  useEffect(() => {
+    if (!active) return;
+    const sentinel = sentinelRef.current;
+    if (!sentinel) return;
+    if (items.length >= total || total === 0) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+        if (loadingRef.current) return;
+        observer.disconnect();
+        void load(page + 1, false);
+      },
+      { rootMargin: "0px 0px 800px 0px" },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [active, items.length, total, page, load]);
 
   const play = (item: VideoItem) => void api.videoOpen(item.path).catch((e) => setError(String(e)));
   const reveal = (item: VideoItem) => void api.videoReveal(item.path).catch(() => {});
 
   const cards = useMemo(
     () =>
-      items.map((item) => (
-        <div
-          className="vl-card"
-          key={item.id}
-          onDoubleClick={() => play(item)}
-          onContextMenu={(event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            setCtx({ x: event.clientX, y: event.clientY, item });
-          }}
-          title={`${item.name}\n双击播放 · 右键更多`}
-        >
-          <div className="vl-thumb">
-            {item.thumb ? (
-              <img src={vhumbUrl(item.thumb)} alt="" loading="lazy" />
-            ) : (
-              <div className="vl-thumb-fallback">
-                <span>{item.name.slice(0, 1).toUpperCase()}</span>
-              </div>
-            )}
-            <span className="vl-duration">{humanDuration(item.duration)}</span>
-            {item.completed ? <span className="vl-badge is-done">已看完</span> : null}
-            {item.favorite ? <span className="vl-badge is-fav">★</span> : null}
+      items.map((item) => {
+        const src = coverSrc(item);
+        return (
+          <div
+            className="vl-card"
+            key={item.id}
+            onDoubleClick={() => play(item)}
+            onContextMenu={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              setCtx({ x: event.clientX, y: event.clientY, item });
+            }}
+            title={`${item.name}\n双击播放 · 右键更多`}
+          >
+            <div className="vl-thumb">
+              {src ? (
+                <img src={src} alt="" loading="lazy" />
+              ) : (
+                <div className="vl-thumb-fallback">
+                  <span>{item.name.slice(0, 1).toUpperCase()}</span>
+                </div>
+              )}
+              <span className="vl-duration">{humanDuration(item.duration)}</span>
+              {item.completed ? <span className="vl-badge is-done">已看完</span> : null}
+              {item.favorite ? <span className="vl-badge is-fav">★</span> : null}
+            </div>
+            <div className="vl-meta">
+              <strong className="vl-name">{item.name}</strong>
+              <span className="vl-sub">
+                {item.width > 0 ? `${item.width}×${item.height}` : "分辨率未知"} · {humanBytes(item.bytes)}
+                {item.rating > 0 ? ` · 评分 ${item.rating}` : ""}
+              </span>
+              {item.tags.length > 0 ? (
+                <div className="vl-tags">
+                  {item.tags.slice(0, 7).map((tag) => (
+                    <span className="vl-tag" key={tag}>
+                      {tag}
+                    </span>
+                  ))}
+                  {item.tags.length > 7 ? <span className="vl-tag">+{item.tags.length - 7}</span> : null}
+                </div>
+              ) : (
+                <span className="vl-sub is-dim">没有 tag</span>
+              )}
+              {item.note ? <span className="vl-note">{item.note}</span> : null}
+            </div>
           </div>
-          <div className="vl-meta">
-            <strong className="vl-name">{item.name}</strong>
-            <span className="vl-sub">
-              {item.width > 0 ? `${item.width}×${item.height}` : "分辨率未知"} · {humanBytes(item.bytes)}
-              {item.rating > 0 ? ` · 评分 ${item.rating}` : ""}
-            </span>
-            {item.tags.length > 0 ? (
-              <div className="vl-tags">
-                {item.tags.slice(0, 7).map((tag) => (
-                  <span className="vl-tag" key={tag}>
-                    {tag}
-                  </span>
-                ))}
-                {item.tags.length > 7 ? <span className="vl-tag">+{item.tags.length - 7}</span> : null}
-              </div>
-            ) : (
-              <span className="vl-sub is-dim">没有 tag</span>
-            )}
-            {item.note ? <span className="vl-note">{item.note}</span> : null}
-          </div>
-        </div>
-      )),
+        );
+      }),
     [items],
   );
 
@@ -216,7 +288,35 @@ export default function VideoLibraryView({
         </div>
       </header>
 
-      {error ? <p className="vl-error">{error}</p> : null}
+      {/* 1.4.0：外接盘唤醒等待窗口。绝不白屏——先给动画和说明，再给重试。 */}
+      {firstLoad && loading ? (
+        <div className="vl-wait">
+          <div className="vl-wait-ring" aria-hidden="true" />
+          <p className="vl-wait-title">正在读取影匣库…</p>
+          <p className="vl-sub">
+            视频库在外接盘上，机械盘休眠时唤醒要几秒。已经在自动重试，不用管它。
+          </p>
+        </div>
+      ) : null}
+
+      {error ? (
+        <div className="vl-error-box">
+          <p className="vl-error">{error}</p>
+          <button
+            type="button"
+            className="btn btn-primary btn-compact"
+            onClick={() => {
+              setFirstLoad(true);
+              setItems([]);
+              setPage(1);
+              void load(1, true);
+            }}
+          >
+            重试
+          </button>
+        </div>
+      ) : null}
+
       {!loading && !error && items.length === 0 ? (
         <div className="vl-empty">
           <p>没有查到视频。</p>
@@ -224,14 +324,22 @@ export default function VideoLibraryView({
         </div>
       ) : null}
 
-      <div className="vl-grid">{cards}</div>
+      <div className="vl-grid" ref={gridRef}>
+        {cards}
+      </div>
 
+      {/* 无限滚动哨兵：进视口下方 800px 自动续载，不再需要「加载更多」按钮。 */}
       {items.length < total ? (
-        <div className="vl-more">
-          <button type="button" className="btn" disabled={loading} onClick={() => void load(page + 1, false)}>
-            {loading ? "加载中…" : `加载更多（${items.length}/${total}）`}
-          </button>
+        <div className="vl-sentinel" ref={sentinelRef}>
+          {loading ? (
+            <>
+              <span className="vl-dot" aria-hidden="true" />
+              <span className="vl-sub">正在加载…（{items.length}/{total}）</span>
+            </>
+          ) : null}
         </div>
+      ) : items.length > 0 ? (
+        <p className="vl-end">已经到底了 · 共 {total} 个</p>
       ) : null}
 
       {ctx ? (
@@ -257,6 +365,9 @@ export default function VideoLibraryView({
               () => {
                 const tag = ctx.item.tags[0] ?? "";
                 setSearch(tag);
+                setFirstLoad(true);
+                setItems([]);
+                setPage(1);
                 void load(1, true, tag);
               },
               { disabled: ctx.item.tags.length === 0 },

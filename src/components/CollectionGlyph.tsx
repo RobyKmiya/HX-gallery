@@ -33,12 +33,24 @@ export default function CollectionGlyph({
   color,
   size = 16,
 }: CollectionGlyphProps) {
+  /**
+   * 1.4.0（管理员点名）：收藏夹封面改成**空心爱心 + 主题色粗描边**。
+   *
+   * 以前是实心填充，收窄成图标条时一整块色块糊在一起，看不出是爱心。
+   * 现在统一走 stroke：描边用主题色（--accent），填充透明，
+   * 描边宽度 2.2 让它在 18px 下依然清楚。
+   * 用户自定义的 color 仍然生效——描边优先用它，没配才退回主题色。
+   */
+  const stroke = color || "var(--accent)";
   const common = {
     width: size,
     height: size,
     viewBox: "0 0 24 24",
-    fill: color,
-    stroke: "none",
+    fill: "none",
+    stroke,
+    strokeWidth: 2.2,
+    strokeLinecap: "round" as const,
+    strokeLinejoin: "round" as const,
     "aria-hidden": true as const,
   };
   switch (icon) {

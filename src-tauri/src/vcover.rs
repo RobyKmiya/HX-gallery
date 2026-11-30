@@ -1,0 +1,236 @@
+//! 1.4.0：影匣视频封面（中间帧）与本地缓存。
+//!
+//! 影匣那边已经有成熟做法（`D:\VideoVault\src-tauri\src\media.rs`）：
+//! `ffmpeg -ss <中间时刻> -i <视频> -frames:v 1 -vf scale=480:-2` 抽一帧当封面。
+//! 这里只搬「抽中间帧」这一件事，不搬接触表（那是影匣的预览形态，画匣不需要）。
+//!
+//! 三条纪律：
+//! 1. **只读源视频**：绝不写影匣库、绝不改源文件，产物只落在画匣自己的缓存目录。
+//! 2. **缓存优先**：同一视频同一 mtime 只抽一次；抽过就复用，外接盘休眠也不影响已缓存的封面。
+//! 3. **失败不阻塞**：没有 ffmpeg、视频损坏、盘没醒——一律返回空字符串，
+//!    前端退回「首字母占位」，绝不让封面失败拖垮整个网格。
+//!
+//! 缓存落在 `%LOCALAPPDATA%\com.archivegallery.desktop\vcache\<id>-<mtime>.jpg`，
+//! 在 C 盘 SSD 上——这正是「本地懒加载加快启动」的落点：外接盘只负责源视频，
+//! 封面读的是本地盘。
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use tauri::{AppHandle, Manager};
+
+static TOOL_PATHS: std::sync::OnceLock<Mutex<(Option<PathBuf>, Option<PathBuf>)>> =
+    std::sync::OnceLock::new();
+
+fn tool_paths() -> &'static Mutex<(Option<PathBuf>, Option<PathBuf>)> {
+    TOOL_PATHS.get_or_init(|| Mutex::new((None, None)))
+}
+
+/// 由设置页驱动：每次启动 / 保存设置时同步一次。
+pub fn set_tool_paths(ffmpeg: Option<&str>, ffprobe: Option<&str>) {
+    let pick = |s: Option<&str>| s.map(PathBuf::from).filter(|p| p.is_file());
+    let Ok(mut paths) = tool_paths().lock() else {
+        return;
+    };
+    paths.0 = pick(ffmpeg);
+    paths.1 = pick(ffprobe);
+}
+
+fn configured_tool(exe: &str) -> Option<PathBuf> {
+    let paths = tool_paths().lock().ok()?;
+    let slot = if exe == "ffmpeg" { &paths.0 } else { &paths.1 };
+    slot.clone()
+}
+
+fn which(exe: &str) -> Option<PathBuf> {
+    let paths = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&paths) {
+        for name in [exe.to_string(), format!("{exe}.exe")] {
+            let p = dir.join(name);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
+/// 依次尝试：设置页指定 → 环境变量 → PATH → 本机已知目录。
+/// 影匣装在这台机器上时，`D:\MESAVAGE\Tools\ffmpeg` 通常已经有现成的。
+pub fn find_tool(exe: &str) -> Option<PathBuf> {
+    if let Some(p) = configured_tool(exe) {
+        return Some(p);
+    }
+    let env_key = if exe == "ffmpeg" {
+        "ARCHIVE_GALLERY_FFMPEG"
+    } else {
+        "ARCHIVE_GALLERY_FFPROBE"
+    };
+    if let Some(p) = std::env::var_os(env_key) {
+        let p = PathBuf::from(p);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    if let Some(p) = which(exe) {
+        return Some(p);
+    }
+    for base in [
+        r"D:\MESAVAGE\Tools\ffmpeg",
+        r"C:\ffmpeg\bin",
+        r"C:\Program Files\ffmpeg\bin",
+    ] {
+        for name in [exe.to_string(), format!("{exe}.exe")] {
+            let p = PathBuf::from(base).join(name);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
+/// 封面缓存目录（C 盘 SSD，与源视频所在的外接盘解耦）。
+pub fn cache_dir(app: &AppHandle) -> Option<PathBuf> {
+    let dir = app.path().app_cache_dir().ok()?.join("vcache");
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir)
+}
+
+/// 缓存文件名：`<video_id>-<mtime>.jpg`。
+///
+/// 带上 mtime 是为了「视频被替换/重新编码后封面自动失效」——不用额外维护
+/// 失效表，文件名本身就是版本号。
+fn cache_file(dir: &Path, video_id: i64, mtime: i64) -> PathBuf {
+    dir.join(format!("{video_id}-{mtime}.jpg"))
+}
+
+/// 拉子进程但不弹黑框。
+///
+/// 本程序是 GUI 子系统进程，不带 `CREATE_NO_WINDOW` 时每次抽帧都会闪一个
+/// 控制台窗口（release.rs / browser.rs 里踩过同一个坑）。
+fn quiet_command(exe: &Path) -> std::process::Command {
+    let mut command = std::process::Command::new(exe);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}
+
+/// 抽中间帧当封面。已有缓存直接返回路径，不碰源文件。
+///
+/// `duration_sec` 来自库里的元数据；为 0 时退回 45 秒（与影匣同口径）。
+pub fn ensure_cover(
+    app: &AppHandle,
+    video_id: i64,
+    source: &Path,
+    mtime: i64,
+    duration_sec: f64,
+) -> Option<PathBuf> {
+    let dir = cache_dir(app)?;
+    let out = cache_file(&dir, video_id, mtime);
+    if out.is_file() {
+        return Some(out);
+    }
+    let ffmpeg = find_tool("ffmpeg")?;
+    if !source.is_file() {
+        return None;
+    }
+    let duration = if duration_sec > 0.0 { duration_sec } else { 45.0 };
+    // 取中间：太靠头常常是黑场/台标，太靠尾可能是演职员表。
+    let at = (duration * 0.5).max(0.5);
+    let ss = format!("{at:.3}");
+    let status = quiet_command(&ffmpeg)
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-ss",
+            &ss,
+            "-i",
+            &source.to_string_lossy(),
+            "-frames:v",
+            "1",
+            // 480 宽足够卡片用，避免 4K 原帧一张几 MB。
+            "-vf",
+            "scale=480:-2:flags=bicubic",
+            "-q:v",
+            "3",
+            &out.to_string_lossy(),
+        ])
+        .status()
+        .ok()?;
+    if status.success() && out.is_file() {
+        Some(out)
+    } else {
+        // 抽帧失败（视频损坏/格式不支持）：清掉半成品，别留个 0 字节文件骗缓存。
+        let _ = std::fs::remove_file(&out);
+        None
+    }
+}
+
+/// 清掉某个视频的所有缓存封面（视频被删/被替换时用）。
+pub fn drop_covers(app: &AppHandle, video_id: i64) {
+    let Some(dir) = cache_dir(app) else { return };
+    let prefix = format!("{video_id}-");
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with(&prefix) {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+}
+
+/// 封面协议：`http://vcover.localhost/<文件名>`。
+///
+/// 只允许读缓存目录里的图片，防止被当成任意文件读取通道。
+/// 缓存目录在 C 盘 SSD，所以外接盘休眠时已缓存的封面照样秒开。
+pub fn serve_cover(
+    app: &AppHandle,
+    request: tauri::http::Request<Vec<u8>>,
+) -> tauri::http::Response<Vec<u8>> {
+    use tauri::http::StatusCode;
+    let not_found = |code: StatusCode, message: &str| {
+        tauri::http::Response::builder()
+            .status(code)
+            .header("Content-Type", "text/plain; charset=utf-8")
+            .body(message.as_bytes().to_vec())
+            .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
+    };
+    let Some(dir) = cache_dir(app) else {
+        return not_found(StatusCode::NOT_FOUND, "封面缓存目录不可用");
+    };
+    let name = request.uri().path().trim_start_matches('/');
+    // 只认「数字-数字.jpg」这一种形状，天然挡住路径穿越。
+    let stem = name.strip_suffix(".jpg").unwrap_or("");
+    let valid = !stem.is_empty()
+        && stem
+            .split_once('-')
+            .map(|(a, b)| {
+                !a.is_empty()
+                    && !b.is_empty()
+                    && a.chars().all(|c| c.is_ascii_digit())
+                    && b.chars().all(|c| c.is_ascii_digit())
+            })
+            .unwrap_or(false);
+    if !valid {
+        return not_found(StatusCode::FORBIDDEN, "封面路径不允许");
+    }
+    let target = dir.join(format!("{stem}.jpg"));
+    let bytes = match std::fs::read(&target) {
+        Ok(bytes) => bytes,
+        Err(_) => return not_found(StatusCode::NOT_FOUND, "封面不存在"),
+    };
+    tauri::http::Response::builder()
+        .status(StatusCode::OK)
+        .header("Content-Type", "image/jpeg")
+        .header("Cache-Control", "max-age=31536000, immutable")
+        .body(bytes)
+        .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
+}

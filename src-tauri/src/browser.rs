@@ -2453,12 +2453,20 @@ fn attach_tab_hooks(
                                     // 导入是阻塞的磁盘/数据库操作，别卡住 webview 线程。
                                     std::thread::spawn(move || {
                                         let meta = take_download_meta(&cached);
+                                        // 1.4.0：浏览器下载这条路也带上来源。
+                                        // 以前这里传 None，同一本从「加入下载」进来有源、
+                                        // 从网页直接下载就没有，详情页点不回原页。
+                                        let source = if meta.url.trim().is_empty() {
+                                            None
+                                        } else {
+                                            Some(meta.url.as_str())
+                                        };
                                         let outcome = crate::d2::import_downloaded_meta(
                                             &app_import,
                                             cached.clone(),
                                             &meta.title,
                                             &meta.tags,
-                                            None,
+                                            source,
                                         );
                                         match outcome {
                                             Ok(message) => {
@@ -2575,11 +2583,16 @@ struct PageMeta {
     title: String,
     #[serde(default)]
     tags: HashMap<String, Vec<String>>,
+    /// 作品页地址（1.4.0）。浏览器下载这条路以前只带标题和标签，
+    /// 来源链接是空的——同一本从「加入下载」进来有源、从网页直接下载就没有，
+    /// 详情页点不回原页。这里把 location.href 一起带出来，两条路对齐。
+    #[serde(default)]
+    url: String,
 }
 
 impl PageMeta {
     fn is_empty(&self) -> bool {
-        self.title.trim().is_empty() && self.tags.is_empty()
+        self.title.trim().is_empty() && self.tags.is_empty() && self.url.trim().is_empty()
     }
 }
 
@@ -2683,10 +2696,11 @@ fn read_page_meta(webview: &Webview) -> Option<PageMeta> {
         webview,
         "JSON.stringify((function(){ \
            try { \
+             var href = location.href || ''; \
              if (typeof window.__d2Meta === 'function') { var m = window.__d2Meta(); \
-               if (m && (m.title || (m.tags && Object.keys(m.tags).length))) return m; } \
-             return { title: document.title || '', tags: {} }; \
-           } catch (e) { return { title: '', tags: {}, error: String(e) }; } \
+               if (m && (m.title || (m.tags && Object.keys(m.tags).length))) { m.url = m.url || href; return m; } } \
+             return { title: document.title || '', tags: {}, url: href }; \
+           } catch (e) { return { title: '', tags: {}, url: '', error: String(e) }; } \
          })())",
         Duration::from_secs(3),
     )

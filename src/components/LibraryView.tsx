@@ -65,6 +65,7 @@ import NetGalleryDialog from "./NetGalleryDialog";
 import TagCenter from "./TagCenter";
 import Toast, { type ToastData, type ToastKind } from "./Toast";
 import TrashCenter from "./TrashCenter";
+import VideoLibraryView from "./VideoLibraryView";
 import {AlertIcon,
   BookIcon,
   CheckIcon,
@@ -76,6 +77,7 @@ import {AlertIcon,
   GridIcon,
   HeartIcon,
   ImportIcon,
+  FilmIcon,
   LogoIcon,
   PauseIcon,
   PlayIcon,
@@ -458,6 +460,17 @@ export default function LibraryView({
     [setSidebarCollapsed, sidebarCollapsed],
   );
   const SIDEBAR_RAIL_WIDTH = 62;
+
+  /**
+   * 1.4.0：双形态（画匣 / 影匣）。
+   *
+   * 左上角主按钮点一下切换，再点循环回来。形态存在本机，重启保持。
+   * 画匣形态 = 原来的画廊与传统数据；影匣形态 = 视频预览窗口。
+   * 两种形态共用同一个侧栏骨架，只有导航项名字和主内容区不同——
+   * 管理员要求「视觉元素的位置要一致」。
+   */
+  const [videoMode, setVideoMode] = usePersistentFlag("huaxia.layout.videoMode", false);
+  const toggleMode = useCallback(() => setVideoMode(!videoMode), [setVideoMode, videoMode]);
 
   /** 主界面 SERIES 合集区折叠记忆（管理员：折叠后就不展示合集，反之常显）。 */
   const [seriesCollapsed, setSeriesCollapsed] = usePersistentFlag(
@@ -2498,12 +2511,28 @@ export default function LibraryView({
         }${!sidebarCollapsed && sidebarWidth < 150 ? " is-compact" : ""}`}
       >
         <div className="sidebar-brand">
-          <span className="brand-mark">
-            <LogoIcon />
-          </span>
+          {/*
+            1.4.0：左上角主按钮 = 双形态开关。
+            画匣形态（默认）显示画廊与传统数据；点一下切到影匣形态（视频预览），
+            再点循环回来。图标本身跟着形态换，标题也跟着换——但位置、尺寸、
+            点击热区完全一致，切形态时导航条不跳。
+          */}
+          <button
+            type="button"
+            className={`brand-mark brand-switch${videoMode ? " is-video" : ""}`}
+            onClick={toggleMode}
+            title={
+              videoMode
+                ? "当前：影匣形态（视频预览）· 点一下回到画匣"
+                : "当前：画匣形态（画廊）· 点一下切到影匣"
+            }
+            aria-label={videoMode ? "切回画匣形态" : "切到影匣形态"}
+          >
+            {videoMode ? <FilmIcon /> : <LogoIcon />}
+          </button>
           <div>
-            <strong>画匣</strong>
-            <span>本地画廊</span>
+            <strong>{videoMode ? "影匣" : "画匣"}</strong>
+            <span>{videoMode ? "视频预览" : "本地画廊"}</span>
           </div>
           <button
             type="button"
@@ -2583,6 +2612,17 @@ export default function LibraryView({
           >
             <DownloadIcon />
             <span className="nav-label">链接下载</span>
+          </button>
+
+          {/* 1.4.0：视频库入口。以前只能从新页 ▶ 或库概览进，主页左侧没有门。 */}
+          <button
+            type="button"
+            className="nav-item"
+            onClick={() => onOpenTab?.("video")}
+            title="打开影匣视频库（同源只读，不复制文件）"
+          >
+            <FilmIcon />
+            <span className="nav-label">视频库</span>
           </button>
 
           <button
@@ -2912,6 +2952,8 @@ export default function LibraryView({
       <main
         className="main-panel"
         onClick={(event) => {
+          // 1.4.0：影匣形态下主内容区是视频库，画廊的选区逻辑不参与。
+          if (videoMode) return;
           // M4：点画廊空白区 = 清空选择（对齐资源管理器）。
           // 卡片、按钮、工具条各有自己的点击处理，别在这里把选区清掉。
           if (!selectionMode) return;
@@ -2941,6 +2983,14 @@ export default function LibraryView({
         }}
       >
         {looseView && <LoosePanel variant="page" onNotify={notify} />}
+        {/*
+          1.4.0：影匣形态。主内容区整个换成视频库，画廊的顶栏/网格/详情全部让位。
+          侧栏骨架不动（位置一致），只有导航项名字和主内容区不同。
+        */}
+        {videoMode ? (
+          <VideoLibraryView active={activeKind === "home"} />
+        ) : (
+        <>
         <header className="topbar">
           <div className="topbar-title">
             <p className="eyebrow">
@@ -4061,6 +4111,8 @@ export default function LibraryView({
             </>
           )}
         </div>
+        </>
+        )}
       </main>
 
       {selected && detailDock === "float" && (

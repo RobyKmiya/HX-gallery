@@ -30,6 +30,7 @@ pub mod site_login;
 pub mod translate;
 pub mod userscripts;
 mod dl_intent;
+mod vcover;
 mod videolib;
 
 use std::fs;
@@ -3187,6 +3188,9 @@ pub fn run() {    // 单实例守卫必须在建窗口之前抢：抢不到说�
         })
         .register_uri_scheme_protocol("vhumb", move |context, request| {
             crate::videolib::serve_thumb(context.app_handle(), request)
+        })
+        .register_uri_scheme_protocol("vcover", move |context, request| {
+            crate::vcover::serve_cover(context.app_handle(), request)
         })
         .setup(move |app| {
             // **manage 必须是 setup 闭包的第一件事**。Tauri 2 的窗口创建发生在

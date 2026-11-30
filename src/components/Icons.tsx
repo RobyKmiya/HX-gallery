@@ -23,6 +23,22 @@ export function LogoIcon(props: IconProps) {
   );
 }
 
+/**
+ * 1.4.0：影匣形态的主按钮图标（胶片）。
+ *
+ * 与 LogoIcon 同尺寸同描边，切形态时只有图形变、位置不变——
+ * 管理员要求「视觉元素的位置要一致」。
+ */
+export function FilmIcon(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M7 4v16M17 4v16" />
+      <path d="M3 9h4M3 15h4M17 9h4M17 15h4" />
+    </svg>
+  );
+}
+
 export function ImportIcon(props: IconProps) {
   return (
     <svg {...base} {...props}>

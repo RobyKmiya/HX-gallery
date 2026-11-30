@@ -478,6 +478,8 @@ export const api = {
         note: string;
         tags: string[];
         thumb: string;
+        /** 1.4.0：中间帧封面（本地缓存路径）。空 = 抽不出来。 */
+        cover: string;
         added_at: number;
       }[];
     }>("video_library_page", { query }),
@@ -727,4 +729,15 @@ export function readerPageUrl(
 /** 1.3.3：影匣缩略图协议 URL（只允许 .vault 缓存目录）。 */
 export function vhumbUrl(path: string): string {
   return `http://vhumb.localhost/${encodeURIComponent(path)}`;
+}
+
+/**
+ * 1.4.0：中间帧封面协议 URL。
+ *
+ * 后端返回的是本地缓存绝对路径（C 盘 SSD），这里只取文件名——
+ * 协议只认「数字-数字.jpg」，路径穿越天然被挡。
+ */
+export function vcoverUrl(path: string): string {
+  const name = path.split(/[\\/]/).pop() ?? "";
+  return `http://vcover.localhost/${encodeURIComponent(name)}`;
 }

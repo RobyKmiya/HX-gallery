@@ -29,6 +29,8 @@ pub struct VideoItem {
     pub note: String,
     pub tags: Vec<String>,
     pub thumb: String,
+    /// 1.4.0：中间帧封面（本地缓存路径）。空 = 还没抽/抽不出来，前端退回占位。
+    pub cover: String,
     pub added_at: i64,
 }
 
@@ -95,8 +97,8 @@ pub fn video_collections() -> VideoCollections {    let root = match library_roo
         error: String::new(),
         items: Vec::new(),
     };
-    let Ok((conn, _)) = open_db() else {
-        out.error = "只读打开影匣库失败（外接盘可能已断开）".to_string();
+    let Ok((conn, _)) = open_db_with_retry() else {
+        out.error = "只读打开影匣库失败（外接盘可能已断开，已重试 5 次）".to_string();
         return out;
     };
     let sql = "SELECT c.id, c.name, c.group_name, c.kind,
@@ -148,6 +150,31 @@ fn db_path(root: &Path) -> PathBuf {
     root.join(".vault").join("vault.db")
 }
 
+/// 1.4.0：外接盘（F: 机械盘）会休眠，第一次 open 可能直接失败。
+///
+/// 以前一次失败就把「只读打开影匣库失败」甩给用户，界面白屏一片。
+/// 现在按 0/200/500/1000/2000ms 退避重试 5 次，总共约 3.7 秒——
+/// 足够机械盘转起来，又不至于让界面等太久（等太久同样像卡死）。
+fn open_db_with_retry() -> Result<(Connection, PathBuf), String> {
+    const BACKOFF_MS: [u64; 5] = [0, 200, 500, 1000, 2000];
+    let mut last = String::new();
+    for (attempt, delay) in BACKOFF_MS.iter().enumerate() {
+        if *delay > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(*delay));
+        }
+        match open_db() {
+            Ok(opened) => return Ok(opened),
+            Err(error) => {
+                last = error;
+                if attempt + 1 < BACKOFF_MS.len() {
+                    eprintln!("影匣库打开失败，重试 {}/{}：{last}", attempt + 1, BACKOFF_MS.len());
+                }
+            }
+        }
+    }
+    Err(format!("{last}（已重试 5 次；外接盘可能仍在休眠，稍后再试）"))
+}
+
 fn open_db() -> Result<(Connection, PathBuf), String> {
     let root = library_root()?;
     let path = db_path(&root);
@@ -156,6 +183,8 @@ fn open_db() -> Result<(Connection, PathBuf), String> {
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
     .map_err(|error| format!("只读打开影匣库失败：{error}"))?;
+    // 机械盘上读一页可能要几十毫秒，给足超时；只读连接不会写锁。
+    let _ = conn.busy_timeout(std::time::Duration::from_secs(5));
     Ok((conn, root))
 }
 
@@ -225,8 +254,8 @@ fn clean_note(note: &str) -> String {
 }
 
 #[tauri::command]
-pub fn video_library_page(query: VideoQuery) -> Result<VideoPage, String> {
-    let (conn, root) = open_db()?;
+pub fn video_library_page(app: AppHandle, query: VideoQuery) -> Result<VideoPage, String> {
+    let (conn, root) = open_db_with_retry()?;
     let page_size = query.page_size.clamp(12, 120);
     let page = query.page.max(1);
     let offset = (page - 1) * page_size;
@@ -290,7 +319,7 @@ pub fn video_library_page(query: VideoQuery) -> Result<VideoPage, String> {
         "SELECT v.id, v.path, v.file_name, v.duration_sec, v.width, v.height, v.size_bytes, \
          v.rating, v.progress_sec, v.completed, v.favorite, v.note, v.tag_text, v.added_at, \
          (SELECT c.path FROM video_covers c WHERE c.video_id = v.id LIMIT 1) AS cover, \
-         v.contact_sheet \
+         v.contact_sheet, v.mtime \
          FROM videos v{where_sql} ORDER BY {order} LIMIT {page_size} OFFSET {offset}"
     );
     let mut statement = conn
@@ -302,11 +331,27 @@ pub fn video_library_page(query: VideoQuery) -> Result<VideoPage, String> {
             let tag_text: String = row.get(12)?;
             let cover: Option<String> = row.get(14)?;
             let contact: String = row.get(15)?;
+            let mtime: i64 = row.get(16)?;
+            let id: i64 = row.get(0)?;
+            let path: String = row.get(1)?;
+            let duration: f64 = row.get(3)?;
+            // 1.4.0：中间帧封面。缓存命中直接返回；没命中才去抽一帧。
+            // 抽帧失败（没 ffmpeg / 盘没醒 / 视频坏）返回空，前端退回占位，
+            // 绝不让封面拖垮整个网格。
+            let mid_cover = crate::vcover::ensure_cover(
+                &app,
+                id,
+                Path::new(&path),
+                mtime,
+                duration,
+            )
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default();
             Ok(VideoItem {
-                id: row.get(0)?,
-                path: row.get(1)?,
+                id,
+                path,
                 name: row.get(2)?,
-                duration: row.get(3)?,
+                duration,
                 width: row.get(4)?,
                 height: row.get(5)?,
                 bytes: row.get(6)?,
@@ -317,6 +362,7 @@ pub fn video_library_page(query: VideoQuery) -> Result<VideoPage, String> {
                 tags: parse_tags(&tag_text, &note),
                 note: clean_note(&note),
                 thumb: thumb_of(&root, cover, contact),
+                cover: mid_cover,
                 added_at: row.get(13)?,
             })
         })
