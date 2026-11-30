@@ -30,6 +30,7 @@ import {
 } from "../gestures";
 import { AlertIcon, BookIcon, CloseIcon, FolderIcon, RefreshIcon, TagIcon } from "./Icons";
 import WallpaperLockSettings from "./WallpaperLockSettings";
+import PersonalizeSettings from "./PersonalizeSettings";
 import BrowserDataSettings from "./BrowserDataSettings";
 import UserscriptSettings from "./UserscriptSettings";
 import AdblockSettings from "./AdblockSettings";
@@ -38,6 +39,7 @@ import BrowserPrefsSettings from "./BrowserPrefsSettings";
 type SettingsTab =
   | "general"
   | "reading"
+  | "personalize"
   | "wallpaper"
   | "web"
   | "browser"
@@ -83,6 +85,7 @@ interface SettingsDialogProps {
 const TABS: { key: SettingsTab; label: string }[] = [
   { key: "general", label: "通用" },
   { key: "reading", label: "阅读" },
+  { key: "personalize", label: "个性化" },
   { key: "wallpaper", label: "壁纸锁" },
   { key: "web", label: "匣浏览器" },
   { key: "browser", label: "浏览器数据" },
@@ -570,6 +573,7 @@ export default function SettingsDialog({
               </>
             )}
 
+            {tab === "personalize" && <PersonalizeSettings />}
             {tab === "wallpaper" && <WallpaperLockSettings />}
             {tab === "web" && <BrowserPrefsSettings />}
 

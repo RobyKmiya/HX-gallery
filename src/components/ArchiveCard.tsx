@@ -4,8 +4,10 @@ import {
   useRef,
   useState,
   type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
 } from "react";
 import { assetUrl } from "../api";
+import { holoActiveFor, readHoloStrength } from "./PersonalizeSettings";
 import { formatBytes, formatDate, formatDateTime } from "../format";
 import type { ArchiveCardData } from "../types";
 import {
@@ -37,6 +39,8 @@ interface ArchiveCardProps {
   queueEdges?: { upDisabled: boolean; downDisabled: boolean };
   /** 双击卡片：直接进阅读（模式由设置决定）。 */
   onOpenReader?: (card: ArchiveCardData) => void;
+  /** 1.4.6：开始拖拽（宿主负责落点判定与动作）。 */
+  onDragStart?: (card: ArchiveCardData, event: ReactPointerEvent) => void;
 }
 
 /**
@@ -60,8 +64,16 @@ function ArchiveCard({
   onQueueMove,
   queueEdges,
   onContextMenu,
+  onDragStart,
 }: ArchiveCardProps) {
   const [imageFailed, setImageFailed] = useState(false);
+  /**
+   * 1.4.6：镭射反光是否启用。
+   * 只在挂载时读一次——设置页改了要重开画廊才生效，避免每张卡片都监听
+   * localStorage（几百张卡就是几百次同步读，会拖慢滚动）。
+   */
+  const [holoOn] = useState(() => holoActiveFor("archive"));
+  const [holoStrength] = useState(readHoloStrength);
 
   useEffect(() => {
     setImageFailed(false);
@@ -117,7 +129,28 @@ function ArchiveCard({
       data-card-id={card.id}
       className={`archive-card${card.missing ? " is-missing" : ""}${
         selectionMode ? " is-selecting" : ""
-      }${selected ? " is-selected" : ""}`}
+      }${selected ? " is-selected" : ""}${holoOn ? " holo-host" : ""}`}
+      style={
+        holoOn
+          ? ({ ["--holo-strength" as string]: holoStrength / 100 } as React.CSSProperties)
+          : undefined
+      }
+      onPointerMove={
+        holoOn
+          ? (event) => {
+              // 1.4.6：镭射反光跟随指针。直接写 CSS 变量，不 setState——
+              // 每帧重渲染整张卡片会掉帧（拖拽卡顿的教训）。
+              const rect = event.currentTarget.getBoundingClientRect();
+              const x = ((event.clientX - rect.left) / rect.width) * 100;
+              const y = ((event.clientY - rect.top) / rect.height) * 100;
+              event.currentTarget.style.setProperty("--holo-x", `${x}%`);
+              event.currentTarget.style.setProperty("--holo-y", `${y}%`);
+            }
+          : undefined
+      }
+      onPointerDown={
+        onDragStart ? (event) => onDragStart(card, event) : undefined
+      }
       role="button"
       tabIndex={0}
       aria-label={
@@ -150,6 +183,8 @@ function ArchiveCard({
         }
       }}
     >
+      {/* 1.4.6：镭射反光层。纯 CSS 变量驱动，不参与 React 重渲染。 */}
+      {holoOn && <span className="holo-layer" aria-hidden="true" />}
       <div className="archive-cover">
         {cover ? (
           <img

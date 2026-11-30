@@ -19,6 +19,7 @@ import { usePersistentFlag, usePersistentSize } from "../layout";
 import { formatBytes } from "../format";
 import { rangeSelection } from "../selection";
 import { tagMatchesKeyword } from "../tags";
+import { isOutsideWindow, resolveDropTarget, type DropTarget } from "../card-drag";
 import type {
   ArchiveCardData,
   ArchivePage,
@@ -964,6 +965,144 @@ export default function LibraryView({
     [],
   );
 
+  /**
+   * 1.4.6：拖拽里要用的「刷新列表」回调。
+   *
+   * loadPage 声明在 startCardDrag 之后（它依赖一堆状态），直接引用会撞
+   * 「used before declaration」。用 ref 转一手：拖拽发生时 ref 早已填好。
+   */
+  const reloadAfterDragRef = useRef<(() => void) | null>(null);
+
+  /**
+   * 1.4.6：画廊卡片拖拽。
+   *
+   * 管理员要的是一个可扩展的大类，所以落点判定走 `data-drop-*` 属性表
+   * （见 card-drag.ts），加新落点不用改这里。
+   *
+   * 性能纪律：拖动中**不 setState**，直接改 ghost 的 transform；
+   * 落点判定用 elementFromPoint，不遍历 DOM。
+   */
+  const startCardDrag = useCallback(
+    (card: ArchiveCardData, event: React.PointerEvent) => {
+      // 只认左键；选中模式下不拖（避免和框选打架）。
+      if (event.button !== 0) return;
+      const startX = event.clientX;
+      const startY = event.clientY;
+      const originEl = event.currentTarget as HTMLElement;
+
+      // 原地留虚线框：给原卡片加 class，CSS 画顺时针流动的虚线。
+      originEl.classList.add("is-drag-origin");
+
+      // 跟随鼠标的幽灵卡片。
+      const ghost = document.createElement("div");
+      ghost.className = "card-drag-ghost";
+      ghost.textContent = card.title;
+      ghost.style.left = `${startX}px`;
+      ghost.style.top = `${startY}px`;
+      document.body.appendChild(ghost);
+
+      let lastTarget: DropTarget | null = null;
+      let moved = false;
+
+      const onMove = (moveEvent: PointerEvent) => {
+        const dx = moveEvent.clientX - startX;
+        const dy = moveEvent.clientY - startY;
+        // 移动超过 6px 才算拖拽，避免单击被误判。
+        if (!moved && Math.hypot(dx, dy) < 6) return;
+        moved = true;
+        ghost.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+
+        const target = resolveDropTarget(moveEvent.clientX, moveEvent.clientY);
+        if (target?.action !== lastTarget?.action || target?.id !== lastTarget?.id) {
+          lastTarget = target;
+          ghost.dataset.dropLabel = target?.label ?? "";
+          ghost.classList.toggle("has-target", Boolean(target));
+        }
+      };
+
+      const finish = (upEvent: PointerEvent) => {
+        window.removeEventListener("pointermove", onMove, true);
+        window.removeEventListener("pointerup", finish, true);
+        originEl.classList.remove("is-drag-origin");
+        ghost.remove();
+
+        if (!moved) return;
+
+        // 拖出窗口 → 开新窗口阅读。
+        if (isOutsideWindow(upEvent.clientX, upEvent.clientY)) {
+          // 1.4.6：拆窗走 detachTab（与标签拆窗同一条路），失败就原地打开。
+          const token = `gallery-${card.id}-${Date.now()}`;
+          void api
+            .detachTab(token, upEvent.clientX, upEvent.clientY)
+            .then(() => {
+              window.localStorage.setItem(
+                `huaxia.detachedGallery.${token}`,
+                String(card.id),
+              );
+              notify("已在新窗口打开", "success");
+            })
+            .catch(() => openReader(card));
+          return;
+        }
+
+        const target = resolveDropTarget(upEvent.clientX, upEvent.clientY);
+        if (!target) return; // 没落到任何地方：卡片自然回原位（CSS 过渡）
+
+        void (async () => {
+          try {
+            switch (target.action) {
+              case "collection":
+                if (target.id) {
+                  await api.addArchivesToCollection(target.id, [card.id]);
+                  notify(`已加入「${target.label}」`, "success");
+                  reloadAfterDragRef.current?.();
+                }
+                break;
+              case "series":
+                if (target.id) {
+                  // 合集追加：先取现有成员，再把新卡排到末尾。
+                  const list = await api.listSeries();
+                  const series = list.find((entry) => entry.id === target.id);
+                  if (series) {
+                    const ids = series.items.map((entry) => entry.archiveId);
+                    if (!ids.includes(card.id)) ids.push(card.id);
+                    await api.seriesReorder(target.id, ids);
+                    notify(`已加入合集「${target.label}」`, "success");
+                  }
+                }
+                break;
+              case "trash":
+                await api.deleteArchive(card.id);
+                notify("已移入回收站", "success");
+                reloadAfterDragRef.current?.();
+                break;
+              case "newtab":
+                openReader(card);
+                break;
+              case "taganalyze":
+                setSelected(card);
+                onOpenTab?.("tags");
+                break;
+              case "newseries":
+                setSelectedIds([card.id]);
+                setSeriesCreateOpen(true);
+                break;
+              default:
+                break;
+            }
+          } catch (error) {
+            notify(`拖拽操作失败：${String(error)}`, "error");
+          }
+        })();
+      };
+
+      window.addEventListener("pointermove", onMove, true);
+      window.addEventListener("pointerup", finish, true);
+    },
+    [notify, openReader, onOpenTab],
+  );
+
+
   const loadCollections = useCallback(async () => {
     try {
       setCollections(await api.listCollections());
@@ -1331,6 +1470,11 @@ export default function LibraryView({
     },
     [commitPage, notify, prefetchAround, queryPage],
   );
+
+  // 1.4.6：拖拽动作完成后刷新列表（ref 转一手，避开声明顺序）。
+  reloadAfterDragRef.current = () => {
+    void loadPage(page, true, true);
+  };
 
   useEffect(() => {
     queryTokenRef.current += 1;
@@ -2885,6 +3029,9 @@ export default function LibraryView({
                   removingCollectionId === collection.id ? " is-removing" : ""
                 }`}
                 key={collection.id}
+                data-drop-action="collection"
+                data-drop-id={collection.id}
+                data-drop-label={displayName}
               >
                 <button
                   type="button"
@@ -3016,6 +3163,8 @@ export default function LibraryView({
               onOpenTab?.("tags");
             }}
             title="管理标签、搜索标签、生成标签导图"
+            data-drop-action="taganalyze"
+            data-drop-label="标签分析"
           >
             <TagIcon width={16} height={16} />
             <span className="nav-label">标签中心</span>
@@ -3099,6 +3248,8 @@ export default function LibraryView({
             className="nav-item"
             onClick={() => onOpenTab?.("trash")}
             title="恢复或彻底删除画集、收藏夹与标签"
+            data-drop-action="trash"
+            data-drop-label="回收站"
           >
             <TrashIcon width={16} height={16} />
             <span className="nav-label">回收站</span>
@@ -4046,6 +4197,9 @@ export default function LibraryView({
                             : undefined
                         }
                         onContextMenu={openCardMenu}
+                        onDragStart={
+                          selectionMode ? undefined : startCardDrag
+                        }
                         queueEdges={
                           queueEdgeIds
                             ? {

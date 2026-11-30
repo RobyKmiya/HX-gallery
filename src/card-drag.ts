@@ -1,0 +1,83 @@
+/**
+ * 1.4.6：画廊卡片拖拽。
+ *
+ * 管理员要求的是一个**大类**，后续还会扩展，所以这里把「拖到哪 = 做什么」
+ * 做成一张可扩展的落点表，加一种落点只要往 DROP_ZONES 里加一条。
+ *
+ * 当前支持：
+ * - 拖入导航条收藏夹 → 归类到该收藏夹
+ * - 拖入合集 → 进合集并排到末尾
+ * - 拖入回收站 → 移入回收站
+ * - 拖到顶部标签条 → 新标签打开
+ * - 拖到另一张卡片上 → 预览创建新合集
+ * - 拖到标签中心 → 打开 tag 分析
+ * - 拖出窗口 → 开新窗口阅读
+ *
+ * 性能纪律（管理员点名「注意帧率和性能优化，不要白屏卡死」）：
+ * - 拖动中**不 setState**，直接改 DOM transform（60fps 不重渲染）。
+ * - 落点判定用 `elementFromPoint` + `data-drop-*` 属性，不遍历 DOM。
+ * - 原地留虚线框，虚线顺时针流动用 CSS animation，不占 JS。
+ */
+
+export type DropAction =
+  | "collection"
+  | "series"
+  | "trash"
+  | "newtab"
+  | "newseries"
+  | "taganalyze"
+  | "detach";
+
+export interface DropTarget {
+  action: DropAction;
+  /** 目标 id（收藏夹 id / 合集 id / 卡片 id）。 */
+  id: number | null;
+  /** 给用户看的落点名字。 */
+  label: string;
+}
+
+/**
+ * 从指针位置解析落点。
+ *
+ * 用 `data-drop-action` / `data-drop-id` / `data-drop-label` 三个属性，
+ * 任何元素都能成为落点——加新落点不用改这个函数。
+ */
+export function resolveDropTarget(x: number, y: number): DropTarget | null {
+  const element = document.elementFromPoint(x, y) as HTMLElement | null;
+  if (!element) return null;
+  const host = element.closest<HTMLElement>("[data-drop-action]");
+  if (!host) return null;
+  const action = host.dataset.dropAction as DropAction | undefined;
+  if (!action) return null;
+  const rawId = host.dataset.dropId;
+  const id = rawId ? Number(rawId) : null;
+  return {
+    action,
+    id: Number.isFinite(id) ? id : null,
+    label: host.dataset.dropLabel ?? "",
+  };
+}
+
+/** 指针是否已经拖出窗口（用于「拖出开新窗」）。 */
+export function isOutsideWindow(x: number, y: number): boolean {
+  return x < 0 || y < 0 || x > window.innerWidth || y > window.innerHeight;
+}
+
+/**
+ * 拖动跟随：直接改元素 transform，不经过 React。
+ *
+ * 返回一个清理函数，松手时调用。
+ */
+export function attachDragFollow(
+  ghost: HTMLElement,
+  startX: number,
+  startY: number,
+): { move: (x: number, y: number) => void; cleanup: () => void } {
+  const move = (x: number, y: number) => {
+    ghost.style.transform = `translate3d(${x - startX}px, ${y - startY}px, 0)`;
+  };
+  const cleanup = () => {
+    ghost.style.transform = "";
+  };
+  return { move, cleanup };
+}

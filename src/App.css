@@ -4768,6 +4768,94 @@ body.is-splitting {
   outline: none;
 }
 
+/* 1.4.6：卡片拖拽。
+   原地留虚线框（顺时针流动），跟随鼠标的幽灵卡片，落点高亮。 */
+.card-drag-ghost {
+  position: fixed;
+  z-index: 9999;
+  pointer-events: none;
+  max-width: 220px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--accent);
+  background: rgba(20, 22, 27, 0.92);
+  color: var(--text);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 12px 30px -10px rgba(0, 0, 0, 0.8);
+  transform: translate3d(0, 0, 0);
+  will-change: transform;
+}
+.card-drag-ghost.has-target {
+  border-color: var(--success);
+  box-shadow: 0 12px 30px -10px rgba(0, 0, 0, 0.8), 0 0 0 2px rgba(120, 200, 120, 0.35);
+}
+
+/* 原地虚线框：顺时针流动。用 background-image 画虚线，animation 只动
+   background-position，不触发重排。 */
+.archive-card.is-drag-origin {
+  opacity: 0.45;
+  border: 2px dashed transparent;
+  background-image:
+    repeating-linear-gradient(90deg, var(--accent) 0 8px, transparent 8px 16px),
+    repeating-linear-gradient(180deg, var(--accent) 0 8px, transparent 8px 16px),
+    repeating-linear-gradient(90deg, var(--accent) 0 8px, transparent 8px 16px),
+    repeating-linear-gradient(180deg, var(--accent) 0 8px, transparent 8px 16px);
+  background-size: 100% 2px, 2px 100%, 100% 2px, 2px 100%;
+  background-position: 0 0, 100% 0, 0 100%, 0 0;
+  background-repeat: no-repeat;
+  animation: hx-dash-flow 1.2s linear infinite;
+}
+@keyframes hx-dash-flow {
+  to {
+    background-position: 16px 0, 100% 16px, -16px 100%, 0 -16px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .archive-card.is-drag-origin { animation: none; }
+}
+
+/* 1.4.6：个性化设置页的镭射目标勾选。 */
+.holo-targets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 8px;
+}
+.holo-target-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+/* 1.4.6：镭射反光层。挂在卡片上，随指针移动。
+   用 mix-blend-mode: screen 让彩虹叠在封面上而不是盖住它。 */
+.holo-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  opacity: 0;
+  transition: opacity 0.18s ease;
+  mix-blend-mode: screen;
+  background: radial-gradient(
+    circle at var(--holo-x, 50%) var(--holo-y, 50%),
+    rgba(255, 120, 200, 0.55),
+    rgba(120, 200, 255, 0.45) 28%,
+    rgba(255, 230, 120, 0.35) 48%,
+    transparent 68%
+  );
+  z-index: 3;
+}
+.holo-host:hover .holo-layer {
+  opacity: var(--holo-strength, 0.55);
+}
+
 /* 1.4.4：合集逐话详情（一话一页，可翻）。 */
 .series-pager {
   display: flex;
