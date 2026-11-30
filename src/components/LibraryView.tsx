@@ -4088,15 +4088,21 @@ export default function LibraryView({
                   >
                     <div className="series-strip-grid">
                       {seriesList.map((entry) => (
-                        <SeriesCard
+                        <div
                           key={entry.id}
-                          series={entry}
-                          onOpen={(next) => {
-                            // 合集详情与画廊详情是两块独立浮层，打开一个就收另一个。
-                            setSelected(null);
-                            setOpenSeries(next);
-                          }}
-                        />
+                          data-drop-action="series"
+                          data-drop-id={entry.id}
+                          data-drop-label={entry.name}
+                        >
+                          <SeriesCard
+                            series={entry}
+                            onOpen={(next) => {
+                              // 合集详情与画廊详情是两块独立浮层，打开一个就收另一个。
+                              setSelected(null);
+                              setOpenSeries(next);
+                            }}
+                          />
+                        </div>
                       ))}
                     </div>
                   </div>

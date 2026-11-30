@@ -16,6 +16,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, vcoverUrl, vhumbUrl } from "../api";
 import { notifyModalClose, notifyModalOpen } from "../modalBus";
 import ContextMenu, { SEP, item as menuItem } from "./ContextMenu";
+import { holoActiveFor, readHoloStrength } from "./PersonalizeSettings";
 
 interface VideoItem {
   id: number;
@@ -89,6 +90,9 @@ export default function VideoLibraryView({
   const [sort, setSort] = useState("added");
   /** 1.4.5：只看收藏（同步影匣的 favorite 字段）。 */
   const [favoriteOnly, setFavoriteOnly] = useState(false);
+  /** 1.4.6：镭射反光（挂载时读一次，避免每张卡都同步读 localStorage）。 */
+  const [holoOn] = useState(() => holoActiveFor("video"));
+  const [holoStrength] = useState(readHoloStrength);
   /** 1.3.6 M7-B3：按影匣收藏夹筛选（0 = 全部）。1.4.1 起可由侧栏受控。 */
   const [collectionState, setCollectionState] = useState(initialCollection);
   const collection = collectionProp ?? collectionState;
@@ -215,8 +219,25 @@ export default function VideoLibraryView({
         const src = coverSrc(item);
         return (
           <div
-            className="vl-card"
+            className={`vl-card${holoOn ? " holo-host" : ""}`}
             key={item.id}
+            style={
+              holoOn
+                ? ({ ["--holo-strength" as string]: holoStrength / 100 } as React.CSSProperties)
+                : undefined
+            }
+            onPointerMove={
+              holoOn
+                ? (event) => {
+                    // 1.4.6：镭射跟随指针，直接写 CSS 变量不 setState。
+                    const rect = event.currentTarget.getBoundingClientRect();
+                    const x = ((event.clientX - rect.left) / rect.width) * 100;
+                    const y = ((event.clientY - rect.top) / rect.height) * 100;
+                    event.currentTarget.style.setProperty("--holo-x", `${x}%`);
+                    event.currentTarget.style.setProperty("--holo-y", `${y}%`);
+                  }
+                : undefined
+            }
             onDoubleClick={() => play(item)}
             onContextMenu={(event) => {
               event.preventDefault();
@@ -225,6 +246,7 @@ export default function VideoLibraryView({
             }}
             title={`${item.name}\n双击播放 · 右键更多`}
           >
+            {holoOn && <span className="holo-layer" aria-hidden="true" />}
             <div className="vl-thumb">
               {src ? (
                 <img src={src} alt="" loading="lazy" />

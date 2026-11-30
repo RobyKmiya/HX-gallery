@@ -2,6 +2,7 @@ import { memo, useEffect, useState } from "react";
 import { assetUrl } from "../api";
 import type { SeriesSummary } from "../types";
 import { BookIcon } from "./Icons";
+import { holoActiveFor, readHoloStrength } from "./PersonalizeSettings";
 
 interface SeriesCardProps {
   series: SeriesSummary;
@@ -28,6 +29,9 @@ function SeriesCard({ series, onOpen }: SeriesCardProps) {
 
   const [index, setIndex] = useState(0);
   const [paused, setPaused] = useState(false);
+  /** 1.4.6：镭射反光（挂载时读一次）。 */
+  const [holoOn] = useState(() => holoActiveFor("series"));
+  const [holoStrength] = useState(readHoloStrength);
 
   useEffect(() => {
     setIndex(0);
@@ -45,7 +49,24 @@ function SeriesCard({ series, onOpen }: SeriesCardProps) {
 
   return (
     <article
-      className="archive-card is-series"
+      className={`archive-card is-series${holoOn ? " holo-host" : ""}`}
+      style={
+        holoOn
+          ? ({ ["--holo-strength" as string]: holoStrength / 100 } as React.CSSProperties)
+          : undefined
+      }
+      onPointerMove={
+        holoOn
+          ? (event) => {
+              // 1.4.6：镭射跟随指针，直接写 CSS 变量不 setState。
+              const rect = event.currentTarget.getBoundingClientRect();
+              const x = ((event.clientX - rect.left) / rect.width) * 100;
+              const y = ((event.clientY - rect.top) / rect.height) * 100;
+              event.currentTarget.style.setProperty("--holo-x", `${x}%`);
+              event.currentTarget.style.setProperty("--holo-y", `${y}%`);
+            }
+          : undefined
+      }
       role="button"
       tabIndex={0}
       aria-label={`打开合集 ${series.name}`}
@@ -59,6 +80,7 @@ function SeriesCard({ series, onOpen }: SeriesCardProps) {
         }
       }}
     >
+      {holoOn && <span className="holo-layer" aria-hidden="true" />}
       <div className="archive-cover series-cover">
         {covers.length > 0 ? (
           covers.map((src, position) => (
