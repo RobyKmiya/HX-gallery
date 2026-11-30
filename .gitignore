@@ -43,3 +43,6 @@ backups/
 # 本机库路径（私有，不进仓库）
 /scripts/.local-library
 library.db
+
+# 修复救援备份（临时，不入库）
+.rescue-*/
