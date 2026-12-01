@@ -11,6 +11,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, assetUrl } from "../api";
+import { formatBytes } from "../format";
 import type { SeriesItem, SeriesSummary } from "../types";
 import { BookIcon, ChevronLeftIcon, CloseIcon } from "./Icons";
 
@@ -205,8 +206,23 @@ export default function SeriesTab({
             </div>
             <div className="series-tab-meta">
               <strong title={item.title}>{item.title}</strong>
+              {/*
+                1.4.16（管理员点名「逐话详情再多展示一点详细信息，普通画廊一样」）：
+                合集标签页的卡片也带上评分、格式、大小、阅读进度，
+                和单画廊卡片的信息量对齐。
+              */}
               <span className="vl-sub">
                 {item.pageCount} 页
+                {item.ext ? ` · ${item.ext.toUpperCase()}` : ""}
+                {item.fileSize > 0 ? ` · ${formatBytes(item.fileSize)}` : ""}
+              </span>
+              <span className="vl-sub">
+                {item.rating > 0 ? `★ ${item.rating} · ` : ""}
+                {item.lastPage > 0
+                  ? item.lastPage >= item.pageCount
+                    ? "已读完"
+                    : `读到 ${item.lastPage}/${item.pageCount}`
+                  : "未开始"}
                 {item.missing ? " · 文件缺失" : ""}
               </span>
             </div>
