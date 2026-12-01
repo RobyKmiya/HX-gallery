@@ -91,10 +91,20 @@ pub fn find_tool(exe: &str) -> Option<PathBuf> {
 }
 
 /// 封面缓存目录（C 盘 SSD，与源视频所在的外接盘解耦）。
+///
+/// 1.4.14：加进程内缓存。以前每张卡都调一次 `app_cache_dir()` +
+/// `create_dir_all()`——一页 48 条就是 48 次路径解析 + 48 次系统调用，
+/// 在机械盘/杀软环境下每次都可能几十毫秒，累起来就是可观的卡顿。
+/// 目录路径在进程生命周期内不会变，算一次存起来即可。
 pub fn cache_dir(app: &AppHandle) -> Option<PathBuf> {
-    let dir = app.path().app_cache_dir().ok()?.join("vcache");
-    std::fs::create_dir_all(&dir).ok()?;
-    Some(dir)
+    static CACHED: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    CACHED
+        .get_or_init(|| {
+            let dir = app.path().app_cache_dir().ok()?.join("vcache");
+            std::fs::create_dir_all(&dir).ok()?;
+            Some(dir)
+        })
+        .clone()
 }
 
 /// 缓存文件名：`<video_id>-<mtime>.jpg`。

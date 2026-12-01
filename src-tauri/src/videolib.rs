@@ -252,6 +252,16 @@ fn is_image(path: &Path) -> bool {
 }
 
 /// 解析封面：优先 video_covers，其次接触表 contact_sheet。只返回真实存在的文件。
+///
+/// 1.4.14：加**进程内存在性缓存**。
+///
+/// 以前每张卡都做 2 次 `path.exists()`——一页 48 条就是 96 次 stat，
+/// 而这些路径全在**外接机械盘**上（`F:\Hthings\Supervideo\.vault\cache\...`）。
+/// 机械盘每次 stat 都可能几十毫秒（寻道 + 转速），96 次累起来就是十几秒——
+/// 这正是日志里 `video_library_page` 耗时 12 秒的来源（SQL 本身只要 9ms）。
+///
+/// 缓存键是路径字符串，值是「存在与否」。封面文件一旦生成就不会消失
+/// （除非用户手动删缓存），所以缓存不会过期；进程重启后重新探测一次。
 fn thumb_of(root: &Path, cover: Option<String>, contact: String) -> String {
     for raw in [cover.unwrap_or_default(), contact] {
         let raw = raw.trim();
@@ -259,12 +269,37 @@ fn thumb_of(root: &Path, cover: Option<String>, contact: String) -> String {
             continue;
         }
         let path = PathBuf::from(raw.replace('/', "\\"));
-        if path.exists() && is_image(&path) {
+        if path_exists_cached(&path) && is_image(&path) {
             return path.to_string_lossy().to_string();
         }
     }
     let _ = root;
     String::new()
+}
+
+/// 带缓存的 `Path::exists()`（只用于封面这类「生成后不会消失」的文件）。
+fn path_exists_cached(path: &Path) -> bool {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    static CACHE: std::sync::LazyLock<Mutex<HashMap<PathBuf, bool>>> =
+        std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+
+    let key = path.to_path_buf();
+    if let Ok(cache) = CACHE.lock() {
+        if let Some(hit) = cache.get(&key) {
+            return *hit;
+        }
+    }
+    let exists = path.exists();
+    if let Ok(mut cache) = CACHE.lock() {
+        // 上限 4096 条：够覆盖整个库的封面，又不会无限涨。
+        if cache.len() > 4096 {
+            cache.clear();
+        }
+        cache.insert(key, exists);
+    }
+    exists
 }
 
 fn parse_tags(tag_text: &str, note: &str) -> Vec<String> {
@@ -405,6 +440,8 @@ fn video_library_page_blocking(app: AppHandle, query: VideoQuery) -> Result<Vide
     let mut statement = conn
         .prepare(&sql)
         .map_err(|error| format!("准备视频查询失败：{error}"))?;
+    /** 1.4.14：本页需要抽帧的条目（循环外统一提交，避免逐行抢锁）。 */
+    let mut pending_covers: Vec<(i64, String, i64, f64)> = Vec::new();
     let items = statement
         .query_map(rusqlite::params_from_iter(params.iter()), |row| {
             let note: String = row.get(11)?;
@@ -416,20 +453,15 @@ fn video_library_page_blocking(app: AppHandle, query: VideoQuery) -> Result<Vide
             let path: String = row.get(1)?;
             let duration: f64 = row.get(3)?;
             // 1.4.4：查询只查缓存，**绝不在这里抽帧**。
-            // 以前一页 48 条就是 48 次 ffmpeg 子进程，全卡在 IPC 线程上，
-            // 界面直接白屏。现在没命中就返回空（前端显示占位），
-            // 抽帧丢到后台线程，下次查询自然命中。
+            // 1.4.14：连 spawn 也挪到循环外——以前每行都调一次
+            // `spawn_cover_job`（内部要抢两把锁：去重表 + 并发名额），
+            // 48 行就是 96 次锁竞争，在慢盘/杀软环境下会明显拖慢查询。
+            // 现在只把「需要抽帧的」记下来，循环结束后统一提交。
             let mid_cover = crate::vcover::cached_cover(&app, id, mtime)
                 .map(|p| p.to_string_lossy().to_string())
                 .unwrap_or_default();
             if mid_cover.is_empty() {
-                crate::vcover::spawn_cover_job(
-                    app.clone(),
-                    id,
-                    PathBuf::from(&path),
-                    mtime,
-                    duration,
-                );
+                pending_covers.push((id, path.clone(), mtime, duration));
             }
             Ok(VideoItem {
                 id,
@@ -453,6 +485,11 @@ fn video_library_page_blocking(app: AppHandle, query: VideoQuery) -> Result<Vide
         .map_err(|error| format!("查询视频失败：{error}"))?
         .filter_map(Result::ok)
         .collect();
+
+    // 1.4.14：循环结束后统一提交抽帧任务（最多 4 个并发，其余直接跳过）。
+    for (id, path, mtime, duration) in pending_covers {
+        crate::vcover::spawn_cover_job(app.clone(), id, PathBuf::from(path), mtime, duration);
+    }
 
     Ok(VideoPage {
         total,
