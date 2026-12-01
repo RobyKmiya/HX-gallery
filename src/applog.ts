@@ -60,6 +60,35 @@ export async function timedAsync<T>(
   }
 }
 
+/**
+ * 等 Tauri IPC 就绪再发日志。
+ *
+ * `installGlobalLogging()` 在 React 挂载前调用，那时 `window.__TAURI_INTERNALS__`
+ * 可能还没注入（WebView2 的初始化脚本比我们的模块晚一点跑），
+ * 直接 invoke 会抛「window.__TAURI_INTERNALS__ is undefined」并被 catch 吞掉。
+ * 这里轮询等它就绪，最多等 5 秒。
+ */
+function whenIpcReady(callback: () => void): void {
+  const ready = () =>
+    typeof (window as unknown as { __TAURI_INTERNALS__?: unknown })
+      .__TAURI_INTERNALS__ !== "undefined";
+  if (ready()) {
+    callback();
+    return;
+  }
+  let attempts = 0;
+  const timer = window.setInterval(() => {
+    attempts += 1;
+    if (ready()) {
+      window.clearInterval(timer);
+      callback();
+    } else if (attempts > 50) {
+      // 5 秒还没就绪：放弃（不是 Tauri 环境，或 IPC 真的坏了）。
+      window.clearInterval(timer);
+    }
+  }, 100);
+}
+
 let installed = false;
 
 /**
@@ -117,11 +146,12 @@ export function installGlobalLogging(): void {
   }, 3000);
 
   /*
-    首屏日志延迟发：`installGlobalLogging()` 在 React 挂载前调用，
-    这时 Tauri 的 IPC 通道可能还没建好，直接 invoke 会静默失败。
-    等 1.5 秒（主界面基本已挂载）再发第一条，确认日志链路是通的。
+    首屏日志延迟发：等 IPC 就绪 + 主界面挂载后再发第一条，
+    确认日志链路是通的（以前直接发会因 IPC 未就绪被静默丢弃）。
   */
-  window.setTimeout(() => {
-    info("boot", `前端已加载 ${location.href}`);
-  }, 1500);
+  whenIpcReady(() => {
+    window.setTimeout(() => {
+      info("boot", `前端已加载 ${location.href}`);
+    }, 800);
+  });
 }

@@ -317,7 +317,16 @@ pub async fn video_library_page(app: AppHandle, query: VideoQuery) -> Result<Vid
 }
 
 fn video_library_page_blocking(app: AppHandle, query: VideoQuery) -> Result<VideoPage, String> {
+    /*
+        1.4.14：分段计时（日志实测这个命令要 12 秒，但退避重试总共只有 3.7 秒，
+        说明卡在别处）。三段分别记：开库 / 统计 / 查询，下次看日志就知道是哪一段。
+    */
+    let open_started = std::time::Instant::now();
     let (conn, root) = open_db_with_retry()?;
+    let open_ms = open_started.elapsed().as_millis();
+    if open_ms >= 200 {
+        crate::applog::warn("video_library_page", format!("开库耗时 {open_ms}ms"));
+    }
     let page_size = query.page_size.clamp(12, 120);
     let page = query.page.max(1);
     let offset = (page - 1) * page_size;
@@ -359,6 +368,7 @@ fn video_library_page_blocking(app: AppHandle, query: VideoQuery) -> Result<Vide
         _ => "v.added_at DESC, v.id DESC",
     };
 
+    let stats_started = std::time::Instant::now();
     let total: i64 = conn
         .query_row(
             &format!("SELECT COUNT(*) FROM videos v{where_sql}"),
@@ -380,6 +390,10 @@ fn video_library_page_blocking(app: AppHandle, query: VideoQuery) -> Result<Vide
             |row| row.get(0),
         )
         .unwrap_or(0);
+    let stats_ms = stats_started.elapsed().as_millis();
+    if stats_ms >= 200 {
+        crate::applog::warn("video_library_page", format!("统计耗时 {stats_ms}ms"));
+    }
 
     let sql = format!(
         "SELECT v.id, v.path, v.file_name, v.duration_sec, v.width, v.height, v.size_bytes, \
