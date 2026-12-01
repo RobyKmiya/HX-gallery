@@ -927,7 +927,14 @@ pub fn query_archives(
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| format!("读取画集行失败: {error}"))?;
 
-    let series = if plain_browse && page == 1 {
+    /*
+        1.4.11（管理员点名「画匣翻页后合集被遮蔽再也找不到了」）：
+        以前只在 `page == 1` 才返回合集列表，翻到第 2 页 `series` 变成 None，
+        前端合集条整块消失，而且没有任何入口能回去。
+        现在只要在纯浏览（没有搜索/筛选/收藏夹/队列）就返回合集，
+        翻到哪一页合集条都在。合集本身是库级数据，跟分页无关。
+    */
+    let series = if plain_browse {
         Some(crate::series::list_series(connection, covers_dir)?)
     } else {
         None

@@ -41,21 +41,52 @@ export interface DropTarget {
  *
  * 用 `data-drop-action` / `data-drop-id` / `data-drop-label` 三个属性，
  * 任何元素都能成为落点——加新落点不用改这个函数。
+ *
+ * 1.4.11：卡片本身不再声明 `data-drop-action`（以前它带 newseries，
+ * 把收藏夹/合集/回收站这些真落点全盖住了，拖哪都是建合集）。
+ * 现在显式落点优先；没命中显式落点时，才看指针底下是不是另一张卡片，
+ * 是的话给出「拖到卡片上」的预览落点。
  */
-export function resolveDropTarget(x: number, y: number): DropTarget | null {
+export function resolveDropTarget(
+  x: number,
+  y: number,
+  /** 正在拖的卡片 id：拖到自己身上不算落点。 */
+  draggingCardId?: number | null,
+): DropTarget | null {
   const element = document.elementFromPoint(x, y) as HTMLElement | null;
   if (!element) return null;
+
+  // ① 显式落点优先（收藏夹 / 合集 / 回收站 / 标签条 / 标签中心）。
   const host = element.closest<HTMLElement>("[data-drop-action]");
-  if (!host) return null;
-  const action = host.dataset.dropAction as DropAction | undefined;
-  if (!action) return null;
-  const rawId = host.dataset.dropId;
-  const id = rawId ? Number(rawId) : null;
-  return {
-    action,
-    id: Number.isFinite(id) ? id : null,
-    label: host.dataset.dropLabel ?? "",
-  };
+  if (host) {
+    const action = host.dataset.dropAction as DropAction | undefined;
+    if (action) {
+      const rawId = host.dataset.dropId;
+      const id = rawId ? Number(rawId) : null;
+      return {
+        action,
+        id: Number.isFinite(id) ? id : null,
+        label: host.dataset.dropLabel ?? "",
+      };
+    }
+  }
+
+  // ② 没命中显式落点：看是不是落在另一张卡片上（建新合集的预览落点）。
+  const card = element.closest<HTMLElement>("[data-card-id]");
+  if (card) {
+    const rawId = card.dataset.cardId;
+    const id = rawId ? Number(rawId) : null;
+    if (!Number.isFinite(id) || id === null) return null;
+    if (draggingCardId != null && id === draggingCardId) return null;
+    const title = card.querySelector("h3")?.textContent?.trim() ?? "";
+    return {
+      action: "newseries",
+      id,
+      label: title ? `与「${title}」建新合集` : "与这张卡建新合集",
+    };
+  }
+
+  return null;
 }
 
 /** 指针是否已经拖出窗口（用于「拖出开新窗」）。 */

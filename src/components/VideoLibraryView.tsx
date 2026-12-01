@@ -14,9 +14,10 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, vcoverUrl, vhumbUrl } from "../api";
-import { notifyModalClose, notifyModalOpen } from "../modalBus";
 import ContextMenu, { SEP, item as menuItem } from "./ContextMenu";
 import { holoActiveFor, readHoloStrength } from "./PersonalizeSettings";
+import VideoDetailPanel from "./VideoDetailPanel";
+import { DownloadIcon } from "./Icons";
 
 interface VideoItem {
   id: number;
@@ -68,6 +69,8 @@ export default function VideoLibraryView({
   collection: collectionProp,
   onCollectionChange,
   refreshToken = 0,
+  onOpenDownload,
+  onNotify,
 }: {
   active: boolean;
   /** 1.3.6 M7-B3：从库概览带进来的影匣收藏夹 id（0 = 全部）。 */
@@ -80,6 +83,10 @@ export default function VideoLibraryView({
   onCollectionChange?: (id: number) => void;
   /** 1.4.1：侧栏「刷新」按钮递增这个值，触发重新拉取。 */
   refreshToken?: number;
+  /** 1.4.11：链接下载（与画匣同源，打开同一个下载页）。 */
+  onOpenDownload?: () => void;
+  /** 1.4.11：详情面板里的提示（播放器退回系统播放器等）。 */
+  onNotify?: (message: string, kind?: "info" | "success" | "error") => void;
 }) {
   const [items, setItems] = useState<VideoItem[]>([]);
   const [total, setTotal] = useState(0);
@@ -107,6 +114,8 @@ export default function VideoLibraryView({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [ctx, setCtx] = useState<{ x: number; y: number; item: VideoItem } | null>(null);
+  /** 1.4.11：详情面板目标（autoPlay = 双击进来的，直接进沉浸播放）。 */
+  const [detailTarget, setDetailTarget] = useState<{ id: number; autoPlay: boolean } | null>(null);
   /** 1.4.0：首次加载（含外接盘唤醒）与「加载更多」分开显示，文案不一样。 */
   const [firstLoad, setFirstLoad] = useState(true);
   const pageSize = 48;
@@ -153,27 +162,42 @@ export default function VideoLibraryView({
 
   useEffect(() => {
     if (!active) return;
-    notifyModalOpen();
     // 收藏夹只读列表：掉盘时返回 error，筛选里就只剩「全部」。
     void api
       .videoCollections()
       .then((data) => setCollections(data.items))
       .catch(() => setCollections([]));
-    return () => notifyModalClose();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active]);
 
-  // 切搜索/排序/收藏夹 → 重置分页重新拉第一页。
+  /**
+   * 1.4.11（管理员点名「画匣切换影匣还是会卡，分离前端和后端数据读取，
+   * 不允许白屏出现」）：
+   *
+   * 以前这个 effect 只要 `active` 变 true 就无条件 `load(1, true)`，
+   * 而 `replace=true` 会先把 items 清空——切回来那一下列表整块消失，
+   * 等后端查完才重新出现，看起来就是白屏闪一下。
+   *
+   * 现在分两种情况：
+   * - 查询条件没变、手上已经有数据：**不重新拉**，切回来直接是热的；
+   * - 条件变了（换排序/收藏夹/只看收藏/手动刷新）：才清空重拉。
+   */
   useEffect(() => {
     if (!active) return;
     const key = `${sort}|${collection}|${favoriteOnly}`;
-    if (queryKeyRef.current !== key) {
+    const changed = queryKeyRef.current !== key;
+    if (changed) {
       queryKeyRef.current = key;
       setFirstLoad(true);
       setItems([]);
       setPage(1);
+      void load(1, true);
+      return;
     }
-    void load(1, true);
+    // 条件没变：只有手上真的没数据（首次进入 / 上次失败）才去拉。
+    if (items.length === 0 && !loadingRef.current) {
+      void load(1, true);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, sort, collection, favoriteOnly, refreshToken]);
 
@@ -213,6 +237,41 @@ export default function VideoLibraryView({
   const play = (item: VideoItem) => void api.videoOpen(item.path).catch((e) => setError(String(e)));
   const reveal = (item: VideoItem) => void api.videoReveal(item.path).catch(() => {});
 
+  /**
+   * 1.4.11：单击开详情、双击进沉浸播放——和画匣卡片同一套节奏。
+   *
+   * 管理员点名「影匣内视频详情套用画匣的方式，给双击展开沉浸阅读留时间，
+   * 单击展开浏览器给一定时延等待双击」。所以：
+   * - 单击先挂一个 240ms 定时器，到点才开详情；
+   * - 双击立刻清掉定时器、直接开详情并进沉浸播放（autoPlay）。
+   * 以前是 `onDoubleClick` 直接 `video_open` 甩给 VLC，单击什么都不做。
+   */
+  const clickTimerRef = useRef<number | null>(null);
+  const clearClickTimer = () => {
+    if (clickTimerRef.current !== null) {
+      window.clearTimeout(clickTimerRef.current);
+      clickTimerRef.current = null;
+    }
+  };
+  useEffect(() => clearClickTimer, []);
+
+  const openDetail = useCallback((item: VideoItem, autoPlay: boolean) => {
+    setDetailTarget({ id: item.id, autoPlay });
+  }, []);
+
+  const handleCardClick = (item: VideoItem) => {
+    clearClickTimer();
+    clickTimerRef.current = window.setTimeout(() => {
+      clickTimerRef.current = null;
+      openDetail(item, false);
+    }, 240);
+  };
+
+  const handleCardDoubleClick = (item: VideoItem) => {
+    clearClickTimer();
+    openDetail(item, true);
+  };
+
   const cards = useMemo(
     () =>
       items.map((item) => {
@@ -238,13 +297,14 @@ export default function VideoLibraryView({
                   }
                 : undefined
             }
-            onDoubleClick={() => play(item)}
+            onClick={() => handleCardClick(item)}
+            onDoubleClick={() => handleCardDoubleClick(item)}
             onContextMenu={(event) => {
               event.preventDefault();
               event.stopPropagation();
               setCtx({ x: event.clientX, y: event.clientY, item });
             }}
-            title={`${item.name}\n双击播放 · 右键更多`}
+            title={`${item.name}\n单击看详情 · 双击直接播 · 右键更多`}
           >
             {holoOn && <span className="holo-layer" aria-hidden="true" />}
             <div className="vl-thumb">
@@ -335,6 +395,19 @@ export default function VideoLibraryView({
           <button type="button" className="btn btn-primary btn-compact" onClick={runSearch}>
             搜索
           </button>
+          {/* 1.4.11：链接下载（与画匣同源）——影匣以前没有这个入口，
+              管理员点名要补。点开的是同一个下载页，下完按分类进影匣。 */}
+          {onOpenDownload ? (
+            <button
+              type="button"
+              className="btn btn-ghost btn-compact"
+              onClick={onOpenDownload}
+              title="贴作品页链接，下载整本并入库（与画匣同一个下载器）"
+            >
+              <DownloadIcon width={13} height={13} />
+              链接下载
+            </button>
+          ) : null}
         </div>
       </header>
 
@@ -397,7 +470,9 @@ export default function VideoLibraryView({
           x={ctx.x}
           y={ctx.y}
           entries={[
-            menuItem("播放（系统默认播放器）", () => play(ctx.item)),
+            menuItem("看详情", () => openDetail(ctx.item, false)),
+            menuItem("内置播放", () => openDetail(ctx.item, true)),
+            menuItem("用系统播放器打开", () => play(ctx.item)),
             menuItem("在资源管理器中定位", () => reveal(ctx.item)),
             SEP,
             menuItem("复制文件路径", () => {
@@ -424,6 +499,16 @@ export default function VideoLibraryView({
             ),
           ]}
           onClose={() => setCtx(null)}
+        />
+      ) : null}
+
+      {/* 1.4.11：视频详情面板（单击延迟打开 / 双击直接进沉浸播放）。 */}
+      {detailTarget ? (
+        <VideoDetailPanel
+          id={detailTarget.id}
+          autoPlay={detailTarget.autoPlay}
+          onClose={() => setDetailTarget(null)}
+          onNotify={onNotify}
         />
       ) : null}
     </div>

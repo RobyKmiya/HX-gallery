@@ -879,6 +879,116 @@ body.is-splitting {
 /* 顶栏里那行装饰性 eyebrow（LIBRARY/FILTER…）砍掉，省一行高度 */
 .topbar .eyebrow { display: none; }
 
+/* ---------- 1.4.11：顶栏紧凑重排（管理员点名「占幅巨大、按钮收窄、不留空」） ----------
+ *
+ * 以前顶栏是 flex-wrap 两块，窗口一窄就折成三四行，每行留大片空白，
+ * 画廊被挤到只剩一条。现在：
+ * - 高度恒定（不折行），放不下就横向滚动；
+ * - 标题压成单行，meta 跟在后面；
+ * - 工具条全部 26px 高、间距 6px，select 去掉前置文字标签。
+ */
+.topbar.is-dense {
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 10px;
+  padding: 7px 14px 6px;
+  min-height: 0;
+}
+
+.topbar.is-dense .topbar-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.topbar.is-dense .topbar-title h1 {
+  font-size: 14.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 34ch;
+}
+
+.topbar.is-dense .title-meta {
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.topbar.is-dense .topbar-tools {
+  flex: 1 1 auto;
+  flex-wrap: nowrap;
+  gap: 6px;
+  min-width: 0;
+  /* 放不下就横向滚，不折行——高度恒定，画廊不被顶下去。 */
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  padding-bottom: 1px;
+}
+
+.topbar.is-dense .topbar-tools::-webkit-scrollbar { display: none; }
+
+/* 工具条里所有控件统一 26px 高、更小的内边距。 */
+.topbar.is-dense .topbar-tools > * {
+  flex: 0 0 auto;
+}
+
+.topbar.is-dense .btn-compact,
+.topbar.is-dense .select-field,
+.topbar.is-dense .segmented {
+  height: 26px;
+}
+
+.topbar.is-dense .btn-compact {
+  padding: 0 8px;
+  gap: 5px;
+  font-size: 11.5px;
+}
+
+.topbar.is-dense .segmented button {
+  padding: 2px 7px;
+  gap: 4px;
+  font-size: 11.5px;
+}
+
+.topbar.is-dense .select-field {
+  padding: 0 6px;
+  gap: 0;
+}
+
+.topbar.is-dense .select-field select {
+  font-size: 11.5px;
+  max-width: 11ch;
+}
+
+/* 去掉前置文字标签的 select：只留下拉本身。 */
+.topbar.is-dense .select-field.is-bare > span { display: none; }
+
+.topbar.is-dense .search-field {
+  height: 26px;
+  min-width: 150px;
+  max-width: 240px;
+  flex: 1 1 150px;
+}
+
+.topbar.is-dense .search-field input {
+  font-size: 11.5px;
+}
+
+.topbar.is-dense .history-nav .icon-button {
+  width: 24px;
+  height: 24px;
+}
+
+.topbar.is-dense .status-chip {
+  padding: 3px 8px;
+  font-size: 11px;
+}
+
 .topbar-title h1 {
   font-size: 16px;
   font-weight: 700;
@@ -6275,6 +6385,11 @@ body.is-splitting {
     padding: 18px 22px 14px;
   }
 
+  /* 1.4.11：紧凑顶栏不受这条媒体查询影响——它要恒定矮，否则窄窗口又变高。 */
+  .topbar.is-dense {
+    padding: 7px 14px 6px;
+  }
+
   .content-scroll {
     padding: 20px 22px 40px;
   }
@@ -11544,4 +11659,361 @@ body.is-pointer-dragging * {
   margin-left: 6px;
   font-size: 10px;
   color: var(--faint);
+}
+
+/* ============================================================
+   1.4.11：侧栏收窄时的收藏夹浮层（NavFlyout）
+   ------------------------------------------------------------
+   管理员点名两条：画匣最窄时收藏键展开的是导航条不是收藏夹；
+   影匣最窄时交互无反应。现在收窄时点收藏键弹这个浮层，
+   贴着按钮右侧列出收藏夹，侧栏宽度一点不动。
+   ============================================================ */
+.nav-flyout {
+  position: fixed;
+  z-index: 1300;
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  border: 1px solid var(--border-strong, #2c2c34);
+  background: var(--panel-raised, #191c22);
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.62);
+  backdrop-filter: blur(10px);
+  overflow: hidden;
+  animation: hx-flyout-in 0.14s var(--hx-ease, ease-out);
+}
+
+@keyframes hx-flyout-in {
+  from { opacity: 0; transform: translateX(-6px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+.nav-flyout-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px 7px;
+  border-bottom: 1px solid var(--border);
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.nav-flyout-head strong {
+  font-size: 12.5px;
+  color: var(--text);
+  font-weight: 650;
+}
+
+.nav-flyout-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 5px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.nav-flyout-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 9px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-soft, var(--text));
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.nav-flyout-item:hover { background: rgba(255, 255, 255, 0.06); }
+
+.nav-flyout-item.is-active {
+  background: rgba(232, 163, 92, 0.12);
+  color: var(--accent-strong);
+}
+
+.nav-flyout-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nav-flyout-item small {
+  font-size: 10px;
+  color: var(--faint);
+  max-width: 7ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nav-flyout-count {
+  flex: 0 0 auto;
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--muted);
+}
+
+.nav-flyout-empty {
+  margin: 0;
+  padding: 16px 12px;
+  font-size: 11.5px;
+  color: var(--faint);
+  text-align: center;
+}
+
+/* ============================================================
+   1.4.11：影匣视频详情面板（VideoDetailPanel）
+   ------------------------------------------------------------
+   套用画匣详情的方式：单击延迟 240ms 开详情、双击直接进沉浸播放。
+   内置 <video> 走 vstream://（后端支持 Range），不再一律甩给 VLC。
+   ============================================================ */
+.video-detail {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(880px, calc(100vw - 48px));
+  max-height: calc(100vh - 64px);
+  border-radius: 14px;
+  border: 1px solid var(--border-strong, #2c2c34);
+  background: var(--panel-raised, #191c22);
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.7);
+  overflow: hidden;
+}
+
+.video-detail.is-immersive {
+  width: min(1180px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+}
+
+.video-detail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  flex: 0 0 auto;
+}
+
+.video-detail-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--text);
+}
+
+.video-detail-title strong {
+  font-size: 13px;
+  font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.video-detail-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.video-detail-error {
+  margin: 0;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.video-detail-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 14px 16px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.video-detail-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #06070a;
+  border-radius: 10px;
+  overflow: hidden;
+  min-height: 180px;
+}
+
+.video-detail.is-immersive .video-detail-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.video-detail-player {
+  width: 100%;
+  max-height: min(72vh, 720px);
+  display: block;
+  background: #000;
+}
+
+.video-detail-poster {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: #06070a;
+  cursor: pointer;
+  line-height: 0;
+}
+
+.video-detail-poster img {
+  width: 100%;
+  max-height: min(58vh, 560px);
+  object-fit: contain;
+  display: block;
+}
+
+.video-detail-play {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: rgba(10, 11, 14, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  color: #fff;
+  backdrop-filter: blur(6px);
+  transition: transform 0.16s ease, background 0.16s ease;
+}
+
+.video-detail-poster:hover .video-detail-play {
+  transform: translate(-50%, -50%) scale(1.08);
+  background: rgba(232, 163, 92, 0.72);
+}
+
+.video-detail-duration {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.66);
+  color: #fff;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.video-detail-meta {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px 14px;
+  margin: 0;
+}
+
+.video-detail-meta > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.video-detail-meta > div.is-wide { grid-column: 1 / -1; }
+
+.video-detail-meta dt {
+  font-size: 10.5px;
+  color: var(--faint);
+  letter-spacing: 0.02em;
+}
+
+.video-detail-meta dd {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-soft, var(--text));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.video-detail-meta dd.is-path {
+  font-family: "Cascadia Code", Consolas, monospace;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.video-detail-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.video-detail-note {
+  margin: 0;
+  padding: 9px 11px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.035);
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-soft, var(--text));
+  white-space: pre-wrap;
+}
+
+.video-detail-source {
+  white-space: normal;
+  word-break: break-all;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-flyout { animation: none; }
+}
+
+/* ============================================================
+   1.4.11：拖拽落点高亮
+   ------------------------------------------------------------
+   管理员点名「拖到对应位置不能实现功能分离」——以前只有幽灵卡片变色，
+   看不出会落到哪。现在指针底下的落点元素本身点亮，收藏夹/合集/回收站/
+   标签中心各亮各的，松手前就能确认。
+   ============================================================ */
+.nav-item.is-drop-hover,
+.nav-row.is-drop-hover > .nav-item {
+  background: rgba(120, 200, 120, 0.16) !important;
+  border-color: rgba(120, 200, 120, 0.55) !important;
+  color: #b8e6bd !important;
+  box-shadow: 0 0 0 1px rgba(120, 200, 120, 0.35), 0 0 14px -4px rgba(120, 200, 120, 0.5);
+}
+
+.archive-card.is-drop-hover {
+  border-color: rgba(120, 200, 120, 0.7) !important;
+  box-shadow:
+    0 0 0 2px rgba(120, 200, 120, 0.45),
+    0 18px 32px -18px rgba(0, 0, 0, 0.85) !important;
+}
+
+/* 幽灵卡片上显示落点名字（以前只有边框变色，不知道会落到哪）。 */
+.card-drag-ghost.has-target::after {
+  content: attr(data-drop-label);
+  display: block;
+  margin-top: 3px;
+  font-size: 10.5px;
+  color: #b8e6bd;
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

@@ -84,8 +84,27 @@ pub struct VideoCollections {
 }
 
 /// 只读列出影匣收藏夹（含分组与条目数）。掉盘/库缺失只返回 error，不 panic。
+///
+/// 1.4.11（管理员点名「切影匣还是卡」）：改成 async + spawn_blocking。
+/// 以前是同步命令，Tauri 2 把同步命令放在主线程跑，而 `open_db_with_retry`
+/// 在机械盘休眠时会 sleep 最多 3.7 秒——那 3.7 秒里整个界面（含画匣那半边）
+/// 一起冻住，看起来就是「切一下就卡死」。现在查询在阻塞线程池里跑，
+/// 主线程只等结果，界面照常响应。
 #[tauri::command]
-pub fn video_collections() -> VideoCollections {    let root = match library_root() {
+pub async fn video_collections() -> VideoCollections {
+    tauri::async_runtime::spawn_blocking(video_collections_blocking)
+        .await
+        .unwrap_or_else(|error| VideoCollections {
+            root: String::new(),
+            error: format!("影匣收藏夹查询异常结束：{error}"),
+            items: Vec::new(),
+        })
+}
+
+/// 同步版本：`collections_overview` 已经在阻塞线程里了，直接调它，
+/// 不要再套一层 spawn_blocking。
+pub fn video_collections_blocking() -> VideoCollections {
+    let root = match library_root() {
         Ok(root) => root,
         Err(error) => {
             return VideoCollections {
@@ -256,8 +275,19 @@ fn clean_note(note: &str) -> String {
         .to_string()
 }
 
+/// 1.4.11：同样改成 async + spawn_blocking。
+///
+/// 这个命令要开库（可能退避重试 3.7 秒）、扫全表统计、逐条查封面缓存。
+/// 同步命令跑在主线程上，切影匣那一下整个窗口都不响应——管理员说的
+/// 「画匣切换影匣还是会卡」就是它。现在整段查询在阻塞线程池里跑。
 #[tauri::command]
-pub fn video_library_page(app: AppHandle, query: VideoQuery) -> Result<VideoPage, String> {
+pub async fn video_library_page(app: AppHandle, query: VideoQuery) -> Result<VideoPage, String> {
+    tauri::async_runtime::spawn_blocking(move || video_library_page_blocking(app, query))
+        .await
+        .map_err(|error| format!("视频库查询异常结束：{error}"))?
+}
+
+fn video_library_page_blocking(app: AppHandle, query: VideoQuery) -> Result<VideoPage, String> {
     let (conn, root) = open_db_with_retry()?;
     let page_size = query.page_size.clamp(12, 120);
     let page = query.page.max(1);
@@ -390,6 +420,145 @@ pub fn video_library_page(app: AppHandle, query: VideoQuery) -> Result<VideoPage
     })
 }
 
+/// 1.4.11：单条视频的完整详情（详情面板用）。
+///
+/// 列表页为了速度只带卡片需要的字段；详情面板要展示的更多——编码、码率、
+/// 入库时间、最近观看、观看次数、来源站点/作者、合集归属、全部 tag。
+/// 单独一条命令按 id 取，避免列表页把 48 条的全量字段都搬一遍。
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoDetail {
+    pub id: i64,
+    pub path: String,
+    pub name: String,
+    pub duration: f64,
+    pub width: i64,
+    pub height: i64,
+    pub bytes: i64,
+    pub rating: i64,
+    pub progress: f64,
+    pub completed: bool,
+    pub favorite: bool,
+    pub note: String,
+    pub tags: Vec<String>,
+    pub thumb: String,
+    pub cover: String,
+    pub added_at: i64,
+    /// 容器格式（mp4 / mkv / webm…）。
+    pub container: String,
+    pub codec_video: String,
+    pub codec_audio: String,
+    /// 最近一次观看时间（毫秒时间戳，0 = 没看过）。
+    pub last_watched_at: i64,
+    pub watch_count: i64,
+    pub source_url: String,
+    pub source_author: String,
+    pub source_site: String,
+    /// 所属合集（影匣自己的收藏夹/分组）。
+    pub collections: Vec<String>,
+    /// 能不能用内置播放器直接播（WebView2 只认 mp4/webm/ogv 这一族）。
+    pub playable: bool,
+}
+
+/// WebView2 内置 `<video>` 能直接解的容器。其余（mkv/avi/wmv/flv…）
+/// 仍然只能交给系统播放器——这是浏览器内核的限制，不是没做。
+fn is_web_playable(path: &Path) -> bool {
+    matches!(
+        path.extension()
+            .and_then(|ext| ext.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase()
+            .as_str(),
+        "mp4" | "m4v" | "webm" | "ogv" | "ogg"
+    )
+}
+
+#[tauri::command]
+pub async fn video_detail(app: AppHandle, id: i64) -> Result<VideoDetail, String> {
+    tauri::async_runtime::spawn_blocking(move || video_detail_blocking(app, id))
+        .await
+        .map_err(|error| format!("视频详情查询异常结束：{error}"))?
+}
+
+fn video_detail_blocking(app: AppHandle, id: i64) -> Result<VideoDetail, String> {
+    let (conn, root) = open_db_with_retry()?;
+    let mut statement = conn
+        .prepare(
+            "SELECT v.id, v.path, v.file_name, v.duration_sec, v.width, v.height, v.size_bytes, \
+             v.rating, v.progress_sec, v.completed, v.favorite, v.note, v.tag_text, v.added_at, \
+             v.mtime, v.container, v.codec_video, v.codec_audio, v.last_watched_at, v.watch_count, \
+             v.source_url, v.source_author, v.source_site, \
+             (SELECT c.path FROM video_covers c WHERE c.video_id = v.id LIMIT 1) AS cover, \
+             v.contact_sheet \
+             FROM videos v WHERE v.id = ?1",
+        )
+        .map_err(|error| format!("准备视频详情查询失败：{error}"))?;
+
+    let detail = statement
+        .query_row([id], |row| {
+            let note: String = row.get(11)?;
+            let tag_text: String = row.get(12)?;
+            let cover: Option<String> = row.get(23)?;
+            let contact: String = row.get(24)?;
+            let mtime: i64 = row.get(14)?;
+            let path: String = row.get(1)?;
+            let duration: f64 = row.get(3)?;
+            let mid_cover = crate::vcover::cached_cover(&app, id, mtime)
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_default();
+            if mid_cover.is_empty() {
+                crate::vcover::spawn_cover_job(
+                    app.clone(),
+                    id,
+                    PathBuf::from(&path),
+                    mtime,
+                    duration,
+                );
+            }
+            Ok(VideoDetail {
+                id,
+                playable: is_web_playable(Path::new(&path)),
+                path,
+                name: row.get(2)?,
+                duration,
+                width: row.get(4)?,
+                height: row.get(5)?,
+                bytes: row.get(6)?,
+                rating: row.get(7)?,
+                progress: row.get(8)?,
+                completed: row.get::<_, i64>(9)? != 0,
+                favorite: row.get::<_, i64>(10)? != 0,
+                tags: parse_tags(&tag_text, &note),
+                note: clean_note(&note),
+                thumb: thumb_of(&root, cover, contact),
+                cover: mid_cover,
+                added_at: row.get(13)?,
+                container: row.get(15)?,
+                codec_video: row.get(16)?,
+                codec_audio: row.get(17)?,
+                last_watched_at: row.get(18)?,
+                watch_count: row.get(19)?,
+                source_url: row.get(20)?,
+                source_author: row.get(21)?,
+                source_site: row.get(22)?,
+                collections: Vec::new(),
+            })
+        })
+        .map_err(|error| format!("视频不存在或读取失败：{error}"))?;
+
+    // 合集归属单独查一次（一条视频可能同时在多个收藏夹里）。
+    let mut detail = detail;
+    if let Ok(mut statement) = conn.prepare(
+        "SELECT c.name FROM collection_videos cv JOIN collections c ON c.id = cv.collection_id \
+         WHERE cv.video_id = ?1 AND c.deleted_at = 0 ORDER BY c.name COLLATE NOCASE ASC",
+    ) {
+        if let Ok(rows) = statement.query_map([id], |row| row.get::<_, String>(0)) {
+            detail.collections = rows.filter_map(Result::ok).collect();
+        }
+    }
+    Ok(detail)
+}
+
 /// 1.3.3：在系统默认播放器打开视频（不复制、不转码；文件仍在影匣库原位）。
 #[tauri::command]
 pub fn video_open(path: String) -> Result<(), String> {
@@ -480,4 +649,207 @@ fn percent_decode(raw: &str) -> String {
         }
     }
     String::from_utf8_lossy(&out).to_string()
+}
+
+/// 1.4.11：影匣视频流协议 `http://vstream.localhost/<percent-encoded-path>`。
+///
+/// 为什么必须有它：以前双击视频走 `video_open` → `open::that` → 系统默认播放器
+/// （这台机器上是 VLC）。管理员要的是「之前做的万能播放器」——也就是阅读器里
+/// 那个原生 `<video>`。可 `<video>` 拿不到本地文件：CSP 的 media-src 只放行
+/// 'self'，而 `asset:` 协议不支持 Range 请求，几十 GB 的视频会整段读进内存。
+///
+/// 所以这里给一条**支持 Range 的流式协议**：
+/// - 只认库根下的视频文件（`inside_root` + 扩展名白名单），挡路径穿越；
+/// - 按 `Range: bytes=a-b` 返回 206 + Content-Range，`<video>` 才能拖动进度条；
+/// - 每次只读请求的那一段，不整文件读入内存。
+pub fn serve_stream(
+    request: tauri::http::Request<Vec<u8>>,
+) -> tauri::http::Response<Vec<u8>> {
+    use tauri::http::StatusCode;
+
+    let fail = |code: StatusCode, message: &str| {
+        tauri::http::Response::builder()
+            .status(code)
+            .header("Content-Type", "text/plain; charset=utf-8")
+            .body(message.as_bytes().to_vec())
+            .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
+    };
+
+    let encoded = request.uri().path().trim_start_matches('/');
+    let raw = percent_decode(encoded);
+    let target = PathBuf::from(&raw);
+
+    let root = match library_root() {
+        Ok(root) => root,
+        Err(error) => return fail(StatusCode::NOT_FOUND, &error),
+    };
+    if !inside_root(&root, &target) {
+        return fail(StatusCode::FORBIDDEN, "拒绝读取库外文件");
+    }
+    // 这里放行**所有**视频容器（不只 WebView2 能解的那几种）：
+    // 能不能播由前端按 `playable` 判断，协议层只负责「库内视频文件」这一条边界。
+    if !is_any_video(&raw) {
+        return fail(StatusCode::FORBIDDEN, "只允许读取视频文件");
+    }
+
+    let metadata = match std::fs::metadata(&target) {
+        Ok(metadata) => metadata,
+        Err(_) => return fail(StatusCode::NOT_FOUND, "视频文件不存在"),
+    };
+    let total = metadata.len();
+    if total == 0 {
+        return fail(StatusCode::NOT_FOUND, "视频文件是空的");
+    }
+
+    let mime = stream_mime(&raw);
+    let range = request
+        .headers()
+        .get("range")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| parse_range(value, total));
+
+    match range {
+        Some((start, end)) => {
+            let length = end - start + 1;
+            let bytes = match read_range(&target, start, length) {
+                Ok(bytes) => bytes,
+                Err(error) => return fail(StatusCode::INTERNAL_SERVER_ERROR, &error),
+            };
+            tauri::http::Response::builder()
+                .status(StatusCode::PARTIAL_CONTENT)
+                .header("Content-Type", mime)
+                .header("Accept-Ranges", "bytes")
+                .header("Content-Length", length)
+                .header("Content-Range", format!("bytes {start}-{end}/{total}"))
+                .header("Cache-Control", "no-store")
+                .body(bytes)
+                .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
+        }
+        None => {
+            // 没有 Range（或 Range 不合法）：整段返回，同时声明支持 Range，
+            // 让 `<video>` 下一次拖动进度条时改走 206。
+            let bytes = match std::fs::read(&target) {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    return fail(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        &format!("读取视频失败：{error}"),
+                    )
+                }
+            };
+            tauri::http::Response::builder()
+                .status(StatusCode::OK)
+                .header("Content-Type", mime)
+                .header("Accept-Ranges", "bytes")
+                .header("Content-Length", total)
+                .header("Cache-Control", "no-store")
+                .body(bytes)
+                .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
+        }
+    }
+}
+
+/// 解析 `Range: bytes=a-b` / `bytes=a-` / `bytes=-n`，夹到文件范围内。
+fn parse_range(header: &str, total: u64) -> Option<(u64, u64)> {
+    let spec = header.trim().strip_prefix("bytes=")?;
+    // 多段 Range 不支持（<video> 不会发），只取第一段。
+    let first = spec.split(',').next()?.trim();
+    let (start_raw, end_raw) = first.split_once('-')?;
+
+    if start_raw.is_empty() {
+        // `bytes=-n`：最后 n 个字节。
+        let n: u64 = end_raw.trim().parse().ok()?;
+        if n == 0 {
+            return None;
+        }
+        let start = total.saturating_sub(n);
+        return Some((start, total - 1));
+    }
+
+    let start: u64 = start_raw.trim().parse().ok()?;
+    if start >= total {
+        return None;
+    }
+    let end = if end_raw.trim().is_empty() {
+        total - 1
+    } else {
+        end_raw.trim().parse::<u64>().ok()?.min(total - 1)
+    };
+    if end < start {
+        return None;
+    }
+    Some((start, end))
+}
+
+/// 只读文件的一段，不把整个视频读进内存。
+fn read_range(path: &Path, start: u64, length: u64) -> Result<Vec<u8>, String> {
+    use std::io::{Read, Seek, SeekFrom};
+
+    let mut file = std::fs::File::open(path).map_err(|error| format!("打开视频失败：{error}"))?;
+    file.seek(SeekFrom::Start(start))
+        .map_err(|error| format!("定位视频失败：{error}"))?;
+    let mut buffer = vec![0u8; length as usize];
+    file.read_exact(&mut buffer)
+        .map_err(|error| format!("读取视频失败：{error}"))?;
+    Ok(buffer)
+}
+
+/// 协议层放行的视频扩展名（比 `archive::is_video_name` 宽：
+/// 那个只收 WebView2 能解的，这里还要能读 mkv/avi 交给系统播放器）。
+fn is_any_video(name: &str) -> bool {
+    matches!(
+        name.rsplit('.')
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase()
+            .as_str(),
+        "mp4" | "m4v" | "webm" | "ogv" | "ogg" | "mkv" | "mov" | "avi" | "wmv" | "flv" | "ts"
+            | "mpg" | "mpeg" | "3gp"
+    )
+}
+
+fn stream_mime(path: &str) -> &'static str {    match path
+        .rsplit('.')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "mp4" | "m4v" => "video/mp4",
+        "webm" => "video/webm",
+        "ogv" | "ogg" => "video/ogg",
+        "mkv" => "video/x-matroska",
+        "mov" => "video/quicktime",
+        "avi" => "video/x-msvideo",
+        "wmv" => "video/x-ms-wmv",
+        "flv" => "video/x-flv",
+        "ts" => "video/mp2t",
+        "mpg" | "mpeg" => "video/mpeg",
+        "3gp" => "video/3gpp",
+        _ => "application/octet-stream",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_range;
+
+    #[test]
+    fn parses_range_headers() {
+        // 常规闭区间
+        assert_eq!(parse_range("bytes=0-99", 1000), Some((0, 99)));
+        // 开区间到文件尾
+        assert_eq!(parse_range("bytes=900-", 1000), Some((900, 999)));
+        // 末尾 n 字节
+        assert_eq!(parse_range("bytes=-100", 1000), Some((900, 999)));
+        // 结束位置越界要夹回来
+        assert_eq!(parse_range("bytes=0-99999", 1000), Some((0, 999)));
+        // 起点越界 / 反向 / 非法
+        assert_eq!(parse_range("bytes=1000-", 1000), None);
+        assert_eq!(parse_range("bytes=500-100", 1000), None);
+        assert_eq!(parse_range("items=0-1", 1000), None);
+        assert_eq!(parse_range("bytes=abc-def", 1000), None);
+        // 多段只取第一段
+        assert_eq!(parse_range("bytes=0-9,20-29", 1000), Some((0, 9)));
+    }
 }

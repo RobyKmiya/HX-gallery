@@ -127,9 +127,14 @@ function ArchiveCard({
   return (
     <article
       data-card-id={card.id}
-      data-drop-action="newseries"
-      data-drop-id={card.id}
-      data-drop-label={`与「${card.title}」建新合集`}
+      /*
+        1.4.11（管理员点名「拖到对应位置不能实现功能分离，拖放之后默认都是
+        创建合集」）：以前卡片自己就带 `data-drop-action="newseries"`，
+        于是拖到任何一张卡片上都被判成「建新合集」——收藏夹、合集、回收站
+        这些真正的落点全被卡片盖住，功能分不开。
+        现在卡片**不再是落点**，只保留 data-card-id 供「拖到卡片上」的
+        预览逻辑自己判断（见 LibraryView 的 resolveDropTarget 调用处）。
+      */
       className={`archive-card${card.missing ? " is-missing" : ""}${
         selectionMode ? " is-selecting" : ""
       }${selected ? " is-selected" : ""}${holoOn ? " holo-host" : ""}`}

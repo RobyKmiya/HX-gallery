@@ -3116,7 +3116,7 @@ async fn collections_overview(state: State<'_, AppState>) -> Result<CollectionsO
             Ok(rows.filter_map(Result::ok).collect::<Vec<_>>())
         })?;
         Ok(CollectionsOverview {            picture,
-            video: crate::videolib::video_collections(),
+            video: crate::videolib::video_collections_blocking(),
         })
     })
     .await
@@ -3200,6 +3200,11 @@ pub fn run() {    // 单实例守卫必须在建窗口之前抢：抢不到说�
         })
         .register_uri_scheme_protocol("vcover", move |context, request| {
             crate::vcover::serve_cover(context.app_handle(), request)
+        })
+        // 1.4.11：影匣视频流（支持 Range）。内置 <video> 靠它播库里的视频，
+        // 不再一律甩给系统播放器。
+        .register_uri_scheme_protocol("vstream", |_context, request| {
+            crate::videolib::serve_stream(request)
         })
         .setup(move |app| {
             // **manage 必须是 setup 闭包的第一件事**。Tauri 2 的窗口创建发生在
@@ -3465,6 +3470,7 @@ pub fn run() {    // 单实例守卫必须在建窗口之前抢：抢不到说�
             collections_overview,
             videolib::video_library_page,
             videolib::video_collections,
+            videolib::video_detail,
             videolib::video_open,
             videolib::video_reveal,
             set_rating,

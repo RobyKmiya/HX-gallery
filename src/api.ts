@@ -499,6 +499,38 @@ export const api = {
   /** 1.3.3：资源管理器定位影匣库内视频。 */
   videoReveal: (path: string) => invoke<void>("video_reveal", { path }),
 
+  /** 1.4.11：单条视频的完整详情（详情面板用，字段比列表页多）。 */
+  videoDetail: (id: number) =>
+    invoke<{
+      id: number;
+      path: string;
+      name: string;
+      duration: number;
+      width: number;
+      height: number;
+      bytes: number;
+      rating: number;
+      progress: number;
+      completed: boolean;
+      favorite: boolean;
+      note: string;
+      tags: string[];
+      thumb: string;
+      cover: string;
+      addedAt: number;
+      container: string;
+      codecVideo: string;
+      codecAudio: string;
+      lastWatchedAt: number;
+      watchCount: number;
+      sourceUrl: string;
+      sourceAuthor: string;
+      sourceSite: string;
+      collections: string[];
+      /** 内置播放器能不能直接播（WebView2 只认 mp4/webm/ogv 这一族）。 */
+      playable: boolean;
+    }>("video_detail", { id }),
+
   /** 1.3.2 M7-B：库管理概览（总量 + 最近入库，只读）。 */
   libraryOverview: () =>
     invoke<{
@@ -742,4 +774,15 @@ export function vhumbUrl(path: string): string {
 export function vcoverUrl(path: string): string {
   const name = path.split(/[\\/]/).pop() ?? "";
   return `http://vcover.localhost/${encodeURIComponent(name)}`;
+}
+
+/**
+ * 1.4.11：影匣视频流 URL（支持 Range，内置 `<video>` 直接播）。
+ *
+ * 以前双击视频一律 `video_open` 甩给系统播放器（这台机器上是 VLC），
+ * 阅读器里那套万能播放器根本没被用上。现在走这条协议：
+ * 后端按 `Range: bytes=a-b` 只读请求的那一段，几十 GB 的视频也能拖进度条。
+ */
+export function vstreamUrl(path: string): string {
+  return `http://vstream.localhost/${encodeURIComponent(path)}`;
 }
