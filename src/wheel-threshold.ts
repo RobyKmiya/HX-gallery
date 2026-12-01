@@ -38,16 +38,36 @@ export const WHEEL_THRESHOLD_MAX = 1200;
 /** 滚轮停多久复位（毫秒）。管理员要求 1 秒。 */
 export const WHEEL_RESET_MS = 1000;
 
+/**
+ * 1.4.16（管理员点名「图片翻阅时里程条设置为 0 值模式，效果要和没启用过
+ * 里程条一样」）：
+ *
+ * 阈值 0 是一个**特殊值**，不是「夹到最小值 40」。
+ * 语义是「不攒行程、不显示里程条、滚一下就翻页」——也就是完全回到
+ * 没启用里程条之前的行为。
+ *
+ * 以前 `readNumber` 会把 0 夹成 40，于是「设成 0」变成了「阈值 40」，
+ * 里程条照样冒出来，跟用户要的完全相反。
+ */
+export const WHEEL_THRESHOLD_OFF = 0;
+
 function readNumber(key: string, fallback: number): number {
   try {
     const raw = window.localStorage.getItem(key);
     if (raw === null) return fallback;
     const parsed = Number(raw);
     if (!Number.isFinite(parsed)) return fallback;
+    // 0 = 关闭（不夹到最小值）。
+    if (parsed === WHEEL_THRESHOLD_OFF) return WHEEL_THRESHOLD_OFF;
     return Math.min(WHEEL_THRESHOLD_MAX, Math.max(WHEEL_THRESHOLD_MIN, parsed));
   } catch {
     return fallback;
   }
+}
+
+/** 阈值是否处于「关闭」状态（0 = 关闭，等同没启用里程条）。 */
+export function isWheelThresholdOff(threshold: number): boolean {
+  return threshold <= WHEEL_THRESHOLD_OFF;
 }
 
 export function readImageThreshold(): number {
@@ -60,10 +80,12 @@ export function readVideoThreshold(): number {
 
 export function writeThreshold(key: string, value: number): void {
   try {
-    const clamped = Math.min(
-      WHEEL_THRESHOLD_MAX,
-      Math.max(WHEEL_THRESHOLD_MIN, Math.round(value)),
-    );
+    // 1.4.16：0 是合法的「关闭」值，不夹到最小值。
+    const rounded = Math.round(value);
+    const clamped =
+      rounded <= WHEEL_THRESHOLD_OFF
+        ? WHEEL_THRESHOLD_OFF
+        : Math.min(WHEEL_THRESHOLD_MAX, Math.max(WHEEL_THRESHOLD_MIN, rounded));
     window.localStorage.setItem(key, String(clamped));
   } catch {
     // 存不了就只在本次生效

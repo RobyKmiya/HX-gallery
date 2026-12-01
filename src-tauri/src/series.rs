@@ -67,7 +67,8 @@ pub fn list_items(
         .prepare(
             "SELECT si.archive_id, si.position, si.label,
                     COALESCE(NULLIF(a.title, ''), a.file_name),
-                    a.cover_key, a.page_count, a.missing
+                    a.cover_key, a.page_count, a.missing,
+                    a.rating, a.file_size, a.added_at, a.last_read_at, a.last_page, a.ext
              FROM series_items si
              JOIN archives a ON a.id = si.archive_id
              WHERE si.series_id = ?1 AND a.deleted_at IS NULL
@@ -87,6 +88,13 @@ pub fn list_items(
                     .map(|key| covers_dir.join(key).to_string_lossy().to_string()),
                 page_count: row.get(5)?,
                 missing: row.get::<_, i64>(6)? != 0,
+                // 1.4.16：逐话详情要展示的详细信息。
+                rating: row.get(7)?,
+                file_size: row.get(8)?,
+                added_at: row.get(9)?,
+                last_read_at: row.get(10)?,
+                last_page: row.get(11)?,
+                ext: row.get(12)?,
             })
         })
         .map_err(|e| format!("查询合集成员失败: {e}"))?;

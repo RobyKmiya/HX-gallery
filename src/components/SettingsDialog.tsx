@@ -23,7 +23,7 @@ import {
 } from "../tabSettings";
 import type { Collection, LibraryState, ViewMode } from "../types";
 import { formatBytes } from "../format";
-import { WHEEL_THRESHOLD_MAX, WHEEL_THRESHOLD_MIN } from "../wheel-threshold";
+import { WHEEL_THRESHOLD_MAX } from "../wheel-threshold";
 import {
   DEFAULT_SHORTCUTS,
   SHORTCUT_LABELS,
@@ -1274,11 +1274,16 @@ function WheelThresholdSlider({
     <div className="wheel-slider-row">
       <div className="wheel-slider-head">
         <span>{label}</span>
-        <strong>{value}</strong>
+        <strong>{value === 0 ? "关闭（滚一下就翻）" : value}</strong>
       </div>
+      {/*
+        1.4.16（管理员点名「里程条设置为 0 值模式，效果要和没启用过里程条一样」）：
+        滑条最小值从 40 改成 0——拖到最左就是「关闭」，完全不攒行程、
+        不显示里程条、滚一下就翻页，和 1.4.1 之前的行为一模一样。
+      */}
       <input
         type="range"
-        min={WHEEL_THRESHOLD_MIN}
+        min={0}
         max={WHEEL_THRESHOLD_MAX}
         step={10}
         value={value}

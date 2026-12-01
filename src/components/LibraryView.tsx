@@ -1397,14 +1397,25 @@ export default function LibraryView({
                 break;
               case "series":
                 if (target.id) {
-                  // 合集追加：先取现有成员，再把新卡排到末尾。
-                  const list = await api.listSeries();
-                  const series = list.find((entry) => entry.id === target.id);
-                  if (series) {
-                    const ids = series.items.map((entry) => entry.archiveId);
-                    if (!ids.includes(card.id)) ids.push(card.id);
-                    await api.seriesReorder(target.id, ids);
+                  /*
+                    1.4.16（管理员点名「拖未被分类的画廊进已创建的合集失效，
+                    合集内没有新加入的画廊」）：
+
+                    根因是这里用了 `seriesReorder`——它只对**已存在的**
+                    series_items 行做 UPDATE，从不 INSERT。拖进来的画集
+                    在合集里还没有行，UPDATE 影响 0 行，于是「什么也没发生」。
+
+                    正确做法是 `seriesAddArchives`（内部 INSERT OR IGNORE，
+                    自动排到末尾）。它还会跳过已经在别的合集里的画集，
+                    这正是我们想要的语义。
+                  */
+                  const added = await api.seriesAddArchives(target.id, [card.id]);
+                  if (added > 0) {
                     notify(`已加入合集「${target.label}」`, "success");
+                    // 合集卡上的「N 话」要跟着变，重新拉一次。
+                    setSeriesList(await api.listSeries());
+                  } else {
+                    notify(`「${card.title}」已在某个合集里，没有重复加入`, "info");
                   }
                 }
                 break;
@@ -2412,6 +2423,12 @@ export default function LibraryView({
     await loadCollections();
     await loadTags();
     await loadPage(1, true, true);
+    /*
+      1.4.16：广播「回收站变了」。
+      回收站面板是常驻挂载的（`<div hidden={activeKind !== "trash"}>`），
+      切标签不会重新挂载；靠这个事件让它立刻重拉，不用退出画廊再进来。
+    */
+    window.dispatchEvent(new CustomEvent("huaxia:trash-changed"));
   }, [loadCollections, loadPage, loadTags, onLibraryChanged]);
 
   const removeArchive = useCallback(

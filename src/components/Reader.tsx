@@ -41,6 +41,7 @@ import {
   readVideoThreshold,
   readWheelAction,
   readWheelHintEnabled,
+  isWheelThresholdOff,
   readWheelOpacity,
 } from "../wheel-threshold";
 import { nextIndex, readPlayOrder } from "../play-order";
@@ -1722,6 +1723,26 @@ const archiveEpochRef = useRef(0);
 
       const now = performance.now();
       const threshold = isVideoPage ? readVideoThreshold() : readImageThreshold();
+
+      /*
+        1.4.16（管理员点名「图片翻阅时里程条设置为 0 值模式，效果要和
+        没启用过里程条一样」）：
+
+        阈值 0 = 关闭。这时**完全不攒行程、不显示里程条、滚一下就翻页**，
+        和 1.4.1 之前的行为一模一样。
+        以前 0 被夹成 40，里程条照样冒出来，跟要的正好相反。
+      */
+      if (isWheelThresholdOff(threshold)) {
+        setWheelHint(null);
+        if (resetTimerRef.current) window.clearTimeout(resetTimerRef.current);
+        wheelAcc.reset();
+        event.preventDefault();
+        pausePlayback();
+        if (delta > 0) goNext();
+        else if (delta < 0) goPrev();
+        return;
+      }
+
       const direction = wheelAcc.push(delta, threshold, now);
 
       /*

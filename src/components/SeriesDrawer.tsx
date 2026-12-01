@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import CopyTitleButton from "./CopyTitleButton";
 import { api, assetUrl } from "../api";
+import { formatBytes, formatDate, formatDateTime } from "../format";
 import type { SeriesItem, SeriesSummary } from "../types";
 import {
   AlertIcon,
@@ -39,8 +40,12 @@ export default function SeriesDrawer({
   const [name, setName] = useState(series.name);
   const [note, setNote] = useState(series.note ?? "");
   const [busy, setBusy] = useState(false);
-  /** 详情 = 看信息改信息；封面墙 = 大封面简明信息，点图直接读。 */
-  const [view, setView] = useState<"detail" | "grid" | "pager">("detail");
+  /**
+   * 1.4.16（管理员点名「合集打开默认打开封面墙」）：
+   * 默认视图从 detail 改成 grid——打开合集第一眼就该看到里面有哪些画集，
+   * 而不是先看一堆可编辑的元信息。
+   */
+  const [view, setView] = useState<"detail" | "grid" | "pager">("grid");
   /**
    * 1.4.4（管理员点名「合集的详情有多页，按集数排列」）：
    * pager 视图下当前停在第几话（0-based）。翻页就是换这一话的详情。
@@ -250,13 +255,12 @@ export default function SeriesDrawer({
 
       <div className="series-toolbar">
         <div className="series-toolbar-group" role="tablist" aria-label="查看方式">
-          <button
-            type="button"
-            className={`filter-chip${view === "detail" ? " is-active" : ""}`}
-            onClick={() => setView("detail")}
-          >
-            详情
-          </button>
+          {/*
+            1.4.16（管理员点名「合集，逐话详情替换详情」）：
+            原来的「详情」是一屏可编辑的元信息（名字/简介/成员列表），
+            和「逐话详情」功能重叠。现在合并成一个「详情」= 逐话详情，
+            一话一页可翻，信息更全；封面墙仍是默认视图。
+          */}
           <button
             type="button"
             className={`filter-chip${view === "grid" ? " is-active" : ""}`}
@@ -264,13 +268,12 @@ export default function SeriesDrawer({
           >
             封面墙
           </button>
-          {/* 1.4.4：逐话详情——像单画廊详情那样一话一页，可翻。 */}
           <button
             type="button"
             className={`filter-chip${view === "pager" ? " is-active" : ""}`}
             onClick={() => setView("pager")}
           >
-            逐话详情
+            详情
           </button>
         </div>
         <select
@@ -381,6 +384,12 @@ export default function SeriesDrawer({
               </div>
               <div className="series-pager-info">
                 <h3 title={pagerItem.title}>{pagerItem.title}</h3>
+                {/*
+                  1.4.16（管理员点名「逐话详情替换详情，再多展示一点详细信息，
+                  普通画廊一样」）：把单画廊详情里那些字段都带出来——
+                  评分、格式、文件大小、入库时间、最近阅读、读到第几页、
+                  阅读进度、缺失状态、是否封面话。
+                */}
                 <dl>
                   <div>
                     <dt>集数</dt>
@@ -389,6 +398,42 @@ export default function SeriesDrawer({
                   <div>
                     <dt>页数</dt>
                     <dd>{pagerItem.pageCount} 页</dd>
+                  </div>
+                  <div>
+                    <dt>格式</dt>
+                    <dd>{(pagerItem.ext || "").toUpperCase() || "—"}</dd>
+                  </div>
+                  <div>
+                    <dt>文件大小</dt>
+                    <dd>{formatBytes(pagerItem.fileSize)}</dd>
+                  </div>
+                  <div>
+                    <dt>评分</dt>
+                    <dd>
+                      <StarIcon width={11} height={11} /> {pagerItem.rating}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>入库时间</dt>
+                    <dd>{formatDate(pagerItem.addedAt)}</dd>
+                  </div>
+                  <div>
+                    <dt>最近阅读</dt>
+                    <dd>
+                      {pagerItem.lastReadAt
+                        ? formatDateTime(pagerItem.lastReadAt)
+                        : "还没读过"}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>阅读进度</dt>
+                    <dd>
+                      {pagerItem.lastPage > 0
+                        ? pagerItem.lastPage >= pagerItem.pageCount
+                          ? "已读完"
+                          : `读到第 ${pagerItem.lastPage} / ${pagerItem.pageCount} 页`
+                        : "未开始"}
+                    </dd>
                   </div>
                   <div>
                     <dt>状态</dt>

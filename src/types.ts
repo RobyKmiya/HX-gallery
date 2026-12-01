@@ -117,6 +117,13 @@ export interface SeriesItem {
   coverPath: string | null;
   pageCount: number;
   missing: boolean;
+  /** 1.4.16：逐话详情展示的详细信息。 */
+  rating: number;
+  fileSize: number;
+  addedAt: number;
+  lastReadAt: number | null;
+  lastPage: number;
+  ext: string;
 }
 
 /** 合集（连载盒子）：只记关系，不复制文件。 */

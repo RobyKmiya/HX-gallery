@@ -63,6 +63,31 @@ export default function TrashCenter({
     void load();
   }, [load]);
 
+  /**
+   * 1.4.16（管理员点名「回收站被删除的文件没有即刻刷新，删除进入回收站的
+   * 画廊在点回收站后不会马上显示，而是退出画廊后才能显示」）：
+   *
+   * 根因是这个面板**常驻挂载**（`<div hidden={activeKind !== "trash"}>`），
+   * 上面的 `useEffect` 只在首次挂载时跑一次。之后删了画集再点回收站，
+   * 组件没有重新挂载，也就不会重新拉数据——看到的是上次的旧列表。
+   *
+   * 现在盯住 `active`：每次切到回收站标签就重新拉一次。
+   * 另外监听一个全局刷新事件，删除动作完成后立刻广播，面板即使已经打开
+   * 也会跟着更新（不用退出再进）。
+   */
+  useEffect(() => {
+    if (!active) return;
+    void load();
+  }, [active, load]);
+
+  useEffect(() => {
+    const refresh = () => {
+      if (active) void load();
+    };
+    window.addEventListener("huaxia:trash-changed", refresh);
+    return () => window.removeEventListener("huaxia:trash-changed", refresh);
+  }, [active, load]);
+
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (active && event.key === "Escape") onClose();

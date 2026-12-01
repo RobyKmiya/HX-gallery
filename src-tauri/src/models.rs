@@ -92,6 +92,15 @@ pub struct SeriesItem {
     pub cover_path: Option<String>,
     pub page_count: i64,
     pub missing: bool,
+    /// 1.4.16（管理员点名「逐话详情再多展示一点详细信息」）：
+    /// 评分 / 文件大小 / 入库时间 / 最近阅读 / 读到第几页 / 扩展名。
+    /// 这些在 `archives` 表里本来就有，只是以前没带出来。
+    pub rating: i64,
+    pub file_size: i64,
+    pub added_at: i64,
+    pub last_read_at: Option<i64>,
+    pub last_page: i64,
+    pub ext: String,
 }
 
 /// 合集（连载盒子）：挂在多本画集之上的一层分组，不持有文件。
