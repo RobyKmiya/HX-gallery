@@ -60,10 +60,17 @@ impl Level {
 pub fn init(app: &AppHandle) {
     let path = match app.path().app_config_dir() {
         Ok(dir) => dir.join("app.log"),
-        Err(_) => return,
+        Err(error) => {
+            // 1.4.16：路径拿不到时至少留个 stderr 痕迹（排查用）。
+            eprintln!("[applog] app_config_dir 失败：{error}");
+            return;
+        }
     };
     if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+        if let Err(error) = std::fs::create_dir_all(parent) {
+            eprintln!("[applog] 创建日志目录失败 {}：{error}", parent.display());
+            return;
+        }
     }
     if LOG_PATH.set(path.clone()).is_err() {
         return;
@@ -72,6 +79,16 @@ pub fn init(app: &AppHandle) {
     let (sender, receiver) = sync_channel::<String>(QUEUE_CAP);
     if SENDER.set(sender).is_err() {
         return;
+    }
+
+    // 1.4.16：启动时立刻落一条，确认写盘线程真的活着。
+    // 以前如果线程没起来，日志会静默消失，完全看不出问题。
+    if let Some(sender) = SENDER.get() {
+        let _ = sender.try_send(format!(
+            "[{}] [INFO] [applog] 日志已就绪：{}\n",
+            stamp(),
+            path.display()
+        ));
     }
 
     std::thread::Builder::new()

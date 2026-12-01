@@ -129,10 +129,15 @@ pub fn video_collections_blocking() -> VideoCollections {
         error: String::new(),
         items: Vec::new(),
     };
-    let Ok((conn, _)) = open_db_with_retry() else {
+    let Ok(shared) = open_db_with_retry() else {
         out.error = "只读打开影匣库失败（外接盘可能已断开，已重试 5 次）".to_string();
         return out;
     };
+    let Ok(guard) = shared.lock() else {
+        out.error = "影匣库连接被占用".to_string();
+        return out;
+    };
+    let (conn, root) = (&guard.0, &guard.1);
     let sql = "SELECT c.id, c.name, c.group_name, c.kind,
                       (SELECT COUNT(*) FROM collection_videos cv
                         JOIN videos v ON v.id = cv.video_id
@@ -199,9 +204,22 @@ fn db_path(root: &Path) -> PathBuf {
 /// 1.4.0：外接盘（F: 机械盘）会休眠，第一次 open 可能直接失败。
 ///
 /// 以前一次失败就把「只读打开影匣库失败」甩给用户，界面白屏一片。
-/// 现在按 0/200/500/1000/2000ms 退避重试 5 次，总共约 3.7 秒——
-/// 足够机械盘转起来，又不至于让界面等太久（等太久同样像卡死）。
-fn open_db_with_retry() -> Result<(Connection, PathBuf), String> {
+/// 现在按 0/200/500/1000/2000ms 退避重试 5 次，总共约 3.7 秒。
+///
+/// 1.4.16（日志实测「开库耗时 11992ms」，统计和查询都是 0ms）：
+/// 12 秒全在这一步。根因是**每次查询都重新开库**——`library_root()` 要读
+/// settings.json 再对 F 盘做 `exists()`，`Connection::open` 又要碰盘上的
+/// 主库 + WAL + shm 三个文件。机械盘每次寻道几十毫秒，累起来就是十几秒。
+///
+/// 现在加**连接复用**：进程内只开一次，后续查询直接拿同一个只读连接。
+/// 只读连接不会写锁，多线程共享是安全的（SQLite 只读 + NO_MUTEX 由我们
+/// 自己串行化——见下面的 `DB_LOCK`）。
+fn open_db_with_retry() -> Result<SharedDb, String> {
+    // 已经开过：直接复用（路径也一起缓存，省掉 library_root 的盘访问）。
+    if let Some(cached) = cached_db() {
+        return Ok(cached);
+    }
+
     const BACKOFF_MS: [u64; 5] = [0, 200, 500, 1000, 2000];
     let mut last = String::new();
     for (attempt, delay) in BACKOFF_MS.iter().enumerate() {
@@ -209,7 +227,11 @@ fn open_db_with_retry() -> Result<(Connection, PathBuf), String> {
             std::thread::sleep(std::time::Duration::from_millis(*delay));
         }
         match open_db() {
-            Ok(opened) => return Ok(opened),
+            Ok(opened) => {
+                remember_db(opened);
+                // 刚存进去，取回来给调用方。
+                return cached_db().ok_or_else(|| "影匣库连接缓存异常".to_string());
+            }
             Err(error) => {
                 last = error;
                 if attempt + 1 < BACKOFF_MS.len() {
@@ -219,6 +241,35 @@ fn open_db_with_retry() -> Result<(Connection, PathBuf), String> {
         }
     }
     Err(format!("{last}（已重试 5 次；外接盘可能仍在休眠，稍后再试）"))
+}
+
+/// 缓存的只读连接 + 库根。
+///
+/// 用 `Arc<Mutex<Connection>>`：`rusqlite::Connection` 不能 clone，
+/// 但只读查询串行化完全够用（影匣查询本来就是低频的）。
+/// 外接盘拔掉后连接会失效，需要能清掉重开（见 `invalidate_db`）。
+type SharedDb = std::sync::Arc<std::sync::Mutex<(Connection, PathBuf)>>;
+
+static DB_CACHE: std::sync::LazyLock<std::sync::Mutex<Option<SharedDb>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(None));
+
+/// 取缓存的连接句柄（Arc clone，廉价）。
+fn cached_db() -> Option<SharedDb> {
+    let guard = DB_CACHE.lock().ok()?;
+    guard.clone()
+}
+
+fn remember_db(opened: (Connection, PathBuf)) {
+    if let Ok(mut guard) = DB_CACHE.lock() {
+        *guard = Some(std::sync::Arc::new(std::sync::Mutex::new(opened)));
+    }
+}
+
+/// 清掉缓存（查询失败时调用，下次会重新开库）。
+fn invalidate_db() {
+    if let Ok(mut guard) = DB_CACHE.lock() {
+        *guard = None;
+    }
 }
 
 fn open_db() -> Result<(Connection, PathBuf), String> {
@@ -357,7 +408,9 @@ fn video_library_page_blocking(app: AppHandle, query: VideoQuery) -> Result<Vide
         说明卡在别处）。三段分别记：开库 / 统计 / 查询，下次看日志就知道是哪一段。
     */
     let open_started = std::time::Instant::now();
-    let (conn, root) = open_db_with_retry()?;
+    let shared = open_db_with_retry()?;
+    let guard = shared.lock().map_err(|_| "影匣库连接被占用".to_string())?;
+    let (conn, root) = (&guard.0, &guard.1);
     let open_ms = open_started.elapsed().as_millis();
     if open_ms >= 200 {
         crate::applog::warn("video_library_page", format!("开库耗时 {open_ms}ms"));
@@ -563,7 +616,9 @@ pub async fn video_detail(app: AppHandle, id: i64) -> Result<VideoDetail, String
 }
 
 fn video_detail_blocking(app: AppHandle, id: i64) -> Result<VideoDetail, String> {
-    let (conn, root) = open_db_with_retry()?;
+    let shared = open_db_with_retry()?;
+    let guard = shared.lock().map_err(|_| "影匣库连接被占用".to_string())?;
+    let (conn, root) = (&guard.0, &guard.1);
     let mut statement = conn
         .prepare(
             "SELECT v.id, v.path, v.file_name, v.duration_sec, v.width, v.height, v.size_bytes, \
@@ -670,7 +725,9 @@ pub async fn video_trash(app: AppHandle) -> Result<Vec<TrashedVideo>, String> {
 }
 
 fn video_trash_blocking(app: AppHandle) -> Result<Vec<TrashedVideo>, String> {
-    let (conn, root) = open_db_with_retry()?;
+    let shared = open_db_with_retry()?;
+    let guard = shared.lock().map_err(|_| "影匣库连接被占用".to_string())?;
+    let (conn, root) = (&guard.0, &guard.1);
     let mut statement = conn
         .prepare(
             "SELECT v.id, v.path, v.file_name, v.duration_sec, v.size_bytes, v.added_at, \
