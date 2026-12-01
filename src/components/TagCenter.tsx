@@ -6,6 +6,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { dragRegionProps } from "../window-drag";
 import { api, assetUrl } from "../api";
 import ContextMenu, { SEP, item as menuItem } from "./ContextMenu";
 import { useLibraryActions } from "../libraryActions";
@@ -636,7 +637,7 @@ export default function TagCenter({
         aria-label="标签中心"
         onClick={(event) => event.stopPropagation()}
       >
-        <header className="tag-center-head">
+        <header className="tag-center-head" {...dragRegionProps()}>
           <div className="tag-center-title">
             <span className="tag-center-mark">
               <TagIcon width={19} height={19} />

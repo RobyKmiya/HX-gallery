@@ -12739,3 +12739,187 @@ body.is-marquee-dragging {
   color: var(--faint);
   text-align: center;
 }
+
+
+/* ============================================================
+   1.4.20：工具栏渐变（边缘色深、向内色浅）
+   ------------------------------------------------------------
+   管理员点名「工具栏做渐变色处理，边缘色深向内色浅」。
+   顶栏从上往下由深到浅，底栏从下往上由深到浅，中间最亮——
+   视觉上像一条被光打亮的横带，比纯色有层次又不抢内容。
+   ============================================================ */
+.topbar,
+.topbar.is-dense {
+  background: linear-gradient(
+    180deg,
+    rgba(8, 9, 12, 0.94) 0%,
+    rgba(18, 20, 26, 0.86) 55%,
+    rgba(26, 29, 37, 0.78) 100%
+  );
+}
+
+.reader-head {
+  background: linear-gradient(
+    180deg,
+    #090a0e 0%,
+    #111319 60%,
+    #171a22 100%
+  );
+}
+
+.reader-bar {
+  background: linear-gradient(
+    0deg,
+    #090a0e 0%,
+    #111319 60%,
+    #171a22 100%
+  );
+}
+
+.workspace-tabs {
+  background: linear-gradient(
+    180deg,
+    #0b0c10 0%,
+    #14161c 70%,
+    #1a1d25 100%
+  ) !important;
+}
+
+/* 右键菜单：条目多时内部滚动，绝不超出屏幕。 */
+.ctx-menu {
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+
+/* ============================================================
+   1.4.20：内置播放器控制条（画匣风格）
+   ------------------------------------------------------------
+   管理员点名「内置播放器优化，学习 VideoLibrary_Share.zip，
+   界面内视频播放的工具栏还需优化，风格借鉴画匣工具栏」。
+   参考项目用 mpv+uosc，这里用原生 <video> 能做的部分做成紧凑条。
+   ============================================================ */
+.vp-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 10px 8px;
+  /* 边缘深、向内浅（与工具栏渐变同一套）。 */
+  background: linear-gradient(
+    0deg,
+    rgba(6, 7, 10, 0.96) 0%,
+    rgba(14, 16, 21, 0.88) 60%,
+    rgba(20, 23, 30, 0.6) 100%
+  );
+  opacity: 0;
+  transform: translateY(100%);
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+/* 鼠标靠近播放区底部才浮出（不挡画面）。 */
+.video-detail-stage:hover .vp-bar,
+.vp-bar:hover,
+.vp-bar:focus-within {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.vp-progress {
+  position: relative;
+  height: 14px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+}
+
+.vp-progress::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.vp-progress-fill {
+  position: absolute;
+  left: 0;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--accent-strong, #e8a35c);
+  pointer-events: none;
+}
+
+.vp-progress-hover {
+  position: absolute;
+  bottom: 16px;
+  transform: translateX(-50%);
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: rgba(0, 0, 0, 0.82);
+  color: #fff;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.vp-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.vp-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 24px;
+  padding: 0 6px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.86);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.vp-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+}
+
+.vp-time {
+  margin-left: 6px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.72);
+  white-space: nowrap;
+}
+
+.vp-spacer {
+  flex: 1 1 auto;
+}
+
+.vp-volume {
+  width: 64px;
+  height: 3px;
+  accent-color: var(--accent-strong, #e8a35c);
+  cursor: pointer;
+}
+
+/* 沉浸态：控制条常显（不再靠悬停）。 */
+.video-detail.is-immersive .vp-bar {
+  opacity: 1;
+  transform: translateY(0);
+}

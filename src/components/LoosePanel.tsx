@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { dragRegionProps } from "../window-drag";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { api } from "../api";
 import type { LooseImage, LooseImageCollection } from "../types";
@@ -307,7 +308,7 @@ export default function LoosePanel({
       aria-label="散图收藏夹"
       onClick={isPage ? undefined : (event) => event.stopPropagation()}
     >
-        <header className="queue-panel-head">
+        <header className="queue-panel-head" {...dragRegionProps()}>
           <div>
             <p className="eyebrow">LOOSE IMAGES</p>
             <h2>散图收藏夹</h2>

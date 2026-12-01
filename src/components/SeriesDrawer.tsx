@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { dragRegionProps } from "../window-drag";
 import CopyTitleButton from "./CopyTitleButton";
 import { api, assetUrl } from "../api";
 import { formatBytes, formatDate, formatDateTime } from "../format";
@@ -214,7 +215,7 @@ export default function SeriesDrawer({
 
   return (
     <aside className="series-drawer" aria-label={`合集 ${series.name}`}>
-      <header className="series-drawer-head">
+      <header className="series-drawer-head" {...dragRegionProps()}>
         <div>
           <p className="eyebrow">SERIES</p>
           <input

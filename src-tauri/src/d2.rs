@@ -135,16 +135,52 @@ const D2_INIT_SCRIPT: &str = r###"
     }
     var doc = document;
     var guard = 0;
+    /*
+      1.4.20（管理员点名「最近下载的 exhentai 作品只获取得到 20 页」）：
+
+      根因：翻页只认 `#unext` 一个选择器。exhentai 改版/登录态差异时
+      这个 id 可能变成别的形状（`a#unext` 在 `.gtb` 里、或只剩文本「>」），
+      选择器一失效就只拿到第一页的 20 张，后面的页全丢。
+
+      现在三重兜底，任一命中就继续翻：
+      1. `#unext`（原路径）；
+      2. `.gtb a` 里文本是 `>` / `Next` / `下一页` 的那个；
+      3. 用 `?p=N` 递增探测——exhentai 的缩略图分页就是 `?p=0,1,2…`，
+         只要这一页还能抓到 `#gdt a` 就说明还有内容。
+    */
+    function nextHrefOf(d) {
+      var a = d.querySelector("#unext");
+      if (a && a.href) return a.href;
+      var cands = d.querySelectorAll(".gtb a, a.gtb, .gt a");
+      for (var i = 0; i < cands.length; i++) {
+        var txt = (cands[i].textContent || "").trim();
+        if (txt === ">" || txt === "»" || /next|下一页/i.test(txt)) {
+          if (cands[i].href) return cands[i].href;
+        }
+      }
+      return "";
+    }
+    var baseUrl = location.href.split("?")[0];
+    var pIndex = 0;
     while (doc && guard < 500) {
       guard++;
       grab(doc);
-      var next = doc.querySelector("#unext");
-      var nextHref = next && next.href ? next.href : "";
-      if (!nextHref || seen["#next#" + nextHref]) break;
+
+      var nextHref = nextHrefOf(doc);
+      if (!nextHref) {
+        // 兜底：用 ?p=N 递增探测，直到某一页抓不到东西。
+        pIndex++;
+        nextHref = baseUrl + "?p=" + pIndex;
+      }
+      if (seen["#next#" + nextHref]) break;
       seen["#next#" + nextHref] = 1;
+
       var html;
       try { html = await fetchText(nextHref); } catch (e) { break; }
-      doc = new DOMParser().parseFromString(html, "text/html");
+      var nextDoc = new DOMParser().parseFromString(html, "text/html");
+      // 探测页一张都没抓到 = 到头了。
+      if (!nextDoc.querySelector("#gdt a")) break;
+      doc = nextDoc;
     }
     return urls;
   }

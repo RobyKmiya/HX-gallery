@@ -12,6 +12,7 @@
  *   而不是偷偷去写别人的库。
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { dragRegionProps } from "../window-drag";
 import { api, vcoverUrl, vhumbUrl } from "../api";
 import { notifyModalClose, notifyModalOpen } from "../modalBus";
 import { AlertIcon, FilmIcon, PlayIcon, RevealIcon, TrashIcon } from "./Icons";
@@ -106,7 +107,7 @@ export default function VideoTrashPanel({
         role="dialog"
         aria-label="影匣回收站"
       >
-        <header className="video-trash-head">
+        <header className="video-trash-head" {...dragRegionProps()}>
           <div>
             <h2>
               <TrashIcon width={16} height={16} /> 影匣回收站

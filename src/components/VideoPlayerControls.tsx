@@ -1,0 +1,287 @@
+/**
+ * 1.4.20：内置播放器控制条（管理员点名「内置播放器优化，学习该项目
+ * VideoLibrary_Share.zip，界面内视频播放的工具栏还需优化，风格借鉴画匣工具栏，
+ * 必要的工具按钮还要加入」）。
+ *
+ * 参考项目用的是 mpv + uosc，工具栏是：
+ *   暂停/下一集 | 弹性空白 | 画质 / 倍速 / 字幕 / 播放列表 / 画中画 / 更多 / 全屏
+ *
+ * 这里用原生 <video> 能做的部分，做成画匣风格的紧凑控制条：
+ * - 播放/暂停、上一集/下一集（队列）
+ * - 可拖进度条 + 时间显示（悬停显示目标时间）
+ * - 音量（静音切换 + 滑条）
+ * - 倍速（0.5 / 0.75 / 1 / 1.25 / 1.5 / 2 / 3）
+ * - 逐帧（← →，暂停时精确 ±1/30 秒）
+ * - 截图当前帧（canvas 导出 PNG）
+ * - 画中画（浏览器原生 PiP）
+ * - 全屏
+ *
+ * 不用原生 controls：原生那套在深色主题里是白底，和画匣风格不搭，
+ * 而且没法加「下一集」「截图」这些按钮。
+ */
+import { useCallback, useEffect, useRef, useState } from "react";
+
+const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3];
+
+function fmt(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
+  const total = Math.floor(seconds);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  return h > 0
+    ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`
+    : `${m}:${String(s).padStart(2, "0")}`;
+}
+
+export default function VideoPlayerControls({
+  videoRef,
+  onNext,
+  onNotify,
+}: {
+  videoRef: React.RefObject<HTMLVideoElement | null>;
+  /** 队列里还有下一个时传，显示「下一集」。 */
+  onNext?: () => void;
+  onNotify?: (message: string, kind?: "info" | "success" | "error") => void;
+}) {
+  const [playing, setPlaying] = useState(false);
+  const [current, setCurrent] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [volume, setVolume] = useState(1);
+  const [muted, setMuted] = useState(false);
+  const [speed, setSpeed] = useState(1);
+  const [hoverAt, setHoverAt] = useState<number | null>(null);
+  const barRef = useRef<HTMLDivElement | null>(null);
+
+  // 同步播放器状态（video 元素是唯一真源，这里只做镜像）。
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    const sync = () => {
+      setPlaying(!video.paused && !video.ended);
+      setCurrent(video.currentTime);
+      setDuration(video.duration || 0);
+      setVolume(video.volume);
+      setMuted(video.muted);
+      setSpeed(video.playbackRate);
+    };
+    sync();
+    const events = [
+      "play",
+      "pause",
+      "timeupdate",
+      "durationchange",
+      "volumechange",
+      "ratechange",
+      "ended",
+      "loadedmetadata",
+    ];
+    for (const name of events) video.addEventListener(name, sync);
+    return () => {
+      for (const name of events) video.removeEventListener(name, sync);
+    };
+  }, [videoRef]);
+
+  const togglePlay = useCallback(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (video.paused) void video.play().catch(() => {});
+    else video.pause();
+  }, [videoRef]);
+
+  /** 进度条：点哪跳哪（按比例算时间）。 */
+  const seekTo = useCallback(
+    (clientX: number) => {
+      const video = videoRef.current;
+      const bar = barRef.current;
+      if (!video || !bar || !duration) return;
+      const rect = bar.getBoundingClientRect();
+      const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+      video.currentTime = ratio * duration;
+    },
+    [videoRef, duration],
+  );
+
+  /** 逐帧：暂停时精确 ±1/30 秒（mpv 的 Shift+←→ 同款）。 */
+  const stepFrame = useCallback(
+    (direction: -1 | 1) => {
+      const video = videoRef.current;
+      if (!video) return;
+      video.pause();
+      video.currentTime = Math.max(0, video.currentTime + direction / 30);
+    },
+    [videoRef],
+  );
+
+  const cycleSpeed = useCallback(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    const index = SPEEDS.indexOf(video.playbackRate);
+    const next = SPEEDS[(index + 1) % SPEEDS.length];
+    video.playbackRate = next;
+    onNotify?.(`倍速 ${next}x`, "info");
+  }, [videoRef, onNotify]);
+
+  /** 截图当前帧：canvas 导出 PNG 存到剪贴板。 */
+  const snapshot = useCallback(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    try {
+      const canvas = document.createElement("canvas");
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.drawImage(video, 0, 0);
+      canvas.toBlob((blob) => {
+        if (!blob) return;
+        void navigator.clipboard
+          ?.write([new ClipboardItem({ "image/png": blob })])
+          .then(() => onNotify?.("当前帧已复制到剪贴板", "success"))
+          .catch(() => onNotify?.("截图失败：剪贴板不可用", "error"));
+      }, "image/png");
+    } catch {
+      onNotify?.("截图失败（跨域或解码器限制）", "error");
+    }
+  }, [videoRef, onNotify]);
+
+  const togglePip = useCallback(async () => {
+    const video = videoRef.current;
+    if (!video) return;
+    try {
+      if (document.pictureInPictureElement) await document.exitPictureInPicture();
+      else await video.requestPictureInPicture();
+    } catch {
+      onNotify?.("画中画不可用", "info");
+    }
+  }, [videoRef, onNotify]);
+
+  const toggleFullscreen = useCallback(async () => {
+    const video = videoRef.current;
+    if (!video) return;
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await video.parentElement?.requestFullscreen();
+    } catch {
+      onNotify?.("全屏不可用", "info");
+    }
+  }, [videoRef, onNotify]);
+
+  const progress = duration > 0 ? (current / duration) * 100 : 0;
+
+  return (
+    <div className="vp-bar" onClick={(event) => event.stopPropagation()}>
+      {/* 进度条：点哪跳哪，悬停显示目标时间。 */}
+      <div
+        className="vp-progress"
+        ref={barRef}
+        onPointerDown={(event) => {
+          seekTo(event.clientX);
+          const move = (e: PointerEvent) => seekTo(e.clientX);
+          const up = () => {
+            window.removeEventListener("pointermove", move, true);
+            window.removeEventListener("pointerup", up, true);
+          };
+          window.addEventListener("pointermove", move, true);
+          window.addEventListener("pointerup", up, true);
+        }}
+        onPointerMove={(event) => {
+          const bar = barRef.current;
+          if (!bar || !duration) return;
+          const rect = bar.getBoundingClientRect();
+          const ratio = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
+          setHoverAt(ratio * duration);
+        }}
+        onPointerLeave={() => setHoverAt(null)}
+      >
+        <span className="vp-progress-fill" style={{ width: `${progress}%` }} />
+        {hoverAt !== null ? (
+          <span
+            className="vp-progress-hover"
+            style={{ left: `${duration > 0 ? (hoverAt / duration) * 100 : 0}%` }}
+          >
+            {fmt(hoverAt)}
+          </span>
+        ) : null}
+      </div>
+
+      <div className="vp-row">
+        <button type="button" className="vp-btn" onClick={togglePlay} title="播放 / 暂停（空格）">
+          {playing ? "❚❚" : "▶"}
+        </button>
+        <button
+          type="button"
+          className="vp-btn"
+          onClick={() => stepFrame(-1)}
+          title="上一帧（暂停时精确）"
+        >
+          ◀|
+        </button>
+        <button
+          type="button"
+          className="vp-btn"
+          onClick={() => stepFrame(1)}
+          title="下一帧（暂停时精确）"
+        >
+          |▶
+        </button>
+        {onNext ? (
+          <button type="button" className="vp-btn" onClick={onNext} title="队列里的下一个">
+            ⏭
+          </button>
+        ) : null}
+
+        <span className="vp-time">
+          {fmt(current)} / {fmt(duration)}
+        </span>
+
+        <span className="vp-spacer" />
+
+        <button type="button" className="vp-btn" onClick={cycleSpeed} title="切换倍速">
+          {speed}x
+        </button>
+        <button
+          type="button"
+          className="vp-btn"
+          onClick={() => {
+            const video = videoRef.current;
+            if (!video) return;
+            video.muted = !video.muted;
+          }}
+          title="静音"
+        >
+          {muted || volume === 0 ? "🔇" : "🔊"}
+        </button>
+        <input
+          className="vp-volume"
+          type="range"
+          min={0}
+          max={1}
+          step={0.05}
+          value={muted ? 0 : volume}
+          onChange={(event) => {
+            const video = videoRef.current;
+            if (!video) return;
+            video.volume = Number(event.target.value);
+            video.muted = Number(event.target.value) === 0;
+          }}
+          title="音量"
+        />
+        <button type="button" className="vp-btn" onClick={snapshot} title="截图当前帧到剪贴板">
+          ⛶
+        </button>
+        <button type="button" className="vp-btn" onClick={() => void togglePip()} title="画中画">
+          ⧉
+        </button>
+        <button
+          type="button"
+          className="vp-btn"
+          onClick={() => void toggleFullscreen()}
+          title="全屏"
+        >
+          ⛶⛶
+        </button>
+      </div>
+    </div>
+  );
+}

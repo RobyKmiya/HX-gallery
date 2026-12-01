@@ -14,10 +14,44 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, vcoverUrl, vhumbUrl } from "../api";
+import { dragRegionProps } from "../window-drag";
 import ContextMenu, { SEP, item as menuItem } from "./ContextMenu";
 import { holoActiveFor, readHoloStrength } from "./PersonalizeSettings";
 import VideoDetailPanel from "./VideoDetailPanel";
 import { CloseIcon, DownloadIcon, SearchIcon } from "./Icons";
+
+/**
+ * 1.4.20：影匣列表的 stale-while-revalidate 缓存（模块级）。
+ *
+ * 管理员点名「退出画匣一段时间后进入影匣还是要加载，能不能保存状态，
+ * 后台懒检测更新，当预览到对应界面时还是用之前保存的数据，
+ * 但是发送了数据更新请求后台加载，等数据都加载好了再瞬间替换」。
+ *
+ * 做法：切走再切回来时先用缓存**瞬间渲染**（不白屏、不转圈），
+ * 同时后台发一次查询，回来再替换——用户看到的是「立刻有内容」。
+ *
+ * 放模块级（不是组件 state）：组件卸载重挂也能命中，
+ * 这正是「退出画匣一段时间后进入影匣还是要加载」要解决的。
+ * 上限 8 个查询条件，够覆盖常用组合，又不会无限涨。
+ */
+interface VideoListCacheEntry {
+  items: unknown[];
+  total: number;
+  root: string;
+  tagged: number;
+  withThumb: number;
+  at: number;
+}
+const VIDEO_LIST_CACHE = new Map<string, VideoListCacheEntry>();
+const VIDEO_LIST_CACHE_LIMIT = 8;
+
+function rememberVideoList(key: string, entry: VideoListCacheEntry): void {
+  VIDEO_LIST_CACHE.set(key, entry);
+  if (VIDEO_LIST_CACHE.size > VIDEO_LIST_CACHE_LIMIT) {
+    const oldest = VIDEO_LIST_CACHE.keys().next().value;
+    if (oldest !== undefined) VIDEO_LIST_CACHE.delete(oldest);
+  }
+}
 import {
   CARD_SIZE_EVENT,
   clampCardsPerRow,
@@ -163,6 +197,18 @@ export default function VideoLibraryView({
   const [ctx, setCtx] = useState<{ x: number; y: number; item: VideoItem } | null>(null);
   /** 1.4.11：详情面板目标（autoPlay = 双击进来的，直接进沉浸播放）。 */
   const [detailTarget, setDetailTarget] = useState<{ id: number; autoPlay: boolean } | null>(null);
+  /**
+   * 1.4.20（管理员点名「影匣的框选播放没有排序队列，无法按需开始播放多个视频，
+   * 只能一个一个放」）：
+   *
+   * 框选一批视频后，按**选中顺序**组成播放队列，从第一个开始连续播；
+   * 播完一个自动接下一个，不用一个个点。
+   *
+   * 队列存在 state 里，详情面板通过 props 拿到「当前是第几个 / 共几个」，
+   * 播完自动切下一个（见 VideoDetailPanel 的 onEnded）。
+   */
+  const [playQueue, setPlayQueue] = useState<number[]>([]);
+  const [queueIndex, setQueueIndex] = useState(0);
   /** 1.4.0：首次加载（含外接盘唤醒）与「加载更多」分开显示，文案不一样。 */
   const [firstLoad, setFirstLoad] = useState(true);
   const pageSize = 48;
@@ -173,6 +219,28 @@ export default function VideoLibraryView({
   const gridRef = useRef<HTMLDivElement | null>(null);
   /** 当前查询条件（切条件时重置分页，避免旧结果拼进新结果）。 */
   const queryKeyRef = useRef("");
+
+
+  /**
+   * 1.4.20：切回来时先用缓存瞬间渲染（stale-while-revalidate 的 stale 半段）。
+   *
+   * 只在「条件没变、手上没数据」时灌缓存——有数据就不覆盖，
+   * 免得把用户正在看的新结果顶回旧的。
+   */
+  useEffect(() => {
+    if (!active) return;
+    if (items.length > 0) return;
+    const key = `${search}|${sort}|${collection}|${favoriteOnly}`;
+    const hit = VIDEO_LIST_CACHE.get(key);
+    if (!hit) return;
+    setItems(hit.items as typeof items);
+    setTotal(hit.total);
+    setRoot(hit.root);
+    setTagged(hit.tagged);
+    setWithThumb(hit.withThumb);
+    setFirstLoad(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active]);
 
   const load = useCallback(
     async (nextPage: number, replace: boolean, overrideSearch?: string) => {
@@ -195,6 +263,20 @@ export default function VideoLibraryView({
         setWithThumb(data.with_thumb);
         setItems((prev) => (replace ? data.items : [...prev, ...data.items]));
         setPage(nextPage);
+        // 1.4.20：第一页写进缓存，下次切回来先用它瞬间渲染。
+        if (replace && nextPage === 1) {
+          rememberVideoList(
+            `${overrideSearch ?? search}|${sort}|${collection}|${favoriteOnly}`,
+            {
+              items: data.items,
+              total: data.total,
+              root: data.root,
+              tagged: data.tagged,
+              withThumb: data.with_thumb,
+              at: Date.now(),
+            },
+          );
+        }
       } catch (e) {
         setError(String(e));
         if (replace) setItems([]);
@@ -338,6 +420,22 @@ export default function VideoLibraryView({
       const box = marqueeRef.current;
       const grid = gridRef.current;
 
+      /*
+        1.4.20（管理员点名「影匣框选还会选中一堆文本」）：
+
+        根因：框选是 pointer 事件自己实现的，浏览器不知道我们在拖框，
+        于是按默认行为做**文本选择**——拖过卡片标题、tag、文件名时全被选蓝。
+
+        修法两条一起上：
+        1. pointerdown 立刻 preventDefault（阻止默认的文本选择起点）；
+        2. 拖框期间给 body 加 is-marquee-dragging（CSS 里 user-select:none），
+           松手摘掉。只靠 CSS 不够——选择起点在 pointerdown 那一刻就定了。
+      */
+      event.preventDefault();
+      document.body.classList.add("is-marquee-dragging");
+      // 清掉可能已经存在的选区（上一次拖框残留）。
+      window.getSelection()?.removeAllRanges();
+
       const onMove = (moveEvent: PointerEvent) => {
         const rect = rectFromPoints(startX, startY, moveEvent.clientX, moveEvent.clientY);
         if (!started) {
@@ -360,6 +458,7 @@ export default function VideoLibraryView({
         window.removeEventListener("pointerup", finish, true);
         if (box) box.style.display = "none";
         setMarqueeActive(false);
+        document.body.classList.remove("is-marquee-dragging");
       };
 
       window.addEventListener("pointermove", onMove, true);
@@ -664,7 +763,7 @@ export default function VideoLibraryView({
         同一个标题区、同一个 `.search-field` 搜索框、同一套 `.btn-compact`
         与 `.select-field` 尺寸。两边顶栏高度恒定一致，切形态不跳。
       */}
-      <header className="topbar is-dense">
+      <header className="topbar is-dense" {...dragRegionProps()}>
         <div className="topbar-title">
           <h1>{activeFolderPath ? "文件管理" : "视频库"}</h1>
           <span className="title-meta" title={activeFolderPath || root}>
@@ -827,6 +926,24 @@ export default function VideoLibraryView({
       {selectedIds.length > 0 ? (
         <div className="vl-selection-bar">
           <span className="vl-selection-count">已选 {selectedIds.length} 个</span>
+          {/* 1.4.20：按选中顺序组成播放队列，连续播。 */}
+          <button
+            type="button"
+            className="btn btn-primary btn-compact"
+            onClick={() => {
+              // 按 items 的展示顺序取选中项，保证队列顺序 = 用户看到的顺序。
+              const ordered = items
+                .filter((entry) => selectedIds.includes(entry.id))
+                .map((entry) => entry.id);
+              if (ordered.length === 0) return;
+              setPlayQueue(ordered);
+              setQueueIndex(0);
+              setDetailTarget({ id: ordered[0], autoPlay: true });
+            }}
+            title="按选中顺序连续播放这些视频"
+          >
+            ▶ 队列播放
+          </button>
           <button
             type="button"
             className="btn btn-ghost btn-compact"
@@ -903,8 +1020,27 @@ export default function VideoLibraryView({
         <VideoDetailPanel
           id={detailTarget.id}
           autoPlay={detailTarget.autoPlay}
-          onClose={() => setDetailTarget(null)}
+          onClose={() => {
+            setDetailTarget(null);
+            setPlayQueue([]);
+            setQueueIndex(0);
+          }}
           onNotify={onNotify}
+          /* 1.4.20：队列播放——播完自动接下一个。 */
+          queuePosition={
+            playQueue.length > 1
+              ? { index: queueIndex + 1, total: playQueue.length }
+              : null
+          }
+          onQueueNext={
+            playQueue.length > 1 && queueIndex + 1 < playQueue.length
+              ? () => {
+                  const next = queueIndex + 1;
+                  setQueueIndex(next);
+                  setDetailTarget({ id: playQueue[next], autoPlay: true });
+                }
+              : undefined
+          }
         />
       ) : null}
     </div>

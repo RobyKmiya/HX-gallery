@@ -10,6 +10,7 @@
  * 拖拽卡片就能改顺序——顺序就是话数，直接落库（series_reorder）。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { dragRegionProps } from "../window-drag";
 import { api, assetUrl } from "../api";
 import { formatBytes } from "../format";
 import type { SeriesItem, SeriesSummary } from "../types";
@@ -137,7 +138,7 @@ export default function SeriesTab({
 
   return (
     <div className="series-tab">
-      <header className="series-tab-head">
+      <header className="series-tab-head" {...dragRegionProps()}>
         <button
           type="button"
           className="icon-button"

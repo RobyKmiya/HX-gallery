@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { dragRegionProps } from "../window-drag";
 import { api } from "../api";
 import type { Queue, QueueFillReport, Tag } from "../types";
 import { tagMatchesKeyword } from "../tags";
@@ -160,7 +161,7 @@ export default function QueuePanel({
         aria-label="待看目录"
         onClick={(event) => event.stopPropagation()}
       >
-        <header className="queue-panel-head">
+        <header className="queue-panel-head" {...dragRegionProps()}>
           <div>
             <p className="eyebrow">WATCH LIST</p>
             <h2>待看目录</h2>

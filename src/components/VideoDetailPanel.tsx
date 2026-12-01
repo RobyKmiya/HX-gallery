@@ -16,9 +16,11 @@
  *    评分/进度/来源站点与作者/所属合集/全部 tag/备注。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { dragRegionProps } from "../window-drag";
 import { api, vcoverUrl, vhumbUrl, vstreamUrl } from "../api";
 import { notifyModalClose, notifyModalOpen } from "../modalBus";
 import { CloseIcon, FilmIcon, PlayIcon, RevealIcon, StarIcon } from "./Icons";
+import VideoPlayerControls from "./VideoPlayerControls";
 
 export interface VideoDetailData {  id: number;
   path: string;
@@ -106,11 +108,23 @@ export default function VideoDetailPanel({
   onNotify,
   /** 打开时直接进沉浸播放（双击进来的路径）。 */
   autoPlay = false,
+  queuePosition = null,
+  onQueueNext,
 }: {
   id: number;
   onClose: () => void;
   onNotify?: (message: string, kind?: "info" | "success" | "error") => void;
   autoPlay?: boolean;
+  /**
+   * 1.4.20：队列播放位置（第几个 / 共几个）。null = 不在队列里。
+   *
+   * 管理员点名「影匣的框选播放没有排序队列，无法按需开始播放多个视频，
+   * 只能一个一个放」——现在框选后点「队列播放」，按选中顺序连续播，
+   * 播完一个自动接下一个。
+   */
+  queuePosition?: { index: number; total: number } | null;
+  /** 播完当前这个后切下一个（队列末尾时为 undefined）。 */
+  onQueueNext?: () => void;
 }) {
   const [detail, setDetail] = useState<VideoDetailData | null>(null);
   const [error, setError] = useState("");
@@ -182,7 +196,7 @@ export default function VideoDetailPanel({
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         if (immersive) setImmersive(false);
-        else onClose();
+        else closeNow();
       }
     };
     window.addEventListener("keydown", onKey);
@@ -211,7 +225,7 @@ export default function VideoDetailPanel({
       if (immersive) {
         setImmersive(false);
       } else {
-        onClose();
+        closeNow();
       }
     };
     window.addEventListener("auxclick", handleSide, true);
@@ -246,6 +260,26 @@ export default function VideoDetailPanel({
     }, 60);
   }, [detail, onNotify]);
 
+  /**
+   * 1.4.20：关闭时立刻释放播放器，不等 React 卸载。
+   *
+   * <video> 卸载时浏览器要回收解码器，几十毫秒到几百毫秒不等；
+   * 先 pause + 清 src 能让它立刻松手，关闭手感就顺了。
+   */
+  const closeNow = useCallback(() => {
+    const video = videoRef.current;
+    if (video) {
+      try {
+        video.pause();
+        video.removeAttribute("src");
+        video.load();
+      } catch {
+        // 已经卸载/异常：忽略
+      }
+    }
+    onClose();
+  }, [onClose]);
+
   const reveal = () => {
     if (!detail) return;
     void api.videoReveal(detail.path).catch(() => {});
@@ -259,7 +293,7 @@ export default function VideoDetailPanel({
   return (
     <div
       className={`modal-backdrop${immersive ? " is-immersive-backdrop" : ""}`}
-      onClick={onClose}
+      onClick={closeNow}
     >
       <div
         className={`video-detail${immersive ? " is-immersive" : ""}`}
@@ -271,10 +305,16 @@ export default function VideoDetailPanel({
           1.4.13：沉浸播放时顶栏自动收起，鼠标靠上边缘才浮出来。
           这样「双击直接全屏沉浸」是真的全屏——不是带一条工具栏的伪全屏。
         */}
-        <header className="video-detail-head">
+        <header className="video-detail-head" {...dragRegionProps()}>
           <div className="video-detail-title">
             <FilmIcon width={16} height={16} />
             <strong title={detail?.name ?? ""}>{detail?.name ?? "读取中…"}</strong>
+            {/* 1.4.20：队列位置提示。 */}
+            {queuePosition ? (
+              <span className="video-detail-queue">
+                队列 {queuePosition.index} / {queuePosition.total}
+              </span>
+            ) : null}
           </div>
           <div className="video-detail-actions">
             {detail ? (
@@ -311,7 +351,7 @@ export default function VideoDetailPanel({
                 </button>
               </>
             ) : null}
-            <button type="button" className="icon-button" onClick={onClose} aria-label="关闭">
+            <button type="button" className="icon-button" onClick={closeNow} aria-label="关闭">
               <CloseIcon width={16} height={16} />
             </button>
           </div>
@@ -330,21 +370,35 @@ export default function VideoDetailPanel({
           <div className="video-detail-body">
             <div className="video-detail-stage">
               {immersive && detail.playable ? (
+                /* 1.4.20：video + 自定义控制条要包一层（JSX 只能有一个父元素）。 */
+                <div className="video-detail-player-wrap">
                 <video
                   ref={videoRef}
                   className="video-detail-player"
                   src={vstreamUrl(detail.path)}
                   poster={poster || undefined}
-                  controls
+                  /* 1.4.20：不用原生 controls——原生那套在深色主题里是白底，
+                     和画匣风格不搭，也没法加「下一集」「截图」这些按钮。
+                     改用 VideoPlayerControls（画匣风格紧凑控制条）。 */
                   autoPlay
                   playsInline
                   preload="metadata"
                   onDoubleClick={() => setImmersive(false)}
+                  /* 1.4.20：队列播放——播完自动接下一个。 */
+                  onEnded={() => {
+                    if (onQueueNext) onQueueNext();
+                  }}
                   onError={() => {
                     setError("内置播放器打不开这个文件，试试「外部播放」");
                     setImmersive(false);
                   }}
                 />
+                <VideoPlayerControls
+                  videoRef={videoRef}
+                  onNext={onQueueNext}
+                  onNotify={onNotify}
+                />
+                </div>
               ) : (
                 <button
                   type="button"

@@ -20,6 +20,7 @@ import { formatBytes } from "../format";
 import { rangeSelection } from "../selection";
 import { tagMatchesKeyword } from "../tags";
 import { isOutsideWindow, resolveDropTarget, type DropTarget } from "../card-drag";
+import { dragRegionProps } from "../window-drag";
 import {
   CARD_SIZE_EVENT,
   clampCardsPerRow,
@@ -925,6 +926,11 @@ export default function LibraryView({
       const box = marqueeRef.current;
       const grid = gridRef.current;
 
+      // 1.4.20：同影匣——阻止默认文本选择 + 拖框期间禁选。
+      event.preventDefault();
+      document.body.classList.add("is-marquee-dragging");
+      window.getSelection()?.removeAllRanges();
+
       const onMove = (moveEvent: PointerEvent) => {
         const rect = rectFromPoints(startX, startY, moveEvent.clientX, moveEvent.clientY);
         if (!started) {
@@ -951,6 +957,7 @@ export default function LibraryView({
         window.removeEventListener("pointerup", finish, true);
         if (box) box.style.display = "none";
         setMarqueeActive(false);
+        document.body.classList.remove("is-marquee-dragging");
         // 框了个寂寞（没框到任何卡片）：退出多选模式，别留个空选区。
         if (started) {
           setSelectedIds((current) => {
@@ -3929,7 +3936,7 @@ export default function LibraryView({
           - 自动翻页/间隔只在分页模式下出现，且并进同一个 segmented；
           - 放不下时横向滚动而不是折行——高度恒定，画廊不再被顶下去。
         */}
-        <header className="topbar is-dense">
+        <header className="topbar is-dense" {...dragRegionProps()}>
           <div className="topbar-title">
             <h1>
               {searchTerm
@@ -5395,6 +5402,27 @@ export default function LibraryView({
           >
             <div
               className="ctx-menu"
+              ref={(node) => {
+                /*
+                  1.4.20（管理员点名「当在画匣底部右键时，菜单展示不完全，
+                  未能跳出窗口」）：
+
+                  根因：ctx-menu 是 position:fixed，但 left/top 直接用鼠标坐标，
+                  没有任何边界夹紧——在屏幕底部右键，菜单下半截跑到窗口外面，
+                  看不到也点不到。
+
+                  修法：渲染后量一次尺寸，把 left/top 夹进视口内（留 8px 边距）。
+                  菜单本身另有 max-height + overflow-y（见 App.css），
+                  条目再多也不会超出屏幕。
+                */
+                if (!node) return;
+                const rect = node.getBoundingClientRect();
+                const margin = 8;
+                const maxLeft = window.innerWidth - rect.width - margin;
+                const maxTop = window.innerHeight - rect.height - margin;
+                node.style.left = `${Math.max(margin, Math.min(cardMenu.x, maxLeft))}px`;
+                node.style.top = `${Math.max(margin, Math.min(cardMenu.y, maxTop))}px`;
+              }}
               style={{ left: cardMenu.x, top: cardMenu.y }}
               role="menu"
               aria-label="画集操作菜单"
