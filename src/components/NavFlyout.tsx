@@ -45,12 +45,15 @@ export default function NavFlyout({
 
   useEffect(() => {
     const onDown = (event: MouseEvent) => {
-      if (!ref.current?.contains(event.target as Node)) onClose();
+      const target = event.target as HTMLElement | null;
+      // 点触发按钮本身不关：那个按钮的 click 自己会做「再点一次收起」，
+      // 这里再关一次会变成「关了又开」，看起来像点不动。
+      if (target?.closest("[data-flyout-trigger]")) return;
+      if (!ref.current?.contains(target as Node)) onClose();
     };
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") onClose();
     };
-    // 捕获阶段：侧栏按钮自己的 click 不该把刚开的浮层又关掉。
     window.addEventListener("mousedown", onDown, true);
     window.addEventListener("keydown", onKey, true);
     return () => {

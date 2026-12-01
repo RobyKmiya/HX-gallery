@@ -2956,11 +2956,12 @@ export default function LibraryView({
               <button
                 type="button"
                 className="nav-item nav-group-toggle"
+                data-flyout-trigger="video"
                 onClick={(event) => {
                   // 1.4.11：收窄时弹浮层（侧栏宽度不动），展开时才折叠/展开列表。
                   if (sidebarCollapsed || sidebarWidth < 150) {
                     measureAnchor(event.currentTarget);
-                    setVideoCollectionsFlyout(true);
+                    setVideoCollectionsFlyout((open) => !open);
                     return;
                   }
                   setVideoCollectionsCollapsed((v) => !v);
@@ -3106,11 +3107,12 @@ export default function LibraryView({
           <button
             type="button"
             className="nav-item nav-group-toggle"
+            data-flyout-trigger="collections"
             onClick={(event) => {
               // 1.4.11：收窄时弹浮层，展开时折叠/展开列表（见 toggleCollectionsCollapsed）。
               if (sidebarCollapsed || sidebarWidth < 150) {
                 measureAnchor(event.currentTarget);
-                setCollectionsFlyout(true);
+                setCollectionsFlyout((open) => !open);
                 return;
               }
               toggleCollectionsCollapsed();
