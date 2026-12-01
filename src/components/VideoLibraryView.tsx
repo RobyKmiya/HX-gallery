@@ -151,12 +151,12 @@ export default function VideoLibraryView({
   const [holoOn] = useState(() => holoActiveFor("video"));
   const [holoStrength] = useState(readHoloStrength);
   /**
-   * 1.4.14：一行几个视频卡片（Ctrl+滚轮调，2~18，与画匣共用同一份设置）。
+   * 1.4.21：一行几个视频卡片（Ctrl+滚轮调，2~18）。
    *
-   * 管理员点名「影画匣主页面，给 ctrl+滚轮调整卡片大小动作」——
-   * 影匣这边同步跟上，两边用同一个 key，调一次两个视图都变。
+   * 管理员点名「影匣画匣的卡面独立大小还未成功应用，两边要能够单独配置」——
+   * 以前和画匣共用同一个 key，调一边另一边跟着变。现在各存各的（scope=video）。
    */
-  const [cardsPerRow, setCardsPerRow] = useState(readCardSize);
+  const [cardsPerRow, setCardsPerRow] = useState(() => readCardSize("video"));
   /**
    * 1.4.19：视频卡片是否显示详情（分辨率/体积/评分/tag/备注）。
    * 默认关——一屏看下来全是字，封面反而被挤小。设置里可开。
@@ -364,7 +364,9 @@ export default function VideoLibraryView({
       if (Math.abs(accumulated) < 80) return;
       const step = accumulated > 0 ? 1 : -1;
       accumulated = 0;
-      setCardsPerRow((current) => writeCardSize(clampCardsPerRow(current + step)));
+      setCardsPerRow((current) =>
+        writeCardSize(clampCardsPerRow(current + step), "video"),
+      );
     };
     window.addEventListener("wheel", onWheel, { passive: false, capture: true });
     return () => {
@@ -386,15 +388,30 @@ export default function VideoLibraryView({
     return () => window.removeEventListener("huaxia:video-card-info", sync);
   }, []);
 
-  // 别处改了卡片大小，这里跟着同步。
+  // 设置页改了影匣卡片大小，这里跟着同步；画匣那份不关我事。
   useEffect(() => {
     const sync = (event: Event) => {
-      const detail = (event as CustomEvent<number>).detail;
-      if (typeof detail === "number") setCardsPerRow(clampCardsPerRow(detail));
+      const detail = (event as CustomEvent<{ scope: string; value: number }>)
+        .detail;
+      if (!detail || detail.scope !== "video") return;
+      if (typeof detail.value === "number") {
+        setCardsPerRow(clampCardsPerRow(detail.value));
+      }
     };
     window.addEventListener(CARD_SIZE_EVENT, sync);
     return () => window.removeEventListener(CARD_SIZE_EVENT, sync);
   }, []);
+
+  /**
+   * 1.4.21（管理员点名「拖了，框住了，没选中，多选状态之间没了，
+   * 和拖画集未成功应用状态一样，这样的框选根本没起作用」）：
+   *
+   * 影匣这边比画匣更糟——框选松手后浏览器补发的 click 落在卡片上，
+   * 直接走 handleCardClick 把详情打开了，选区看着像「没了」。
+   *
+   * 修法：框选/拖拽结束时记时间戳，卡片 click 在 300ms 内忽略。
+   */
+  const suppressCardClickRef = useRef(0);
 
   /**
    * 1.4.14：影匣框选（与画匣同一套 marquee 工具）。
@@ -459,6 +476,8 @@ export default function VideoLibraryView({
         if (box) box.style.display = "none";
         setMarqueeActive(false);
         document.body.classList.remove("is-marquee-dragging");
+        // 1.4.21：屏蔽松手后浏览器补发的 click，否则卡片详情当场弹出来。
+        if (started) suppressCardClickRef.current = performance.now();
       };
 
       window.addEventListener("pointermove", onMove, true);
@@ -544,6 +563,8 @@ export default function VideoLibraryView({
         window.removeEventListener("pointerup", finish, true);
         originEl.classList.remove("is-drag-origin");
         ghost.remove();
+        // 1.4.21：拖拽松手后同样屏蔽补发的 click，否则详情当场弹出来。
+        if (moved) suppressCardClickRef.current = performance.now();
         if (!moved) return;
 
         // 拖出窗口 → 用系统播放器打开（影匣没有独立阅读窗）。
@@ -672,6 +693,8 @@ export default function VideoLibraryView({
             }
             onPointerDown={(event) => startVideoDrag(item, event)}
             onClick={(event) => {
+              // 1.4.21：刚框选/刚拖拽完，浏览器补发的 click 不算「点卡片」。
+              if (performance.now() - suppressCardClickRef.current < 300) return;
               // 1.4.14：Ctrl/Shift+点击 = 多选，不打开详情。
               if (event.ctrlKey || event.metaKey || event.shiftKey) {
                 event.preventDefault();
@@ -680,7 +703,10 @@ export default function VideoLibraryView({
               }
               handleCardClick(item);
             }}
-            onDoubleClick={() => handleCardDoubleClick(item)}
+            onDoubleClick={() => {
+              if (performance.now() - suppressCardClickRef.current < 300) return;
+              handleCardDoubleClick(item);
+            }}
             onContextMenu={(event) => {
               event.preventDefault();
               event.stopPropagation();
@@ -1038,6 +1064,16 @@ export default function VideoLibraryView({
                   const next = queueIndex + 1;
                   setQueueIndex(next);
                   setDetailTarget({ id: playQueue[next], autoPlay: true });
+                }
+              : undefined
+          }
+          /* 1.4.21：队列里的上一个。 */
+          onQueuePrev={
+            playQueue.length > 1 && queueIndex > 0
+              ? () => {
+                  const prev = queueIndex - 1;
+                  setQueueIndex(prev);
+                  setDetailTarget({ id: playQueue[prev], autoPlay: true });
                 }
               : undefined
           }

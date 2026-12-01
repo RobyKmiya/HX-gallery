@@ -22,10 +22,14 @@ export type WheelAction = "flip" | "volume";
 
 /** 视频翻页阈值：滚 3 下。一格鼠标滚轮常见 100，所以 3 下 ≈ 300。 */
 export const DEFAULT_VIDEO_WHEEL_THRESHOLD = 300;
-/** 图片翻页阈值：图片不显示里程条，但仍要攒行程防误触。默认 1 下多一点。 */
-export const DEFAULT_IMAGE_WHEEL_THRESHOLD = 120;
 
-export const IMAGE_WHEEL_KEY = "huaxia.reader.wheelImage";
+/*
+  1.4.21（管理员点名「取消所有图片的里程条」）：
+  图片页彻底不走里程条了——滚一下就翻页，不攒行程、不显示提示。
+  所以图片阈值（DEFAULT_IMAGE_WHEEL_THRESHOLD / IMAGE_WHEEL_KEY /
+  readImageThreshold）全部移除，避免留一个「设了也没用」的滑杆。
+*/
+
 export const VIDEO_WHEEL_KEY = "huaxia.reader.wheelVideo";
 export const WHEEL_ACTION_KEY = "huaxia.reader.wheelAction";
 /** 1.4.3：里程条显示开关（关掉 = 视频也「翻一页换一个」，不显示提示）。 */
@@ -68,10 +72,6 @@ function readNumber(key: string, fallback: number): number {
 /** 阈值是否处于「关闭」状态（0 = 关闭，等同没启用里程条）。 */
 export function isWheelThresholdOff(threshold: number): boolean {
   return threshold <= WHEEL_THRESHOLD_OFF;
-}
-
-export function readImageThreshold(): number {
-  return readNumber(IMAGE_WHEEL_KEY, DEFAULT_IMAGE_WHEEL_THRESHOLD);
 }
 
 export function readVideoThreshold(): number {

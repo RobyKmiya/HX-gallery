@@ -509,11 +509,23 @@ export default function LibraryView({
    * 管理员点名「给 ctrl+滚轮调整卡片大小动作，最多一行 18 个画廊，
    * 最少一行 2 个，并记忆布局」。默认 6 个 = 保持 1.4.13 的观感。
    */
-  const [cardsPerRow, setCardsPerRow] = useState(readCardSize);
+  const [cardsPerRow, setCardsPerRow] = useState(() => readCardSize("gallery"));
   /** 1.4.14：框选用的两个 ref（框本身 + 卡片网格容器）。 */
   const marqueeRef = useRef<HTMLDivElement | null>(null);
   const gridRef = useRef<HTMLDivElement | null>(null);
   const [marqueeActive, setMarqueeActive] = useState(false);
+
+  /**
+   * 1.4.21（管理员点名「拖了，框住了，没选中，多选状态之间没了，
+   * 和拖画集未成功应用状态一样，这样的框选根本没起作用」）：
+   *
+   * 根因：框选/拖拽松手后，浏览器会**补一个 click 事件**，落在 .main-panel 上，
+   * 触发「点空白区清空选区」→ 刚框好的选区当场被清掉。
+   * 拖拽同理：拖完松手，click 把选区清了，看起来像「拖拽没生效」。
+   *
+   * 修法：框选/拖拽结束时记一个时间戳，main-panel 的 click 在 300ms 内忽略。
+   */
+  const suppressBlankClickRef = useRef(0);
 
   /**
    * 1.4.14：Ctrl+滚轮调卡片大小。
@@ -544,7 +556,9 @@ export default function LibraryView({
       if (Math.abs(accumulated) < 80) return;
       const step = accumulated > 0 ? 1 : -1;
       accumulated = 0;
-      setCardsPerRow((current) => writeCardSize(clampCardsPerRow(current + step)));
+      setCardsPerRow((current) =>
+        writeCardSize(clampCardsPerRow(current + step), "gallery"),
+      );
     };
     window.addEventListener("wheel", onWheel, { passive: false, capture: true });
     return () => {
@@ -553,11 +567,15 @@ export default function LibraryView({
     };
   }, [activeKind]);
 
-  // 别处（设置页 / 影匣）改了卡片大小，这里跟着同步。
+  // 别处（设置页）改了画匣卡片大小，这里跟着同步；影匣那份不关我事。
   useEffect(() => {
     const sync = (event: Event) => {
-      const detail = (event as CustomEvent<number>).detail;
-      if (typeof detail === "number") setCardsPerRow(clampCardsPerRow(detail));
+      const detail = (event as CustomEvent<{ scope: string; value: number }>)
+        .detail;
+      if (!detail || detail.scope !== "gallery") return;
+      if (typeof detail.value === "number") {
+        setCardsPerRow(clampCardsPerRow(detail.value));
+      }
     };
     window.addEventListener(CARD_SIZE_EVENT, sync);
     return () => window.removeEventListener(CARD_SIZE_EVENT, sync);
@@ -581,12 +599,38 @@ export default function LibraryView({
    */
   const [flipping, setFlipping] = useState(false);
   const [flipTurns, setFlipTurns] = useState(1);
+  /**
+   * 1.4.21（管理员点名「继续强化各画面切换时的连贯性，适当设计连贯动画，
+   * 缩放，等动画效果和加载界面减少卡顿感」）：
+   *
+   * 以前切形态是 display:none/block 硬切，画面「啪」地换掉，没有过渡。
+   * 现在切的时候给主面板加一个 is-mode-switching 类，让旧画面淡出缩一下、
+   * 新画面淡入放大回来（CSS 里做），动画结束自动摘掉。
+   */
+  const [modeSwitching, setModeSwitching] = useState(false);
+  const modeSwitchTimerRef = useRef(0);
   const toggleMode = useCallback(() => {
     const turns = [1, 3, 5, 7, 9][Math.floor(Math.random() * 5)];
     setFlipTurns(turns);
     setFlipping(true);
+    setModeSwitching(true);
+    if (modeSwitchTimerRef.current) {
+      window.clearTimeout(modeSwitchTimerRef.current);
+    }
+    modeSwitchTimerRef.current = window.setTimeout(() => {
+      setModeSwitching(false);
+    }, 320);
     setVideoMode(!videoMode);
   }, [setVideoMode, videoMode]);
+
+  useEffect(
+    () => () => {
+      if (modeSwitchTimerRef.current) {
+        window.clearTimeout(modeSwitchTimerRef.current);
+      }
+    },
+    [],
+  );
 
   /**
    * 1.4.1：影匣形态的独立导航状态。
@@ -958,6 +1002,8 @@ export default function LibraryView({
         if (box) box.style.display = "none";
         setMarqueeActive(false);
         document.body.classList.remove("is-marquee-dragging");
+        // 1.4.21：屏蔽松手后浏览器补发的 click，否则选区当场被清空。
+        if (started) suppressBlankClickRef.current = performance.now();
         // 框了个寂寞（没框到任何卡片）：退出多选模式，别留个空选区。
         if (started) {
           setSelectedIds((current) => {
@@ -1134,6 +1180,31 @@ export default function LibraryView({
   const prefetchPagesRef = useRef<Set<number>>(new Set());
   const tagFilterRef = useRef<HTMLDivElement | null>(null);
   const filterRef = useRef<HTMLDivElement | null>(null);
+  /**
+   * 1.4.21（管理员点名「影匣画匣两边的上方导航栏，标签功能展开太上，看不全，
+   * 筛选面板直接不见，需要修理」）：
+   *
+   * 根因：`.topbar-tools` 为了「放不下就横向滚」设了 `overflow-x: auto`，
+   * 而标签/筛选面板是 `position: absolute` 挂在它里面的——绝对定位的子元素
+   * 会被祖先的 overflow 裁掉，于是面板要么被切掉上半截，要么整个看不见。
+   *
+   * 修法：面板改成 `position: fixed`，坐标按按钮的 getBoundingClientRect
+   * 现算（贴按钮右下角，超出视口就夹回来）。fixed 不受祖先 overflow 影响。
+   */
+  const [tagPanelPos, setTagPanelPos] = useState<{ left: number; top: number } | null>(null);
+  const [filterPanelPos, setFilterPanelPos] = useState<{ left: number; top: number } | null>(null);
+
+  /** 按锚点元素算面板位置：右对齐按钮，向下展开，超出视口就夹回来。 */
+  const placePanel = useCallback(
+    (anchor: HTMLElement | null, width: number): { left: number; top: number } | null => {
+      if (!anchor) return null;
+      const rect = anchor.getBoundingClientRect();
+      const left = Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8));
+      const top = Math.min(rect.bottom + 8, window.innerHeight - 120);
+      return { left, top };
+    },
+    [],
+  );
   const contentRef = useRef<HTMLDivElement | null>(null);
   const pageRef = useRef(1);
   const totalPagesRef = useRef(1);
@@ -1338,6 +1409,8 @@ export default function LibraryView({
         originEl.classList.remove("is-drag-origin");
         highlight(null);
         ghost.remove();
+        // 1.4.21：拖拽松手后同样屏蔽补发的 click，否则选区被清、看起来像没生效。
+        if (moved) suppressBlankClickRef.current = performance.now();
 
         if (!moved) return;
 
@@ -1523,7 +1596,12 @@ export default function LibraryView({
   }, [pageSize, total]);
 
   useEffect(() => {
-    if (!tagFilterOpen) return;
+    if (!tagFilterOpen) {
+      setTagPanelPos(null);
+      return;
+    }
+    // 1.4.21：面板是 fixed 定位，打开时按按钮位置现算一次。
+    setTagPanelPos(placePanel(tagFilterRef.current, 360));
     const handlePointerDown = (event: MouseEvent) => {
       if (!tagFilterRef.current?.contains(event.target as Node)) {
         setTagFilterOpen(false);
@@ -1531,10 +1609,14 @@ export default function LibraryView({
     };
     document.addEventListener("mousedown", handlePointerDown);
     return () => document.removeEventListener("mousedown", handlePointerDown);
-  }, [tagFilterOpen]);
+  }, [tagFilterOpen, placePanel]);
 
   useEffect(() => {
-    if (!filterOpen) return;
+    if (!filterOpen) {
+      setFilterPanelPos(null);
+      return;
+    }
+    setFilterPanelPos(placePanel(filterRef.current, 360));
     const handlePointerDown = (event: MouseEvent) => {
       if (!filterRef.current?.contains(event.target as Node)) {
         setFilterOpen(false);
@@ -1542,7 +1624,7 @@ export default function LibraryView({
     };
     document.addEventListener("mousedown", handlePointerDown);
     return () => document.removeEventListener("mousedown", handlePointerDown);
-  }, [filterOpen]);
+  }, [filterOpen, placePanel]);
 
   useEffect(() => {
     try {
@@ -3862,10 +3944,12 @@ export default function LibraryView({
       />
 
       <main
-        className="main-panel"
+        className={`main-panel${modeSwitching ? " is-mode-switching" : ""}`}
         onClick={(event) => {
           // 1.4.0：影匣形态下主内容区是视频库，画廊的选区逻辑不参与。
           if (videoMode) return;
+          // 1.4.21：刚框选/刚拖拽完，浏览器补发的 click 不算「点空白区」。
+          if (performance.now() - suppressBlankClickRef.current < 300) return;
           // M4：点画廊空白区 = 清空选择（对齐资源管理器）。
           // 卡片、按钮、工具条各有自己的点击处理，别在这里把选区清掉。
           if (!selectionMode) return;
@@ -4067,7 +4151,14 @@ export default function LibraryView({
               </button>
 
               {tagFilterOpen && (
-                <div className="tag-filter-popover">
+                <div
+                  className="tag-filter-popover is-fixed"
+                  style={
+                    tagPanelPos
+                      ? { left: tagPanelPos.left, top: tagPanelPos.top }
+                      : { visibility: "hidden" }
+                  }
+                >
                   <div className="tag-filter-search">
                     <SearchIcon width={14} height={14} />
                     <input
@@ -4205,7 +4296,14 @@ export default function LibraryView({
               </button>
 
               {filterOpen && (
-                <div className="tag-filter-popover filter-popover">
+                <div
+                  className="tag-filter-popover filter-popover is-fixed"
+                  style={
+                    filterPanelPos
+                      ? { left: filterPanelPos.left, top: filterPanelPos.top }
+                      : { visibility: "hidden" }
+                  }
+                >
                   <div className="filter-section">
                     <div className="filter-section-head">
                       <span>评分范围</span>

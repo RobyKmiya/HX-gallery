@@ -37,11 +37,14 @@ function fmt(seconds: number): string {
 export default function VideoPlayerControls({
   videoRef,
   onNext,
+  onPrev,
   onNotify,
 }: {
   videoRef: React.RefObject<HTMLVideoElement | null>;
   /** 队列里还有下一个时传，显示「下一集」。 */
   onNext?: () => void;
+  /** 1.4.21：队列里还有上一个时传，显示「上一集」。 */
+  onPrev?: () => void;
   onNotify?: (message: string, kind?: "info" | "success" | "error") => void;
 }) {
   const [playing, setPlaying] = useState(false);
@@ -100,6 +103,17 @@ export default function VideoPlayerControls({
       video.currentTime = ratio * duration;
     },
     [videoRef, duration],
+  );
+
+  /** 1.4.21：前进/后退 15 秒（管理员点名「上下级前后再加个前进后退15s」）。 */
+  const seekBy = useCallback(
+    (seconds: number) => {
+      const video = videoRef.current;
+      if (!video) return;
+      const next = video.currentTime + seconds;
+      video.currentTime = Math.max(0, Math.min(video.duration || next, next));
+    },
+    [videoRef],
   );
 
   /** 逐帧：暂停时精确 ±1/30 秒（mpv 的 Shift+←→ 同款）。 */
@@ -206,9 +220,74 @@ export default function VideoPlayerControls({
       </div>
 
       <div className="vp-row">
-        <button type="button" className="vp-btn" onClick={togglePlay} title="播放 / 暂停（空格）">
-          {playing ? "❚❚" : "▶"}
-        </button>
+        {/*
+          1.4.21（管理员点名「视频播放，左下角的 ui 设计不美观，暂停播放后面是上下集，
+          应该暂停播放在中间，两边是上下级比较合适，上下级前后再加个前进后退 15s」）：
+
+          三段式布局，左右两组等宽（flex:1），播放键夹在正中：
+            左组：-15s | 上一集
+            正中：播放/暂停
+            右组：下一集 | +15s
+          这样不管两侧按钮多少，播放键永远在几何中心。
+        */}
+        <div className="vp-main is-left">
+          <button
+            type="button"
+            className="vp-btn"
+            onClick={() => seekBy(-15)}
+            title="后退 15 秒"
+          >
+            ⟲15
+          </button>
+          <button
+            type="button"
+            className="vp-btn"
+            onClick={() => onPrev?.()}
+            disabled={!onPrev}
+            title={onPrev ? "队列里的上一个" : "已经是第一个"}
+          >
+            ⏮
+          </button>
+        </div>
+
+        <div className="vp-center">
+          <button
+            type="button"
+            className="vp-btn is-play"
+            onClick={togglePlay}
+            title="播放 / 暂停（空格）"
+          >
+            {playing ? "❚❚" : "▶"}
+          </button>
+        </div>
+
+        <div className="vp-main is-right">
+          <button
+            type="button"
+            className="vp-btn"
+            onClick={() => onNext?.()}
+            disabled={!onNext}
+            title={onNext ? "队列里的下一个" : "已经是最后一个"}
+          >
+            ⏭
+          </button>
+          <button
+            type="button"
+            className="vp-btn"
+            onClick={() => seekBy(15)}
+            title="前进 15 秒"
+          >
+            15⟳
+          </button>
+        </div>
+
+        <span className="vp-time">
+          {fmt(current)} / {fmt(duration)}
+        </span>
+
+        <span className="vp-spacer" />
+
+        {/* 1.4.21：逐帧挪到右侧工具区（主行留给播放/上下集/±15s）。 */}
         <button
           type="button"
           className="vp-btn"
@@ -225,18 +304,6 @@ export default function VideoPlayerControls({
         >
           |▶
         </button>
-        {onNext ? (
-          <button type="button" className="vp-btn" onClick={onNext} title="队列里的下一个">
-            ⏭
-          </button>
-        ) : null}
-
-        <span className="vp-time">
-          {fmt(current)} / {fmt(duration)}
-        </span>
-
-        <span className="vp-spacer" />
-
         <button type="button" className="vp-btn" onClick={cycleSpeed} title="切换倍速">
           {speed}x
         </button>

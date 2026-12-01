@@ -21,8 +21,30 @@ export const CARD_SIZE_MAX = 18;
 /** 默认一行几个——保持 1.4.13 的观感不变。 */
 export const CARD_SIZE_DEFAULT = 6;
 
-const STORAGE_KEY = "huaxia.layout.cardsPerRow";
-/** 布局变更事件：多个视图（画廊 / 影匣）同步用。 */
+/**
+ * 1.4.21（管理员点名「影匣画匣的卡面独立大小还未成功应用，两边要能够单独配置」）：
+ *
+ * 以前只有一个 key `huaxia.layout.cardsPerRow`，画匣和影匣共用——
+ * 在画匣调了大小，影匣跟着变，反过来也一样。管理员要的是**两边独立**。
+ *
+ * 现在按「作用域」分开存：
+ * - `gallery` → 画匣主网格
+ * - `video`   → 影匣视频网格
+ * - `series`  → 合集标签页（也独立，避免互相干扰）
+ *
+ * 旧 key 保留作迁移源：第一次读某个作用域时，如果它自己没值，
+ * 就继承旧 key 的值（用户之前调过的观感不会丢），然后写进自己的 key。
+ */
+export type CardSizeScope = "gallery" | "video" | "series";
+
+const LEGACY_KEY = "huaxia.layout.cardsPerRow";
+const SCOPE_KEYS: Record<CardSizeScope, string> = {
+  gallery: "huaxia.layout.cardsPerRow.gallery",
+  video: "huaxia.layout.cardsPerRow.video",
+  series: "huaxia.layout.cardsPerRow.series",
+};
+
+/** 布局变更事件：detail 带 { scope, value }，各视图只认自己的作用域。 */
 export const CARD_SIZE_EVENT = "huaxia:card-size";
 
 /** 夹到合法范围并取整。 */
@@ -31,32 +53,44 @@ export function clampCardsPerRow(value: number): number {
   return Math.min(CARD_SIZE_MAX, Math.max(CARD_SIZE_MIN, Math.round(value)));
 }
 
-/** 读当前设置（读不到就用默认）。 */
-export function readCardSize(): number {
+/** 读某个作用域的设置（读不到就继承旧 key，再读不到用默认）。 */
+export function readCardSize(scope: CardSizeScope = "gallery"): number {
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (raw === null) return CARD_SIZE_DEFAULT;
-    return clampCardsPerRow(Number(raw));
+    const own = window.localStorage.getItem(SCOPE_KEYS[scope]);
+    if (own !== null) return clampCardsPerRow(Number(own));
+    // 迁移：旧 key 是两边共用的，第一次读时继承过来。
+    const legacy = window.localStorage.getItem(LEGACY_KEY);
+    if (legacy !== null) {
+      const value = clampCardsPerRow(Number(legacy));
+      window.localStorage.setItem(SCOPE_KEYS[scope], String(value));
+      return value;
+    }
+    return CARD_SIZE_DEFAULT;
   } catch {
     return CARD_SIZE_DEFAULT;
   }
 }
 
-/** 写设置并广播（其他视图跟着变）。 */
-export function writeCardSize(value: number): number {
+/** 写某个作用域的设置并广播（只有同作用域的视图跟着变）。 */
+export function writeCardSize(
+  value: number,
+  scope: CardSizeScope = "gallery",
+): number {
   const next = clampCardsPerRow(value);
   try {
-    window.localStorage.setItem(STORAGE_KEY, String(next));
+    window.localStorage.setItem(SCOPE_KEYS[scope], String(next));
   } catch {
     // 存不了就只在本次生效
   }
-  window.dispatchEvent(new CustomEvent(CARD_SIZE_EVENT, { detail: next }));
+  window.dispatchEvent(
+    new CustomEvent(CARD_SIZE_EVENT, { detail: { scope, value: next } }),
+  );
   return next;
 }
 
-/** 复位到默认。 */
-export function resetCardSize(): number {
-  return writeCardSize(CARD_SIZE_DEFAULT);
+/** 复位某个作用域到默认。 */
+export function resetCardSize(scope: CardSizeScope = "gallery"): number {
+  return writeCardSize(CARD_SIZE_DEFAULT, scope);
 }
 
 /**

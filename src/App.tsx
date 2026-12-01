@@ -8,6 +8,7 @@ import { detectDetachedWindow } from "./tabSettings";
 import WallpaperLock from "./components/WallpaperLock";
 import BootScreen from "./components/BootScreen";
 import WindowControlsPassthrough from "./components/WindowControlsPassthrough";
+import { installGlobalMute } from "./global-mute";
 import "./App.css";
 
 type BootPhase = "booting" | "welcome" | "library";
@@ -257,6 +258,12 @@ export default function App() {
   const switchLibrary = useCallback(() => {
     setPhase("welcome");
   }, []);
+
+  /**
+   * 1.4.21：一键全局静音（默认鼠标中键）。
+   * 全局只装一次，所有 <video> 通过 bindVideoToGlobalMute 跟着它走。
+   */
+  useEffect(() => installGlobalMute(), []);
 
   // 锁屏优先：锁着时什么都不加载、不显示。
   if (locked && lockConfig) {

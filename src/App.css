@@ -861,6 +861,31 @@ body.is-splitting {
   position: relative;
 }
 
+/* ============================================================
+   1.4.21：形态切换连贯动画
+   ------------------------------------------------------------
+   管理员点名「继续强化各画面切换时的连贯性，适当设计连贯动画，
+   缩放，等动画效果和加载界面减少卡顿感」。
+
+   以前画匣↔影匣是 display 硬切，画面「啪」地换掉。
+   现在切换瞬间给主面板加 is-mode-switching：新画面淡入并轻微放大回原位，
+   像镜头推近再拉回，比硬切连贯。
+   ============================================================ */
+@keyframes hx-mode-in {
+  from { opacity: 0; transform: scale(1.012); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+.main-panel.is-mode-switching {
+  animation: hx-mode-in 0.3s var(--hx-ease, cubic-bezier(0.22, 0.8, 0.3, 1));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .main-panel.is-mode-switching {
+    animation: none;
+  }
+}
+
 .topbar {
   position: relative;
   z-index: 30;
@@ -2931,6 +2956,18 @@ body.is-splitting {
   background: linear-gradient(180deg, #1b1e24, #14161b);
   box-shadow: 0 28px 60px -24px rgba(0, 0, 0, 0.95);
   animation: pop-in 0.16s ease;
+}
+
+/* 1.4.21：顶栏工具条有 overflow-x:auto，绝对定位面板会被裁掉。
+   改成 fixed（坐标由 JS 按按钮位置算），不再受祖先 overflow 影响。 */
+.tag-filter-popover.is-fixed {
+  position: fixed;
+  right: auto;
+  top: auto;
+  z-index: 1200;
+  max-height: calc(100vh - 120px);
+  overflow-y: auto;
+  scrollbar-width: thin;
 }
 
 .tag-filter-search,
@@ -12115,7 +12152,9 @@ body.is-pointer-dragging * {
   background: #000;
 }
 
-/* 沉浸态顶栏：默认藏起来，鼠标靠近顶部才出现。 */
+/* 沉浸态顶栏：默认藏起来，鼠标靠近顶部才出现。
+   1.4.21：显隐改由 JS 判定（is-shown），不再靠 CSS :hover——
+   窗口三键穿透层盖在右上角，hover 会被它吃掉，顶栏一显就收。 */
 .video-detail.is-immersive .video-detail-head {
   position: absolute;
   left: 0;
@@ -12128,10 +12167,11 @@ body.is-pointer-dragging * {
   transform: translateY(-100%);
   transition: opacity 0.22s ease, transform 0.22s ease;
   pointer-events: none;
+  /* 1.4.21：右侧给窗口三键让位，按钮不再和它们重叠。 */
+  padding-right: 118px;
 }
 
-.video-detail.is-immersive:hover .video-detail-head,
-.video-detail.is-immersive .video-detail-head:hover,
+.video-detail.is-immersive .video-detail-head.is-shown,
 .video-detail.is-immersive .video-detail-head:focus-within {
   opacity: 1;
   transform: translateY(0);
@@ -12922,4 +12962,67 @@ body.is-marquee-dragging {
 .video-detail.is-immersive .vp-bar {
   opacity: 1;
   transform: translateY(0);
+}
+
+/* 1.4.21：播放器容器要成为控制条与里程条的定位参照。 */
+.video-detail-player-wrap {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 1.4.21：主行三段式——左组 / 播放键 / 右组，左右等宽，播放键永远在正中。 */
+.vp-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.vp-main {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.vp-main.is-left {
+  justify-content: flex-end;
+}
+
+.vp-main.is-right {
+  justify-content: flex-start;
+}
+
+.vp-center {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+/* 1.4.21：播放键在正中，比两侧按钮大一号，视觉重心稳。 */
+.vp-btn.is-play {
+  min-width: 38px;
+  height: 30px;
+  font-size: 14px;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.vp-btn.is-play:hover {
+  background: var(--accent-strong, #e8a35c);
+  color: #1a1208;
+}
+
+.vp-btn:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.vp-btn:disabled:hover {
+  background: transparent;
+  color: rgba(255, 255, 255, 0.86);
 }

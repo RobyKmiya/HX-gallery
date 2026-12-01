@@ -21,6 +21,15 @@ import { api, vcoverUrl, vhumbUrl, vstreamUrl } from "../api";
 import { notifyModalClose, notifyModalOpen } from "../modalBus";
 import { CloseIcon, FilmIcon, PlayIcon, RevealIcon, StarIcon } from "./Icons";
 import VideoPlayerControls from "./VideoPlayerControls";
+import {
+  WHEEL_RESET_MS,
+  WheelAccumulator,
+  isWheelThresholdOff,
+  readVideoThreshold,
+  readWheelHintEnabled,
+  readWheelOpacity,
+} from "../wheel-threshold";
+import { bindVideoToGlobalMute } from "../global-mute";
 
 export interface VideoDetailData {  id: number;
   path: string;
@@ -110,6 +119,7 @@ export default function VideoDetailPanel({
   autoPlay = false,
   queuePosition = null,
   onQueueNext,
+  onQueuePrev,
 }: {
   id: number;
   onClose: () => void;
@@ -125,6 +135,8 @@ export default function VideoDetailPanel({
   queuePosition?: { index: number; total: number } | null;
   /** 播完当前这个后切下一个（队列末尾时为 undefined）。 */
   onQueueNext?: () => void;
+  /** 1.4.21：切到队列里的上一个（队列开头时为 undefined）。 */
+  onQueuePrev?: () => void;
 }) {
   const [detail, setDetail] = useState<VideoDetailData | null>(null);
   const [error, setError] = useState("");
@@ -132,6 +144,19 @@ export default function VideoDetailPanel({
   /** 沉浸播放：铺满面板，只留视频和一条退出按钮。 */
   const [immersive, setImmersive] = useState(autoPlay);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  /**
+   * 1.4.21：沉浸播放时的滚轮里程条。
+   *
+   * 攒够里程翻到队列里的下一个视频，位移点从中点出发，滚轮停 1 秒复位。
+   * 阈值沿用设置里那份「影像翻页里程」，0 = 关闭（滚一下就翻）。
+   */
+  const [wheelHint, setWheelHint] = useState<{
+    progress: number;
+    position: number;
+    direction: -1 | 0 | 1;
+  } | null>(null);
+  const wheelAccRef = useRef(new WheelAccumulator());
+  const wheelResetRef = useRef(0);
 
   useEffect(() => {
     notifyModalOpen();
@@ -236,6 +261,119 @@ export default function VideoDetailPanel({
     };
   }, [immersive, onClose]);
 
+  /**
+   * 1.4.21：沉浸播放的滚轮翻队列。
+   *
+   * 只在沉浸态挂载。滚轮攒里程，攒够翻到队列里的下一个/上一个；
+   * 阈值 0 或关掉里程条时退化成「滚一下就翻」。
+   * 队列只有一个视频时什么都不做（没有下一个可翻）。
+   */
+  useEffect(() => {
+    if (!immersive) return;
+    const acc = wheelAccRef.current;
+    if (!onQueueNext && !onQueuePrev) return;
+
+    const onWheel = (event: WheelEvent) => {
+      if (event.ctrlKey || event.metaKey) return;
+      const delta = event.deltaY;
+      if (delta === 0) return;
+      event.preventDefault();
+
+      const threshold = readVideoThreshold();
+
+      if (isWheelThresholdOff(threshold)) {
+        setWheelHint(null);
+        if (wheelResetRef.current) window.clearTimeout(wheelResetRef.current);
+        acc.reset();
+        if (delta > 0) onQueueNext?.();
+        else onQueuePrev?.();
+        return;
+      }
+
+      const direction = acc.push(delta, threshold, performance.now());
+      if (direction === 0) {
+        if (!readWheelHintEnabled()) {
+          setWheelHint(null);
+          return;
+        }
+        const progress = acc.progress(threshold);
+        setWheelHint(
+          progress > 0.02
+            ? {
+                progress,
+                position: acc.position(threshold),
+                direction: acc.direction(),
+              }
+            : null,
+        );
+        if (wheelResetRef.current) window.clearTimeout(wheelResetRef.current);
+        wheelResetRef.current = window.setTimeout(() => {
+          acc.reset();
+          setWheelHint(null);
+        }, WHEEL_RESET_MS);
+        return;
+      }
+
+      if (wheelResetRef.current) window.clearTimeout(wheelResetRef.current);
+      setWheelHint(null);
+      if (direction > 0) onQueueNext?.();
+      else onQueuePrev?.();
+    };
+
+    window.addEventListener("wheel", onWheel, { passive: false });
+    return () => {
+      window.removeEventListener("wheel", onWheel);
+      if (wheelResetRef.current) window.clearTimeout(wheelResetRef.current);
+      acc.reset();
+      setWheelHint(null);
+    };
+  }, [immersive, onQueueNext, onQueuePrev]);
+
+  /**
+   * 1.4.21：把播放器挂到全局静音上（中键一按，所有播放器一起静音）。
+   * 沉浸态是条件渲染，video 挂上/卸下都要重新绑。
+   */
+  useEffect(() => {
+    if (!immersive) return;
+    const video = videoRef.current;
+    if (!video) return;
+    return bindVideoToGlobalMute(video);
+  }, [immersive, detail?.path]);
+
+  /**
+   * 1.4.21（管理员点名「视频播放上端工具栏右上角三键被指到时直接退出工具栏，
+   * 部分重叠的按钮永远按不到，调整位置」）：
+   *
+   * 根因两条：
+   * 1. 窗口三键穿透层 z-index 9999 盖在顶栏之上，鼠标移到右上角时
+   *    顶栏收不到 hover，CSS 的 `:hover` 判定失效 → 顶栏当场收回去，
+   *    按钮永远按不到；
+   * 2. 顶栏按钮和穿透层三键位置重叠，就算显示出来也是叠在一起的。
+   *
+   * 修法：
+   * - 顶栏显隐改由 JS 按鼠标 Y 坐标判定（顶部 72px 内显示），
+   *   不再依赖 CSS hover，穿透层挡不挡都不影响；
+   * - 顶栏右侧留出三键的位置（CSS 里加 padding-right），按钮不再重叠。
+   */
+  const [headVisible, setHeadVisible] = useState(false);
+
+  useEffect(() => {
+    if (!immersive) {
+      setHeadVisible(false);
+      return;
+    }
+    const onMove = (event: MouseEvent) => {
+      // 顶部 72px 内浮出；鼠标进到顶栏本身也保持显示。
+      const nearTop = event.clientY <= 72;
+      const overHead = Boolean(
+        (event.target as HTMLElement | null)?.closest(".video-detail-head"),
+      );
+      setHeadVisible(nearTop || overHead);
+    };
+    window.addEventListener("mousemove", onMove, true);
+    return () => window.removeEventListener("mousemove", onMove, true);
+  }, [immersive]);
+
   const poster = useMemo(() => {
     if (!detail) return "";
     if (detail.cover) return vcoverUrl(detail.cover);
@@ -305,7 +443,12 @@ export default function VideoDetailPanel({
           1.4.13：沉浸播放时顶栏自动收起，鼠标靠上边缘才浮出来。
           这样「双击直接全屏沉浸」是真的全屏——不是带一条工具栏的伪全屏。
         */}
-        <header className="video-detail-head" {...dragRegionProps()}>
+        <header
+          className={`video-detail-head${
+            immersive && headVisible ? " is-shown" : ""
+          }`}
+          {...dragRegionProps()}
+        >
           <div className="video-detail-title">
             <FilmIcon width={16} height={16} />
             <strong title={detail?.name ?? ""}>{detail?.name ?? "读取中…"}</strong>
@@ -396,8 +539,29 @@ export default function VideoDetailPanel({
                 <VideoPlayerControls
                   videoRef={videoRef}
                   onNext={onQueueNext}
+                  onPrev={onQueuePrev}
                   onNotify={onNotify}
                 />
+                {/*
+                  1.4.21（管理员点名「视频播放，里程条未应用，反而给画廊应用了，
+                  取消所有图片的里程条，为视频适配里程条滚轮翻阅队列的功能」）：
+
+                  里程条真正该在的地方是这里——沉浸播放时滚轮攒里程，
+                  攒够翻到队列里的下一个视频。图片页那边已经彻底不走里程条了。
+                */}
+                {wheelHint ? (
+                  <div
+                    className="reader-wheel-hint"
+                    style={{ opacity: readWheelOpacity() / 100 }}
+                    aria-hidden="true"
+                  >
+                    <span className="reader-wheel-hint-track" />
+                    <span
+                      className="reader-wheel-hint-dot"
+                      style={{ top: `${Math.round(wheelHint.position * 100)}%` }}
+                    />
+                  </div>
+                ) : null}
                 </div>
               ) : (
                 <button

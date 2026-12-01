@@ -262,14 +262,28 @@ step('打包（含 Rust release 编译）', fastBuild ? 300 : 1080, () => {
   ok('安装包已生成');
 });
 
-const setupPath = path.join(
-  TAURI_DIR,
-  'target',
-  'release',
-  'bundle',
-  'nsis',
-  `画匣_${next}_x64-setup.exe`,
-);
+/*
+  1.4.21：产品名从「画匣」改成「影画匣」后，安装包文件名跟着变了，
+  但这里还写死旧名，于是「安装包已生成」之后立刻报「找不到安装包」。
+  现在按目录里实际生成的文件找，名字变了也不用再改脚本。
+*/
+const nsisDir = path.join(TAURI_DIR, 'target', 'release', 'bundle', 'nsis');
+const setupPath = (() => {
+  const exact = path.join(nsisDir, `影画匣_${next}_x64-setup.exe`);
+  if (fs.existsSync(exact)) return exact;
+  const legacy = path.join(nsisDir, `画匣_${next}_x64-setup.exe`);
+  if (fs.existsSync(legacy)) return legacy;
+  // 兜底：目录里任何带这个版本号的 setup.exe
+  try {
+    const hit = fs
+      .readdirSync(nsisDir)
+      .find((name) => name.includes(next) && name.endsWith('-setup.exe'));
+    if (hit) return path.join(nsisDir, hit);
+  } catch {
+    // 目录不存在就走下面的报错
+  }
+  return exact;
+});
 
 step(`安装到 ${INSTALL_DIR}`, 15, () => {
   if (!fs.existsSync(setupPath)) {

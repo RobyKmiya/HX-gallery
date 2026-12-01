@@ -38,13 +38,13 @@ import { profileForKind, readerProfileEnabled } from "../reader-profile";
 import {
   WHEEL_RESET_MS,
   WheelAccumulator,
-  readImageThreshold,
   readVideoThreshold,
   readWheelAction,
   readWheelHintEnabled,
   isWheelThresholdOff,
   readWheelOpacity,
 } from "../wheel-threshold";
+import { bindVideoToGlobalMute } from "../global-mute";
 import { nextIndex, readPlayOrder } from "../play-order";
 import PageOpsPanel from "./PageOpsPanel";
 import Splitter from "./Splitter";
@@ -1754,21 +1754,35 @@ const archiveEpochRef = useRef(0);
       }
 
       const now = performance.now();
-      const threshold = isVideoPage ? readVideoThreshold() : readImageThreshold();
 
       /*
-        1.4.16（管理员点名「图片翻阅时里程条设置为 0 值模式，效果要和
-        没启用过里程条一样」）：
+        1.4.21（管理员点名「视频播放，里程条未应用，反而给画廊应用了，
+        取消所有图片的里程条，为视频适配里程条滚轮翻阅队列的功能」）：
 
-        阈值 0 = 关闭。这时**完全不攒行程、不显示里程条、滚一下就翻页**，
-        和 1.4.1 之前的行为一模一样。
-        以前 0 被夹成 40，里程条照样冒出来，跟要的正好相反。
+        **图片页彻底不走里程条逻辑**——滚一下就翻页，不攒行程、不显示提示。
+        以前图片页虽然不显示里程条，但仍在攒行程（阈值 120），
+        滚一下半才翻页，手感是「卡一下才动」，跟「呼出即翻页」不符。
+
+        **视频页**才用里程条：攒够阈值翻到队列里的下一个视频，
+        位移点从中点出发，滚轮停 1 秒复位。
       */
+      if (!isVideoPage) {
+        setWheelHint(null);
+        if (resetTimerRef.current) window.clearTimeout(resetTimerRef.current);
+        wheelAcc.reset();
+        pausePlayback();
+        if (delta > 0) goNext();
+        else if (delta < 0) goPrev();
+        return;
+      }
+
+      const threshold = readVideoThreshold();
+
+      // 阈值 0 = 关闭：视频也「滚一下就翻」，不显示里程条。
       if (isWheelThresholdOff(threshold)) {
         setWheelHint(null);
         if (resetTimerRef.current) window.clearTimeout(resetTimerRef.current);
         wheelAcc.reset();
-        event.preventDefault();
         pausePlayback();
         if (delta > 0) goNext();
         else if (delta < 0) goPrev();
@@ -1777,16 +1791,8 @@ const archiveEpochRef = useRef(0);
 
       const direction = wheelAcc.push(delta, threshold, now);
 
-      /*
-        1.4.3（管理员点名）：
-        - **图片页任何情况下不呼出里程条**——图片要「呼出即翻页」，
-          提示会遮挡画面。所以只有视频页才显示。
-        - 里程条显示与否可配（readWheelHintEnabled），关掉就完全静默。
-        - 位移点从中点出发（position 0.5 = 中点）。
-        - 滚轮停 1 秒且没到尽头就复位。
-      */
       if (direction === 0) {
-        if (!isVideoPage || !readWheelHintEnabled()) {
+        if (!readWheelHintEnabled()) {
           setWheelHint(null);
           return;
         }
@@ -1809,7 +1815,7 @@ const archiveEpochRef = useRef(0);
         return;
       }
 
-      // 翻页了：清提示、清定时器。
+      // 攒够了：翻到队列里的下一个（视频页就是下一个视频）。
       if (resetTimerRef.current) window.clearTimeout(resetTimerRef.current);
       setWheelHint(null);
       pausePlayback();
@@ -2755,6 +2761,10 @@ const archiveEpochRef = useRef(0);
                 autoPlay
                 playsInline
                 preload="auto"
+                /* 1.4.21：跟着全局静音走（默认鼠标中键一按全静）。 */
+                ref={(node) => {
+                  if (node) bindVideoToGlobalMute(node);
+                }}
                 onLoadedMetadata={(event) => {
                   // 视频页没有「图片加载完成」的概念，用元数据就绪当就绪信号，
                   // 否则播放模式的计时器会一直等不到。

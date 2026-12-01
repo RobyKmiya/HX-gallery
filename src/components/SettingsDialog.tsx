@@ -25,6 +25,12 @@ import type { Collection, LibraryState, ViewMode } from "../types";
 import { formatBytes } from "../format";
 import { WHEEL_THRESHOLD_MAX } from "../wheel-threshold";
 import {
+  DEFAULT_MUTE_BINDING,
+  describeMuteBinding,
+  readMuteBinding,
+  writeMuteBinding,
+} from "../global-mute";
+import {
   DEFAULT_SHORTCUTS,
   SHORTCUT_LABELS,
   describeBinding,
@@ -282,8 +288,11 @@ export default function SettingsDialog({
   /** 1.4.19：窗口三键穿透开关。 */
   const [passthrough, setPassthrough] = useState(readPassthrough);
   const [immersiveControls, setImmersiveControls] = useState(readImmersiveControls);
-  /** 1.4.14：每行卡片数（与 Ctrl+滚轮共用一份存储）。 */
-  const [cardsPerRow, setCardsPerRow] = useState(readCardSize);
+  /** 1.4.21：画匣与影匣各存一份卡片大小，互不影响。 */
+  const [cardsPerRow, setCardsPerRow] = useState(() => readCardSize("gallery"));
+  const [videoCardsPerRow, setVideoCardsPerRow] = useState(() =>
+    readCardSize("video"),
+  );
   /** 1.4.19：沉浸模式工具栏（always 常显 / auto 自动折叠）。 */
   /** 1.4.19：视频卡片是否显示详情（默认关）。 */
   const [videoCardInfo, setVideoCardInfo] = useState(() => {
@@ -465,6 +474,46 @@ export default function SettingsDialog({
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [active, recording, bindings]);
 
+  /**
+   * 1.4.21：全局静音绑定录制（管理员点名第 5 项）。
+   *
+   * 和阅读器快捷键分开录：静音键允许是鼠标中键，键盘录制器收不到。
+   * 录制期间捕获 mousedown，中键直接落成 "Mouse1"。
+   */
+  const [muteRecording, setMuteRecording] = useState(false);
+  const [muteBinding, setMuteBindingState] = useState(readMuteBinding);
+
+  useEffect(() => {
+    if (!active || !muteRecording) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === "Escape") {
+        setMuteRecording(false);
+        return;
+      }
+      const binding = eventToBinding(event);
+      if (!binding) return;
+      writeMuteBinding(binding);
+      setMuteBindingState(binding);
+      setMuteRecording(false);
+    };
+    const onMouseDown = (event: MouseEvent) => {
+      if (event.button !== 1) return;
+      event.preventDefault();
+      event.stopPropagation();
+      writeMuteBinding("Mouse1");
+      setMuteBindingState("Mouse1");
+      setMuteRecording(false);
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("mousedown", onMouseDown, true);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("mousedown", onMouseDown, true);
+    };
+  }, [active, muteRecording]);
+
   return (
     <div
       className={embedded ? "panel-embedded" : "modal-backdrop"}
@@ -579,11 +628,14 @@ export default function SettingsDialog({
                 {/*
                   1.4.14（管理员点名「给 ctrl+滚轮调整卡片大小动作，最多一行 18 个画廊，
                   最少一行 2 个，并记忆布局，设置给配置接口，默认配置为现状」）：
-                  这里是那个「配置接口」——和 Ctrl+滚轮共用同一份存储，
-                  改哪边另一边都跟着变。
+                  这里是那个「配置接口」——和 Ctrl+滚轮共用同一份存储。
+
+                  1.4.21（管理员点名「影匣画匣的卡面独立大小还未成功应用，
+                  两边要能够单独配置」）：拆成两份，画匣一份、影匣一份，
+                  各存各的 key，调一边另一边不动。
                 */}
                 <label className="settings-row">
-                  <span>每行卡片数（Ctrl+滚轮也能调）</span>
+                  <span>画匣每行卡片数（Ctrl+滚轮也能调）</span>
                   <span className="settings-inline">
                     <input
                       type="range"
@@ -592,7 +644,10 @@ export default function SettingsDialog({
                       step={1}
                       value={cardsPerRow}
                       onChange={(event) => {
-                        const next = writeCardSize(Number(event.target.value));
+                        const next = writeCardSize(
+                          Number(event.target.value),
+                          "gallery",
+                        );
                         setCardsPerRow(next);
                       }}
                     />
@@ -601,7 +656,30 @@ export default function SettingsDialog({
                 </label>
                 <p className="settings-hint">
                   2~18 个。数字越大卡片越小；默认 {CARD_SIZE_DEFAULT} 个（保持原来的观感）。
-                  主画廊和影匣共用这一份设置。
+                  只管画匣主网格，影匣有自己的一份。
+                </p>
+                <label className="settings-row">
+                  <span>影匣每行卡片数（Ctrl+滚轮也能调）</span>
+                  <span className="settings-inline">
+                    <input
+                      type="range"
+                      min={CARD_SIZE_MIN}
+                      max={CARD_SIZE_MAX}
+                      step={1}
+                      value={videoCardsPerRow}
+                      onChange={(event) => {
+                        const next = writeCardSize(
+                          Number(event.target.value),
+                          "video",
+                        );
+                        setVideoCardsPerRow(next);
+                      }}
+                    />
+                    <strong>{videoCardsPerRow}</strong>
+                  </span>
+                </label>
+                <p className="settings-hint">
+                  影匣视频网格单独一份，和画匣互不影响。
                 </p>
                 {/*
                   1.4.19（管理员点名「影匣主界面每个视频卡片都展现了详情信息。
@@ -840,13 +918,9 @@ export default function SettingsDialog({
                 <h3>滚轮翻页里程</h3>
                 <p className="settings-hint">
                   滚轮不再一滚就翻——先攒行程，攒够里程才翻一次，防误触。
-                  图片和影像分开配：影像默认更重，看长视频时不容易被碰走。
+                  里程条只给视频用：影匣沉浸播放时滚轮攒够里程翻到队列里的下一个。
+                  图片页没有里程条，滚一下就翻页。
                 </p>
-                <WheelThresholdSlider
-                  storageKey="huaxia.reader.wheelImage"
-                  label="图片翻页里程（图片不显示里程条）"
-                  fallback={120}
-                />
                 <WheelThresholdSlider
                   storageKey="huaxia.reader.wheelVideo"
                   label="影像翻页里程（默认 3 下滚轮）"
@@ -938,6 +1012,46 @@ export default function SettingsDialog({
                     ))}
                   </tbody>
                 </table>
+
+                {/*
+                  1.4.21（管理员点名「配置一键全局静音快捷键绑定接口，
+                  默认鼠标滚轮按一下」）：
+                  全局静音 = 所有播放器一起静音，默认按下鼠标中键（滚轮按一下）。
+                  这里可以改成任意键或组合键。
+                */}
+                <h3>全局静音</h3>
+                <div className="keys-editor">
+                  <div className="keys-row">
+                    <span className="keys-row-label">一键静音（所有播放器）</span>
+                    <button
+                      type="button"
+                      className={`keys-binding${
+                        muteRecording ? " is-recording" : ""
+                      }`}
+                      onClick={() => setMuteRecording(!muteRecording)}
+                      title="点击后按新键，或按下鼠标中键（Esc 取消）"
+                    >
+                      {muteRecording
+                        ? "按新键…"
+                        : describeMuteBinding(muteBinding)}
+                    </button>
+                    <button
+                      type="button"
+                      className="nav-mini"
+                      title="恢复默认（鼠标中键）"
+                      onClick={() => {
+                        writeMuteBinding(DEFAULT_MUTE_BINDING);
+                        setMuteBindingState(DEFAULT_MUTE_BINDING);
+                      }}
+                    >
+                      ↺
+                    </button>
+                  </div>
+                </div>
+                <p className="settings-hint">
+                  默认按下鼠标中键（滚轮按一下）切换静音，所有播放器一起生效。
+                  输入框里按中键仍是粘贴，不会被抢。
+                </p>
               </>
             )}
 
@@ -1553,8 +1667,8 @@ function WheelHintSettings() {
         }}
       />
       <p className="settings-hint">
-        图片页永远不显示里程条（会遮挡画面）。关掉后视频页也不显示，
-        但阈值仍然生效——滚够里程照样翻页。
+        图片页没有里程条，滚一下就翻页。关掉后视频页也不显示，
+        但阈值仍然生效——滚够里程照样翻到队列里的下一个。
       </p>
     </div>
   );
