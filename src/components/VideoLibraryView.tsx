@@ -84,6 +84,7 @@ export default function VideoLibraryView({
   refreshToken = 0,
   onOpenDownload,
   onNotify,
+  activeFolderPath,
 }: {
   active: boolean;
   /** 1.3.6 M7-B3：从库概览带进来的影匣收藏夹 id（0 = 全部）。 */
@@ -98,6 +99,8 @@ export default function VideoLibraryView({
   refreshToken?: number;
   /** 1.4.11：链接下载（与画匣同源，打开同一个下载页）。 */
   onOpenDownload?: () => void;
+  /** 1.4.16：当前选中的「文件管理」物理目录（显示真实路径用）。 */
+  activeFolderPath?: string;
   /** 1.4.11：详情面板里的提示（播放器退回系统播放器等）。 */
   onNotify?: (message: string, kind?: "info" | "success" | "error") => void;
 }) {
@@ -613,7 +616,20 @@ export default function VideoLibraryView({
         <div>
           <h2>视频库</h2>
           <p className="vl-root" title={root}>
-            同源只读：{root || "影匣库"} · 共 {total} 个视频 · {tagged} 个有 tag · {withThumb} 个有缩略图
+            {/*
+              1.4.16：选中「文件管理」里的某个物理目录时，把真实路径显示出来
+              （管理员点名「反应数据库真实物理格式和地址」）。
+            */}
+            {activeFolderPath ? (
+              <>
+                文件管理：<strong>{activeFolderPath}</strong> · {total} 个视频
+              </>
+            ) : (
+              <>
+                同源只读：{root || "影匣库"} · 共 {total} 个视频 · {tagged} 个有 tag ·{" "}
+                {withThumb} 个有缩略图
+              </>
+            )}
           </p>
         </div>
         <div className="vl-tools">

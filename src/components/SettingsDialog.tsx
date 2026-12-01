@@ -6,6 +6,13 @@ import {
   writeImmersiveControls,
   writePassthrough,
 } from "./WindowControlsPassthrough";
+import {
+  CARD_SIZE_DEFAULT,
+  CARD_SIZE_MAX,
+  CARD_SIZE_MIN,
+  readCardSize,
+  writeCardSize,
+} from "../card-size";
 import { notifyModalOpen, notifyModalClose } from "../modalBus";
 import {
   readTabSettings,
@@ -195,6 +202,8 @@ export default function SettingsDialog({
   /** 1.4.19：窗口三键穿透开关。 */
   const [passthrough, setPassthrough] = useState(readPassthrough);
   const [immersiveControls, setImmersiveControls] = useState(readImmersiveControls);
+  /** 1.4.14：每行卡片数（与 Ctrl+滚轮共用一份存储）。 */
+  const [cardsPerRow, setCardsPerRow] = useState(readCardSize);
 
   const loadAppLog = async () => {
     setLogBusy(true);
@@ -435,6 +444,33 @@ export default function SettingsDialog({
                 <p className="settings-hint">
                   沉浸模式下三键完全透明，鼠标移到右上角就能点——盲选到位置直接触发。
                   关掉这一项，沉浸时就不显示三键。
+                </p>
+                {/*
+                  1.4.14（管理员点名「给 ctrl+滚轮调整卡片大小动作，最多一行 18 个画廊，
+                  最少一行 2 个，并记忆布局，设置给配置接口，默认配置为现状」）：
+                  这里是那个「配置接口」——和 Ctrl+滚轮共用同一份存储，
+                  改哪边另一边都跟着变。
+                */}
+                <label className="settings-row">
+                  <span>每行卡片数（Ctrl+滚轮也能调）</span>
+                  <span className="settings-inline">
+                    <input
+                      type="range"
+                      min={CARD_SIZE_MIN}
+                      max={CARD_SIZE_MAX}
+                      step={1}
+                      value={cardsPerRow}
+                      onChange={(event) => {
+                        const next = writeCardSize(Number(event.target.value));
+                        setCardsPerRow(next);
+                      }}
+                    />
+                    <strong>{cardsPerRow}</strong>
+                  </span>
+                </label>
+                <p className="settings-hint">
+                  2~18 个。数字越大卡片越小；默认 {CARD_SIZE_DEFAULT} 个（保持原来的观感）。
+                  主画廊和影匣共用这一份设置。
                 </p>
                 <label className="settings-row">
                   <span>默认浏览方式</span>

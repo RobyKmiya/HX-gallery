@@ -124,6 +124,21 @@ export default function VideoDetailPanel({
     return () => notifyModalClose();
   }, []);
 
+  /**
+   * 1.4.13：沉浸态给 body 打标记。
+   *
+   * 窗口三键穿透层（WindowControlsPassthrough）靠这个 class 判断
+   * 「现在是沉浸模式」，从而切成完全透明、鼠标靠近才显形的形态。
+   */
+  useEffect(() => {
+    if (immersive) {
+      document.body.classList.add("is-video-immersive");
+    } else {
+      document.body.classList.remove("is-video-immersive");
+    }
+    return () => document.body.classList.remove("is-video-immersive");
+  }, [immersive]);
+
   useEffect(() => {
     let cancelled = false;
     setLoading(true);

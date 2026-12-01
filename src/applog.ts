@@ -19,7 +19,9 @@ type Level = "info" | "warn" | "error";
 
 /** 回传一条日志。永不抛错、永不 await。 */
 export function log(level: Level, tag: string, message: string): void {
-  void invoke("log_frontend", { level, tag, message }).catch(() => {});
+  void invoke("log_frontend", { level, tag, message }).catch(() => {
+    // IPC 还没就绪（首屏极早期）时静默丢弃——日志发不出去不该再引发异常。
+  });
 }
 
 export const info = (tag: string, message: string) => log("info", tag, message);
@@ -114,5 +116,12 @@ export function installGlobalLogging(): void {
     }
   }, 3000);
 
-  info("boot", `前端已加载 ${location.href}`);
+  /*
+    首屏日志延迟发：`installGlobalLogging()` 在 React 挂载前调用，
+    这时 Tauri 的 IPC 通道可能还没建好，直接 invoke 会静默失败。
+    等 1.5 秒（主界面基本已挂载）再发第一条，确认日志链路是通的。
+  */
+  window.setTimeout(() => {
+    info("boot", `前端已加载 ${location.href}`);
+  }, 1500);
 }
