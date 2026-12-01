@@ -358,6 +358,48 @@ export default function Reader({
   const prefsOpen = panel === "prefs";
   /** 沉浸（无框）阅读：顶栏 / 底栏 / 进度条一律不占位、不自动冒头，只留角落一颗淡点还原。 */
   const [immersive, setImmersive] = usePersistentFlag("huaxia.reader.immersive", true);
+  /**
+   * 1.4.21：沉浸态工具栏是否呼出（管理员点名「沉浸模式自动折叠工具栏，
+   * 鼠标靠边靠底时呼出」）。
+   *
+   * 鼠标进上/下边缘 60px 内就显示，移开后 1.2 秒自动收回。
+   * 用 ref 记定时器，避免每次移动都重挂。
+   */
+  const [barVisible, setBarVisible] = useState(false);
+  const barTimerRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!immersive) {
+      setBarVisible(false);
+      return;
+    }
+    const onMove = (event: MouseEvent) => {
+      const nearEdge =
+        event.clientY <= 60 || event.clientY >= window.innerHeight - 60;
+      if (nearEdge) {
+        setBarVisible(true);
+        if (barTimerRef.current !== null) {
+          window.clearTimeout(barTimerRef.current);
+          barTimerRef.current = null;
+        }
+        return;
+      }
+      // 离开边缘：1.2 秒后收回（给一点缓冲，别一移开就消失）。
+      if (barTimerRef.current === null) {
+        barTimerRef.current = window.setTimeout(() => {
+          barTimerRef.current = null;
+          setBarVisible(false);
+        }, 1200);
+      }
+    };
+    window.addEventListener("mousemove", onMove, { passive: true });
+    return () => {
+      window.removeEventListener("mousemove", onMove);
+      if (barTimerRef.current !== null) {
+        window.clearTimeout(barTimerRef.current);
+        barTimerRef.current = null;
+      }
+    };
+  }, [immersive]);
   // 阅读 HUD（沉浸态的页码 + 2px 进度线）：追求极简沉浸的人可以关掉（设置 → 阅读）。
   const [showPageHud] = usePersistentFlag("huaxia.reader.showPageHud", true);
   // A16 翻页过渡（可选替换，默认关）：翻页时新页按方向轻滑入。
@@ -1116,6 +1158,19 @@ const archiveEpochRef = useRef(0);
       .revealInExplorer(card.filePath)
       .catch((error) => onNotify(`定位失败：${String(error)}`, "error"));
   }, [card.filePath, onNotify]);
+
+  /**
+   * 1.4.18：把当前页设为画集封面（管理员点名「阅读模式工具栏缺失设封面功能」）。
+   *
+   * 以前封面永远是第一张图，看到喜欢的一页没法设。现在右键菜单里一条就换掉，
+   * 后端把这一页缩放到封面尺寸写进缓存并更新 cover_key。
+   */
+  const setCurrentPageAsCover = useCallback(() => {
+    void api
+      .setArchiveCover(card.id, page)
+      .then(() => onNotify("已把当前页设为封面", "success"))
+      .catch((error) => onNotify(`设封面失败：${String(error)}`, "error"));
+  }, [card.id, page, onNotify]);
 
   const wallpaperCurrentPage = useCallback(() => {
     void api
@@ -2052,6 +2107,8 @@ const archiveEpochRef = useRef(0);
     { label: "画廊详情", hint: "I", dividerBefore: true, onClick: () => onOpenDetail?.() },
     { label: "阅读设置（手势 / 快捷键）", onClick: () => togglePanel("prefs") },
     { label: "复制当前页到剪贴板", hint: "Ctrl+C", onClick: copyCurrentPage },
+    // 1.4.18：设封面（以前只有第一张图能当封面，看到喜欢的一页没法换）。
+    { label: "把当前页设为封面", onClick: setCurrentPageAsCover },
     { label: "在资源管理器中显示", hint: "Ctrl+Enter", onClick: revealArchive },
     { label: "设为桌面壁纸", onClick: wallpaperCurrentPage },
     { label: "退出阅读", hint: "Esc", dividerBefore: true, onClick: onClose },
@@ -2059,7 +2116,9 @@ const archiveEpochRef = useRef(0);
 
   return (
     <div
-      className={`reader${immersive ? " is-immersive" : ""}`}
+      className={`reader${immersive ? " is-immersive" : ""}${
+        immersive && barVisible ? " is-bar-visible" : ""
+      }`}
       role="dialog"
       aria-modal="true"
       aria-label={`阅读 ${card.title}`}

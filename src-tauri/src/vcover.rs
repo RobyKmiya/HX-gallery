@@ -140,10 +140,74 @@ pub fn cached_cover(app: &AppHandle, video_id: i64, mtime: i64) -> Option<PathBu
 ///
 /// 用 `std::thread::spawn` 而不是 async——ffmpeg 是阻塞子进程，
 /// 放 tokio 线程池里会占住 worker。
+///
+/// 1.4.12（管理员点名「影匣详情点开视频依旧会卡顿，多点几下白屏闪退」）：
+/// 以前**没有去重**——同一个视频每查一次就 spawn 一个 ffmpeg。
+/// 详情面板反复点开、列表滚动重查，几秒内能起十几个 ffmpeg 子进程，
+/// 全在抢外接盘的 IO，主线程跟着一起卡；进程数爆掉就是白屏闪退。
+/// 现在用一张「正在抽帧」的表挡住重复任务，同一个视频同时只跑一个。
 pub fn spawn_cover_job(app: AppHandle, video_id: i64, source: PathBuf, mtime: i64, duration: f64) {
+    // 已经在抽这个视频了：直接返回，不再起第二个 ffmpeg。
+    {
+        let Ok(mut inflight) = INFLIGHT.lock() else {
+            return;
+        };
+        if !inflight.insert(video_id) {
+            return;
+        }
+    }
+    // 并发名额满了：放弃这次（下次查询会再排），不排队堆积。
+    if !acquire_slot() {
+        if let Ok(mut inflight) = INFLIGHT.lock() {
+            inflight.remove(&video_id);
+        }
+        return;
+    }
     std::thread::spawn(move || {
         let _ = ensure_cover(&app, video_id, &source, mtime, duration);
+        release_slot();
+        // 无论成功失败都要摘掉，否则一次失败会让这个视频永远抽不了封面。
+        if let Ok(mut inflight) = INFLIGHT.lock() {
+            inflight.remove(&video_id);
+        }
     });
+}
+
+/// 正在抽帧的视频 id 集合（去重用）。
+static INFLIGHT: std::sync::LazyLock<Mutex<std::collections::HashSet<i64>>> =
+    std::sync::LazyLock::new(|| Mutex::new(std::collections::HashSet::new()));
+
+/// 同时最多跑几个 ffmpeg。
+///
+/// 1.4.12：外接机械盘上并发抽帧是灾难——磁头来回寻道，每个 ffmpeg 都变慢，
+/// 而它们又在抢同一块盘的 IO，库查询跟着一起卡。4 个足够铺满一屏卡片，
+/// 又不会把盘打死。超出的任务直接跳过（下次查询会再排），不排队堆积。
+const MAX_CONCURRENT_COVERS: usize = 4;
+
+static RUNNING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// 抢一个抽帧名额；抢不到返回 false（调用方直接放弃，不排队）。
+fn acquire_slot() -> bool {
+    use std::sync::atomic::Ordering;
+    let mut current = RUNNING.load(Ordering::Relaxed);
+    loop {
+        if current >= MAX_CONCURRENT_COVERS {
+            return false;
+        }
+        match RUNNING.compare_exchange_weak(
+            current,
+            current + 1,
+            Ordering::AcqRel,
+            Ordering::Relaxed,
+        ) {
+            Ok(_) => return true,
+            Err(actual) => current = actual,
+        }
+    }
+}
+
+fn release_slot() {
+    RUNNING.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// 抽中间帧当封面。已有缓存直接返回路径，不碰源文件。

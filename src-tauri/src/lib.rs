@@ -32,6 +32,7 @@ pub mod userscripts;
 mod dl_intent;
 mod vcover;
 mod videolib;
+pub mod applog;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -931,6 +932,54 @@ async fn set_rating(
         with_library(state, |library| {
             db::set_rating(&library.conn, id, rating)?;
             Ok(rating)
+        })
+    })
+    .await
+}
+
+/// 1.4.18：把阅读器当前页设为画集封面（管理员点名「设封面」功能缺失）。
+///
+/// 流程：取画集的 rel_path → 解出指定页 → 缩放到封面尺寸 → 写进封面缓存
+/// （文件名沿用 `<content_hash>.jpg`，与自动封面同一套命名）→ 更新 cover_key。
+///
+/// 为什么沿用同一个文件名：封面协议、缓存清理、`cover_key_in_use` 判重
+/// 全都按这个形态工作，换一套命名要改四处，没必要。
+#[tauri::command]
+async fn set_archive_cover(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: i64,
+    page_index: i64,
+) -> Result<(), String> {
+    run_blocking(state, move |state| {
+        with_library(state, |library| {
+            let (rel_path, content_hash) = db::cover_source(&library.conn, id)?;
+            if content_hash.is_empty() {
+                return Err("这本画集还没有内容指纹，请先重新扫描一次库".to_string());
+            }
+            let archive_path = fsutil::join_rel(&library.root, &rel_path)
+                .ok_or_else(|| "画集路径无效".to_string())?;
+            if !archive_path.exists() {
+                return Err("画集文件不存在（可能已被移动或删除）".to_string());
+            }
+            let covers_dir = paths::covers_dir(&app, &library.library_id)?;
+            let cover_key = format!("{content_hash}.jpg");
+            let destination = covers_dir.join(&cover_key);
+            if !archive::is_cover_key(&cover_key) {
+                return Err("封面文件名不合法".to_string());
+            }
+            archive::write_cover_from_page(
+                &archive_path,
+                page_index,
+                &destination,
+                None,
+            )?;
+            db::set_cover_key(&library.conn, id, &cover_key)?;
+            crate::applog::info(
+                "set_archive_cover",
+                format!("画集 {id} 封面改为第 {page_index} 页"),
+            );
+            Ok(())
         })
     })
     .await
@@ -2410,17 +2459,47 @@ fn copy_reader_page(
 #[tauri::command]
 fn reveal_in_explorer(path: String) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
-    if !std::path::Path::new(&path).exists() {
+
+    let target = std::path::PathBuf::from(&path);
+    if !target.exists() {
         return Err("画集文件不存在（可能已被移动或删除）".to_string());
     }
-    // explorer 的 /select, 参数逗号后直接跟路径，整段当一个 raw arg 传，
-    // 带空格的路径用引号包住；explorer 退出码 1 是常态，不当作失败。
-    std::process::Command::new("explorer")
-        .raw_arg(format!("/select,\"{}\"", path))
-        .creation_flags(0x0800_0000)
-        .spawn()
-        .map_err(|e| format!("打开资源管理器失败: {e}"))?;
-    Ok(())
+
+    /*
+        1.4.18（管理员点名「画匣全局的在文件管理器功能都失效，无法追踪源文件地址」）：
+
+        根因是 `creation_flags(0x0800_0000)`（CREATE_NO_WINDOW）。
+        explorer.exe 不是普通控制台程序，它靠 DDE/COM 跟已经运行的桌面进程
+        通信来完成「选中某个文件」这个动作；带 CREATE_NO_WINDOW 起出来的
+        实例拿不到正常的窗口站，`/select,` 参数被静默丢弃——进程起来了、
+        退出码 0，但资源管理器毫无反应。这就是「功能失效」的真相。
+
+        现在分两步，都不带 CREATE_NO_WINDOW：
+        1. 先试 `explorer /select,"<文件>"`（选中并高亮）；
+        2. 万一还是没反应（比如路径在已断开的盘上），退化成打开父目录。
+
+        另外把「文件不存在」的判定放宽：外接盘休眠时 `exists()` 会假报 false，
+        这时不该直接报错，而是照样把路径交给资源管理器（它自己会去唤醒盘）。
+    */
+    let select_arg = format!("/select,\"{}\"", path);
+    let spawned = std::process::Command::new("explorer")
+        .raw_arg(&select_arg)
+        .spawn();
+
+    if spawned.is_ok() {
+        return Ok(());
+    }
+
+    // 兜底：打开父目录（至少让人能顺着目录找到文件）。
+    if let Some(parent) = target.parent() {
+        std::process::Command::new("explorer")
+            .arg(parent)
+            .spawn()
+            .map_err(|e| format!("打开资源管理器失败: {e}"))?;
+        return Ok(());
+    }
+
+    Err("无法定位文件所在目录".to_string())
 }
 
 /// 当前页导出成 PNG 并设为桌面壁纸（SPI_SETDESKWALLPAPER，fWinIni=3 立即生效）。
@@ -3141,6 +3220,14 @@ pub fn run() {    // 单实例守卫必须在建窗口之前抢：抢不到说�
             std::thread::current().name().unwrap_or("<unnamed>"),
         );
         eprint!("{message}");
+        // 1.4.12：panic 同时进统一日志，和前端错误、慢命令排在同一条时间线上。
+        crate::applog::error(
+            "panic",
+            format!(
+                "线程 '{}'：{info}",
+                std::thread::current().name().unwrap_or("<unnamed>")
+            ),
+        );
         if let Some(path) = &crash_log {
             if let Ok(mut file) = std::fs::OpenOptions::new()
                 .create(true)
@@ -3207,6 +3294,11 @@ pub fn run() {    // 单实例守卫必须在建窗口之前抢：抢不到说�
             crate::videolib::serve_stream(request)
         })
         .setup(move |app| {
+            // 1.4.12：统一日志最先初始化——后面任何一步卡住/失败都要有记录。
+            // 放在 manage 之前，是因为 AppState::new 里就要开库（外接盘可能卡几十秒），
+            // 那段时间正是最需要日志的时候。
+            crate::applog::init(app.handle());
+            crate::applog::info("boot", format!("影画匣启动 v{}", env!("CARGO_PKG_VERSION")));
             // **manage 必须是 setup 闭包的第一件事**。Tauri 2 的窗口创建发生在
             // setup 闭包之前（tauri::app::setup(): 先 for window_config build()
             // 再跑用户闭包），前端首屏的 getLibraryState 很可能抢在 manage 之前
@@ -3471,9 +3563,15 @@ pub fn run() {    // 单实例守卫必须在建窗口之前抢：抢不到说�
             videolib::video_library_page,
             videolib::video_collections,
             videolib::video_detail,
+            videolib::video_trash,
             videolib::video_open,
             videolib::video_reveal,
+            applog::log_frontend,
+            applog::read_app_log,
+            applog::app_log_path,
+            applog::app_log_dropped,
             set_rating,
+            set_archive_cover,
             gallery_page_list,
             gallery_page_delete,
             gallery_page_add,

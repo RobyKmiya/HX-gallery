@@ -1,0 +1,218 @@
+/**
+ * 1.4.20：合集标签页（管理员点名第 14 项）。
+ *
+ * 原话：「合集缺失卡片展示，并入合集的画廊卡片很少有展示的机会，大改合集详情模式，
+ * 双击合集直接开新页，展示合集内画廊卡片封面，合集内拖拽改变画廊排序，
+ * 排序对应话数」。
+ *
+ * 以前合集只能开一个浮层抽屉：卡片小、挡着主界面、并入合集的画集几乎看不到。
+ * 现在双击合集开一个**独立标签页**，整页都是合集内的画廊卡片封面墙，
+ * 拖拽卡片就能改顺序——顺序就是话数，直接落库（series_reorder）。
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { api, assetUrl } from "../api";
+import type { SeriesItem, SeriesSummary } from "../types";
+import { BookIcon, ChevronLeftIcon, CloseIcon } from "./Icons";
+
+interface SeriesTabProps {
+  seriesId: number;
+  onClose: () => void;
+  onReadArchive: (archiveId: number) => void;
+  onNotify: (message: string, kind?: "info" | "success" | "error") => void;
+}
+
+/** 拖拽阈值：和主画廊一致（12px / 120ms），避免单击被误判。 */
+const DRAG_THRESHOLD_PX = 12;
+const DRAG_HOLD_MS = 120;
+
+export default function SeriesTab({
+  seriesId,
+  onClose,
+  onReadArchive,
+  onNotify,
+}: SeriesTabProps) {
+  const [series, setSeries] = useState<SeriesSummary | null>(null);
+  const [items, setItems] = useState<SeriesItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  /** 正在拖的卡片 id（用于画虚线框与落点高亮）。 */
+  const [draggingId, setDraggingId] = useState<number | null>(null);
+  const [overId, setOverId] = useState<number | null>(null);
+  const gridRef = useRef<HTMLDivElement | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const list = await api.listSeries();
+      const found = list.find((entry) => entry.id === seriesId) ?? null;
+      setSeries(found);
+      setItems(found?.items ?? []);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setLoading(false);
+    }
+  }, [seriesId]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  /**
+   * 拖拽排序：把 from 挪到 to 的位置，立刻落库。
+   *
+   * 用 pointer 事件自己实现（不用 HTML5 draggable）——Tauri 在 Windows 上
+   * 开了窗口级 dragDropEnabled 接文件拖入，会把 HTML5 拖拽整层吞掉。
+   */
+  const startDrag = useCallback(
+    (archiveId: number, event: React.PointerEvent) => {
+      if (event.button !== 0) return;
+      const startX = event.clientX;
+      const startY = event.clientY;
+      const startedAt = performance.now();
+      let moved = false;
+      let currentOver: number | null = null;
+
+      const onMove = (moveEvent: PointerEvent) => {
+        if (!moved) {
+          if (Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY) < DRAG_THRESHOLD_PX) {
+            return;
+          }
+          if (performance.now() - startedAt < DRAG_HOLD_MS) return;
+          moved = true;
+          setDraggingId(archiveId);
+        }
+        const under = document
+          .elementFromPoint(moveEvent.clientX, moveEvent.clientY)
+          ?.closest<HTMLElement>("[data-series-card]");
+        const id = Number(under?.dataset.seriesCard ?? "");
+        const next = Number.isFinite(id) && id !== archiveId ? id : null;
+        if (next !== currentOver) {
+          currentOver = next;
+          setOverId(next);
+        }
+      };
+
+      const finish = () => {
+        window.removeEventListener("pointermove", onMove, true);
+        window.removeEventListener("pointerup", finish, true);
+        setDraggingId(null);
+        setOverId(null);
+        if (!moved || currentOver === null) return;
+
+        // 重排：把拖的那张插到落点那张的位置。
+        const order = items.map((entry) => entry.archiveId);
+        const from = order.indexOf(archiveId);
+        const to = order.indexOf(currentOver);
+        if (from < 0 || to < 0 || from === to) return;
+        const next = [...order];
+        next.splice(from, 1);
+        next.splice(to, 0, archiveId);
+        // 先本地生效（手感即时），再落库。
+        setItems((previous) => {
+          const byId = new Map(previous.map((entry) => [entry.archiveId, entry]));
+          return next.map((id) => byId.get(id)).filter(Boolean) as SeriesItem[];
+        });
+        void api
+          .seriesReorder(seriesId, next)
+          .then(() => onNotify("顺序已保存", "success"))
+          .catch((e) => {
+            onNotify(`保存顺序失败：${String(e)}`, "error");
+            void load();
+          });
+      };
+
+      window.addEventListener("pointermove", onMove, true);
+      window.addEventListener("pointerup", finish, true);
+    },
+    [items, seriesId, onNotify, load],
+  );
+
+  const totalPages = useMemo(
+    () => items.reduce((sum, item) => sum + item.pageCount, 0),
+    [items],
+  );
+
+  return (
+    <div className="series-tab">
+      <header className="series-tab-head">
+        <button
+          type="button"
+          className="icon-button"
+          onClick={onClose}
+          title="返回主页"
+          aria-label="返回主页"
+        >
+          <ChevronLeftIcon width={16} height={16} />
+        </button>
+        <div className="series-tab-title">
+          <h2>{series?.name ?? "合集"}</h2>
+          <span className="vl-sub">
+            {items.length} 话 · 共 {totalPages} 页 · 拖拽卡片可改顺序（顺序即话数）
+          </span>
+        </div>
+        <button
+          type="button"
+          className="icon-button"
+          onClick={onClose}
+          title="关闭"
+          aria-label="关闭"
+        >
+          <CloseIcon width={16} height={16} />
+        </button>
+      </header>
+
+      {error ? <p className="vl-error">{error}</p> : null}
+
+      {loading && items.length === 0 ? (
+        <div className="vl-wait">
+          <div className="vl-wait-ring" aria-hidden="true" />
+          <p className="vl-wait-title">正在读取合集…</p>
+        </div>
+      ) : null}
+
+      {!loading && items.length === 0 ? (
+        <div className="vl-empty">
+          <p>这个合集是空的。</p>
+          <p className="vl-sub">把画集拖到合集卡上就能加进来。</p>
+        </div>
+      ) : null}
+
+      <div className="series-tab-grid" ref={gridRef}>
+        {items.map((item, index) => (
+          <article
+            key={item.archiveId}
+            data-series-card={item.archiveId}
+            className={`series-tab-card${
+              draggingId === item.archiveId ? " is-dragging" : ""
+            }${overId === item.archiveId ? " is-drop-hover" : ""}`}
+            onPointerDown={(event) => startDrag(item.archiveId, event)}
+            onClick={() => onReadArchive(item.archiveId)}
+            title={`第 ${index + 1} 话 · ${item.title}\n点击阅读 · 拖拽改顺序`}
+          >
+            <span className="series-tab-index">{index + 1}</span>
+            <div className="series-tab-cover">
+              {item.coverPath ? (
+                <img src={assetUrl(item.coverPath)} alt="" loading="lazy" draggable={false} />
+              ) : (
+                <div className="cover-placeholder">
+                  <BookIcon width={24} height={24} />
+                  <span>{item.title.slice(0, 1).toUpperCase()}</span>
+                </div>
+              )}
+              {item.label ? <span className="series-tab-label">{item.label}</span> : null}
+            </div>
+            <div className="series-tab-meta">
+              <strong title={item.title}>{item.title}</strong>
+              <span className="vl-sub">
+                {item.pageCount} 页
+                {item.missing ? " · 文件缺失" : ""}
+              </span>
+            </div>
+          </article>
+        ))}
+      </div>
+    </div>
+  );
+}

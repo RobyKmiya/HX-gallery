@@ -20,6 +20,19 @@ import { formatBytes } from "../format";
 import { rangeSelection } from "../selection";
 import { tagMatchesKeyword } from "../tags";
 import { isOutsideWindow, resolveDropTarget, type DropTarget } from "../card-drag";
+import {
+  CARD_SIZE_EVENT,
+  clampCardsPerRow,
+  gridTemplateFor,
+  readCardSize,
+  writeCardSize,
+} from "../card-size";
+import {
+  MARQUEE_MIN_PX,
+  cardsInRect,
+  mergeSelection,
+  rectFromPoints,
+} from "../marquee";
 import type {
   ArchiveCardData,
   ArchivePage,
@@ -68,6 +81,7 @@ import Toast, { type ToastData, type ToastKind } from "./Toast";
 import TrashCenter from "./TrashCenter";
 import VideoLibraryView from "./VideoLibraryView";
 import VideoQueuePanel from "./VideoQueuePanel";
+import VideoTrashPanel from "./VideoTrashPanel";
 import NavFlyout from "./NavFlyout";
 import {AlertIcon,
   BookIcon,
@@ -144,6 +158,11 @@ interface LibraryViewProps {
   onNavHandled?: () => void;
   /** 打开画集：有它就走「新开 gallery 标签」，不再用主页的 readerCard。 */
   onOpenGallery?: (card: ArchiveCardData) => void;
+  /**
+   * 1.4.20：双击合集开独立标签页（封面墙 + 拖拽排序）。
+   * 不传就退回原来的浮层抽屉。
+   */
+  onOpenSeriesTab?: (series: SeriesSummary) => void;
   onSwitchLibrary: () => void;
 }
 
@@ -162,6 +181,16 @@ const AUTO_PAGE_SECONDS = [5, 8, 12];
 const COVER_PRELOAD_TIMEOUT_MS = 900;
 const PAGE_CACHE_LIMIT = 6;
 const WARM_COVER_LIMIT = 128;
+
+/**
+ * 1.4.12：拖拽防抖阈值（管理员点名「拖拽动作过于敏感」）。
+ *
+ * 12px 比系统双击容差（通常 4~8px）大，手抖不会被判成拖拽；
+ * 120ms 的按住时长把「快速点击」和「按住拖」分开。
+ * 两个都满足才进拖拽态，单击/双击/拖拽三条路互不干扰。
+ */
+const DRAG_THRESHOLD_PX = 12;
+const DRAG_HOLD_MS = 120;
 
 const UI_PREFS_PREFIX = "archive-gallery:ui-prefs:v1:";
 
@@ -286,6 +315,7 @@ export default function LibraryView({
   navRequest = null,
   onNavHandled,
   onOpenGallery,
+  onOpenSeriesTab,
   onSwitchLibrary,
 }: LibraryViewProps) {
   const [items, setItems] = useState<ArchiveCardData[]>([]);
@@ -473,6 +503,66 @@ export default function LibraryView({
   const SIDEBAR_RAIL_WIDTH = 62;
 
   /**
+   * 1.4.14：一行几个卡片（Ctrl+滚轮调，2~18，记忆布局）。
+   *
+   * 管理员点名「给 ctrl+滚轮调整卡片大小动作，最多一行 18 个画廊，
+   * 最少一行 2 个，并记忆布局」。默认 6 个 = 保持 1.4.13 的观感。
+   */
+  const [cardsPerRow, setCardsPerRow] = useState(readCardSize);
+  /** 1.4.14：框选用的两个 ref（框本身 + 卡片网格容器）。 */
+  const marqueeRef = useRef<HTMLDivElement | null>(null);
+  const gridRef = useRef<HTMLDivElement | null>(null);
+  const [marqueeActive, setMarqueeActive] = useState(false);
+
+  /**
+   * 1.4.14：Ctrl+滚轮调卡片大小。
+   *
+   * 挂在 window 上（捕获阶段），但只在主界面可见时生效——
+   * 否则在阅读器里 Ctrl+滚轮缩放图片会连带把卡片大小也改了。
+   * 用累计 delta 而不是每次 ±1：触控板一次滑动会发几十个 wheel 事件。
+   */
+  useEffect(() => {
+    let accumulated = 0;
+    let resetTimer = 0;
+    const onWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey) return;
+      if (activeKind !== "home") return;
+      if (
+        (event.target as HTMLElement | null)?.closest(
+          ".reader, .detail-drawer, [role='dialog'], .modal-backdrop",
+        )
+      ) {
+        return;
+      }
+      event.preventDefault();
+      accumulated += event.deltaY;
+      window.clearTimeout(resetTimer);
+      resetTimer = window.setTimeout(() => {
+        accumulated = 0;
+      }, 220);
+      if (Math.abs(accumulated) < 80) return;
+      const step = accumulated > 0 ? 1 : -1;
+      accumulated = 0;
+      setCardsPerRow((current) => writeCardSize(clampCardsPerRow(current + step)));
+    };
+    window.addEventListener("wheel", onWheel, { passive: false, capture: true });
+    return () => {
+      window.removeEventListener("wheel", onWheel, true);
+      window.clearTimeout(resetTimer);
+    };
+  }, [activeKind]);
+
+  // 别处（设置页 / 影匣）改了卡片大小，这里跟着同步。
+  useEffect(() => {
+    const sync = (event: Event) => {
+      const detail = (event as CustomEvent<number>).detail;
+      if (typeof detail === "number") setCardsPerRow(clampCardsPerRow(detail));
+    };
+    window.addEventListener(CARD_SIZE_EVENT, sync);
+    return () => window.removeEventListener(CARD_SIZE_EVENT, sync);
+  }, []);
+
+  /**
    * 1.4.0：双形态（画匣 / 影匣）。
    *
    * 左上角主按钮点一下切换，再点循环回来。形态存在本机，重启保持。
@@ -508,7 +598,16 @@ export default function LibraryView({
    */
   const [videoCollection, setVideoCollection] = useState(0);
   const [videoCollections, setVideoCollections] = useState<
-    { id: number; name: string; group: string; count: number }[]
+    {
+      id: number;
+      name: string;
+      group: string;
+      count: number;
+      /** 1.4.16：system / custom / auto（auto = 物理目录）。 */
+      kind: string;
+      /** 1.4.16：auto 时的真实物理路径。 */
+      path: string;
+    }[]
   >([]);
   /**
    * 1.4.11（管理员点名「影匣展现的库资源还是 F:\BENZI，而非 supervideo
@@ -525,8 +624,37 @@ export default function LibraryView({
   const [videoError, setVideoError] = useState("");
   const [videoRefreshToken, setVideoRefreshToken] = useState(0);
   const [videoCollectionsCollapsed, setVideoCollectionsCollapsed] = useState(false);
+  /** 1.4.16：影匣「文件管理」组（物理目录）的折叠状态。 */
+  const [videoFoldersCollapsed, setVideoFoldersCollapsed] = useState(false);
+  /**
+   * 1.4.16：把影匣集合分成两组。
+   *
+   * - 收藏夹（system/custom）：用户自己建的，是「收藏」语义；
+   * - 文件管理（auto）：影匣按磁盘目录自动生成的，name 就是目录名，
+   *   对应真实路径「库根/目录名」，是「文件管理」语义。
+   *
+   * 以前两组混在一个「影匣收藏夹」里，于是 1/2/…/10/1400-1599 这些
+   * 物理目录看起来像收藏夹，跟真正的收藏夹（我的收藏、默认收藏）混在一起。
+   */
+  const videoFavorites = useMemo(
+    () => videoCollections.filter((entry) => entry.kind !== "auto"),
+    [videoCollections],
+  );
+  const videoFolders = useMemo(
+    () =>
+      videoCollections
+        .filter((entry) => entry.kind === "auto")
+        // 目录名按自然顺序排（1,2,…,10 而不是 1,10,2）。
+        .sort((left, right) =>
+          left.name.localeCompare(right.name, undefined, { numeric: true }),
+        ),
+    [videoCollections],
+  );
+
   /** 1.4.3：影匣独立的待看目录（不跟画匣的混）。 */
   const [videoQueueOpen, setVideoQueueOpen] = useState(false);
+  /** 1.4.17：影匣回收站面板。 */
+  const [videoTrashOpen, setVideoTrashOpen] = useState(false);
   /**
    * 1.4.11：侧栏收窄时的收藏夹浮层（画匣 / 影匣各一个）。
    *
@@ -590,15 +718,20 @@ export default function LibraryView({
   });
   const toggleCollectionsCollapsed = useCallback(() => {
     /*
-      1.4.11（管理员点名「最窄时收藏键展开的不是收藏夹而是导航条」）：
-      以前收窄时点它去把侧栏撑宽（setSidebarWidth(262)），用户看到的是
-      「导航条变宽了」，收藏夹还是没出来。现在收窄时改成弹浮层——
-      贴着按钮右侧列出收藏夹，侧栏宽度一点不动。
+      1.4.16（管理员澄清「导航条收藏展开你误解了我的意思」）：
+
+      原话：「现在这种展开是看右键菜单展开的形式，可以导入到右键收藏时的
+      菜单，左键是应正常收或展开导航条内图标，无论宽窄。之前说的交互无用
+      说的是收藏按钮无法在导航条收窄时自由展开折叠子类收藏图标。」
+
+      所以左键的语义只有一件事：**折叠/展开导航条里的收藏夹子项**，
+      宽窄都一样。以前收窄时左键去弹浮层（那是右键菜单的形态），
+      等于把「折叠子项」这个动作弄丢了——收窄后点它只是弹个菜单，
+      子项本身还是原样。
+
+      现在：左键 = 纯折叠开关（收窄时子项只剩图标，折叠就是把这排图标收起来）；
+      浮层挪到右键菜单（见下面的 onContextMenu）。
     */
-    if (sidebarCollapsed || sidebarWidth < 150) {
-      setCollectionsFlyout(true);
-      return;
-    }
     setCollectionsCollapsed((previous) => {
       const next = !previous;
       try {
@@ -608,7 +741,7 @@ export default function LibraryView({
       }
       return next;
     });
-  }, [sidebarCollapsed, sidebarWidth]);
+  }, []);
 
   // A9 分区指示条：测量当前 is-active 项在侧栏里的位置，切换时用 CSS transition 滑过去。
   const sidebarNavRef = useRef<HTMLElement | null>(null);
@@ -761,6 +894,78 @@ export default function LibraryView({
   );
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
+
+  /**
+   * 1.4.14：空白区拖拽框选（管理员点名「框选动作补全，本质多选」）。
+   *
+   * 在网格容器空白处按下拖动 → 画一个半透明框，框到的卡片实时选中；
+   * 按住 Ctrl 拖 = 追加到原选区（对齐资源管理器）。
+   *
+   * 性能：拖动中只改那个 div 的 style，不 setState 每帧；
+   * 命中判定每帧做一次（卡片数一般几十到几百，getBoundingClientRect 够快）。
+   */
+  const startMarquee = useCallback(
+    (event: React.PointerEvent) => {
+      if (event.button !== 0) return;
+      const target = event.target as HTMLElement;
+      // 卡片、按钮、输入框、浮层：都不是框选起点。
+      if (
+        target.closest(
+          "[data-card-id], button, input, select, textarea, a, [role='dialog'], .modal-backdrop",
+        )
+      ) {
+        return;
+      }
+      const startX = event.clientX;
+      const startY = event.clientY;
+      const additive = event.ctrlKey || event.metaKey || event.shiftKey;
+      const baseSelection = additive ? [...selectedIds] : [];
+      let started = false;
+
+      const box = marqueeRef.current;
+      const grid = gridRef.current;
+
+      const onMove = (moveEvent: PointerEvent) => {
+        const rect = rectFromPoints(startX, startY, moveEvent.clientX, moveEvent.clientY);
+        if (!started) {
+          if (rect.width < MARQUEE_MIN_PX && rect.height < MARQUEE_MIN_PX) return;
+          started = true;
+          setMarqueeActive(true);
+          // 框选期间进多选模式，否则卡片上不显示勾选标记。
+          setSelectionMode(true);
+        }
+        if (box) {
+          box.style.display = "block";
+          box.style.left = `${rect.left}px`;
+          box.style.top = `${rect.top}px`;
+          box.style.width = `${rect.width}px`;
+          box.style.height = `${rect.height}px`;
+        }
+        // 实时更新选区（框到就选上，框出去就取消）。
+        const hits = cardsInRect(grid, rect);
+        setSelectedIds(mergeSelection(baseSelection, hits, additive));
+      };
+
+      const finish = () => {
+        window.removeEventListener("pointermove", onMove, true);
+        window.removeEventListener("pointerup", finish, true);
+        if (box) box.style.display = "none";
+        setMarqueeActive(false);
+        // 框了个寂寞（没框到任何卡片）：退出多选模式，别留个空选区。
+        if (started) {
+          setSelectedIds((current) => {
+            if (current.length === 0) setSelectionMode(false);
+            return current;
+          });
+        }
+      };
+
+      window.addEventListener("pointermove", onMove, true);
+      window.addEventListener("pointerup", finish, true);
+    },
+    [selectedIds],
+  );
+
   /** M4：Shift 范围选的锚点（最近一次点中的卡片 id）。用 ref 存，不触发重渲染。 */
   const selectionAnchorRef = useRef<number | null>(null);
   const [batchCollectionId, setBatchCollectionId] = useState<number | "">("");
@@ -1048,6 +1253,8 @@ export default function LibraryView({
       const startX = event.clientX;
       const startY = event.clientY;
       const originEl = event.currentTarget as HTMLElement;
+      /** 1.4.12：按下时刻（用于「按住不动不算拖」的判定）。 */
+      const dragStartedAt = performance.now();
 
       // 原地留虚线框：给原卡片加 class，CSS 画顺时针流动的虚线。
       originEl.classList.add("is-drag-origin");
@@ -1082,9 +1289,26 @@ export default function LibraryView({
       const onMove = (moveEvent: PointerEvent) => {
         const dx = moveEvent.clientX - startX;
         const dy = moveEvent.clientY - startY;
-        // 移动超过 6px 才算拖拽，避免单击被误判。
-        if (!moved && Math.hypot(dx, dy) < 6) return;
-        moved = true;
+        /*
+          1.4.12（管理员点名「拖拽动作过于敏感，设置一定防抖拖拽阈值，
+          让单点、双点、拖拽不冲突」）：
+
+          以前阈值是 6px——手一抖就进拖拽态，于是：
+          - 想单击看详情，手指轻微位移就变成拖拽，详情永远打不开；
+          - 想双击，第一下就触发了拖拽，第二下落在幽灵卡片上，双击失效。
+
+          现在两重门槛，都满足才算拖拽：
+          1. 位移 ≥ 12px（比系统双击容差大，手抖不算）；
+          2. 按住 ≥ 120ms（快速点击不会拖）。
+        */
+        if (!moved) {
+          if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return;
+          if (performance.now() - dragStartedAt < DRAG_HOLD_MS) return;
+          moved = true;
+          // 真进拖拽态了，把卡片上还没落地的单击定时器清掉，
+          // 否则拖完松手还会弹一个详情（单击/拖拽打架的老毛病）。
+          window.dispatchEvent(new CustomEvent("huaxia:cancel-card-click"));
+        }
         ghost.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
 
         const target = resolveDropTarget(moveEvent.clientX, moveEvent.clientY, card.id);
@@ -1110,7 +1334,27 @@ export default function LibraryView({
 
         if (!moved) return;
 
-        // 拖出窗口 → 开新窗口阅读。
+        /*
+          1.4.21（管理员点名第 7 项「拖拽功能补充」）：
+          - 拖出画匣范围 → 开新窗口沉浸阅读，但**不全屏**；
+          - 拖到画匣导航条 → 加入标签并沉浸阅读；
+          - 拖到电脑屏幕顶端 → 全屏并沉浸阅读。
+
+          三个落点靠「指针位置」区分，优先级从高到低：
+          1. 屏幕顶端 24px 内 → 全屏沉浸；
+          2. 拖出窗口 → 新窗口（非全屏）沉浸；
+          3. 落在导航条上 → 加标签并沉浸。
+        */
+        const atScreenTop = upEvent.clientY <= 24;
+        if (atScreenTop) {
+          // 全屏沉浸：开 gallery 标签并进沉浸模式。
+          setReaderEntryMode("immersive");
+          openReader(card);
+          notify("已全屏沉浸阅读", "success");
+          return;
+        }
+
+        // 拖出窗口 → 开新窗口阅读（非全屏）。
         if (isOutsideWindow(upEvent.clientX, upEvent.clientY)) {
           // 1.4.6：拆窗走 detachTab（与标签拆窗同一条路），失败就原地打开。
           const token = `gallery-${card.id}-${Date.now()}`;
@@ -1121,9 +1365,20 @@ export default function LibraryView({
                 `huaxia.detachedGallery.${token}`,
                 String(card.id),
               );
-              notify("已在新窗口打开", "success");
+              notify("已在新窗口打开（非全屏）", "success");
             })
             .catch(() => openReader(card));
+          return;
+        }
+
+        // 落在导航条上 → 加标签并沉浸阅读。
+        const overNav = document
+          .elementFromPoint(upEvent.clientX, upEvent.clientY)
+          ?.closest(".sidebar, .workspace-tabs");
+        if (overNav) {
+          setReaderEntryMode("immersive");
+          openReader(card);
+          notify("已加入标签并沉浸阅读", "success");
           return;
         }
 
@@ -2809,6 +3064,15 @@ export default function LibraryView({
 
   return (
     <LibraryActionsContext.Provider value={libraryActions}>
+      {/*
+        1.4.14：框选矩形。绝对定位铺在窗口上，pointer-events:none 不挡事件；
+        拖动中只改它的 style（不 setState），松手隐藏。
+      */}
+      <div
+        ref={marqueeRef}
+        className={`marquee-box${marqueeActive ? " is-active" : ""}`}
+        aria-hidden="true"
+      />
       <div
         className="app-shell"
         style={{
@@ -2957,40 +3221,43 @@ export default function LibraryView({
                 type="button"
                 className="nav-item nav-group-toggle"
                 data-flyout-trigger="video"
-                onClick={(event) => {
-                  // 1.4.11：收窄时弹浮层（侧栏宽度不动），展开时才折叠/展开列表。
-                  if (sidebarCollapsed || sidebarWidth < 150) {
-                    measureAnchor(event.currentTarget);
-                    setVideoCollectionsFlyout((open) => !open);
-                    return;
-                  }
-                  setVideoCollectionsCollapsed((v) => !v);
+                onClick={() => setVideoCollectionsCollapsed((v) => !v)}
+                onContextMenu={(event) => {
+                  // 1.4.16：右键弹浮层（与画匣收藏夹同一套语义）。
+                  event.preventDefault();
+                  event.stopPropagation();
+                  measureAnchor(event.currentTarget);
+                  setVideoCollectionsFlyout((open) => !open);
                 }}
                 aria-expanded={!videoCollectionsCollapsed}
-                title={videoCollectionsCollapsed ? "展开影匣收藏夹" : "折叠影匣收藏夹"}
+                title={
+                  videoCollectionsCollapsed
+                    ? "展开影匣收藏夹（右键：快速跳转）"
+                    : "折叠影匣收藏夹（右键：快速跳转）"
+                }
               >
                 <FolderIcon />
                 <span className={`nav-caret${videoCollectionsCollapsed ? "" : " is-open"}`}>▸</span>
                 <span className="nav-label">影匣收藏夹</span>
                 <span className="nav-count">
-                  <span className="count-roll" key={videoCollections.length}>
-                    {videoCollections.length}
+                  <span className="count-roll" key={videoFavorites.length}>
+                    {videoFavorites.length}
                   </span>
                 </span>
               </button>
 
               <div
                 className={`nav-collection-list${
-                  videoCollectionsCollapsed && !sidebarCollapsed && sidebarWidth >= 150
+                  videoCollectionsCollapsed
                     ? " is-collapsed"
                     : ""
                 }`}
-                aria-hidden={videoCollectionsCollapsed && !sidebarCollapsed && sidebarWidth >= 150}
+                aria-hidden={videoCollectionsCollapsed}
               >
-                {videoCollections.length === 0 ? (
+                {videoFavorites.length === 0 ? (
                   <p className="nav-empty-hint">影匣库没连上，或还没有收藏夹</p>
                 ) : (
-                  videoCollections.map((entry) => (
+                  videoFavorites.map((entry) => (
                     <div
                       className={`nav-row${videoCollection === entry.id ? " is-active" : ""}`}
                       key={entry.id}
@@ -3002,6 +3269,69 @@ export default function LibraryView({
                         title={`${entry.group ? `${entry.group} / ` : ""}${entry.name}（${entry.count}）`}
                       >
                         <CollectionGlyph icon="heart" color={undefined} size={18} />
+                        <span className="nav-label">{entry.name}</span>
+                        <span className="nav-count">
+                          <span className="count-roll" key={entry.count}>
+                            {entry.count}
+                          </span>
+                        </span>
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              {/*
+                1.4.16（管理员点名「影匣收藏夹里有 1、10、1400-1599、2…9 等收藏夹，
+                这些收藏夹不属于收藏，是文件管理，应创建文件管理并导入这些文件夹，
+                反应数据库真实物理格式和地址」）：
+
+                实测 vault.db：这些是 `kind='auto'` 的集合，由影匣按磁盘目录自动
+                生成，name 就是目录名（1/2/…/10/1400-1599），对应真实路径
+                `F:\Hthings\Supervideo\<目录名>`。真正的收藏夹是 system/custom。
+                所以这里单独开一组「文件管理」，按物理目录列，点进去就是那个文件夹
+                里的视频——和「收藏」彻底分开。
+              */}
+              <button
+                type="button"
+                className="nav-item nav-group-toggle"
+                onClick={() => setVideoFoldersCollapsed((v) => !v)}
+                aria-expanded={!videoFoldersCollapsed}
+                title={
+                  videoFoldersCollapsed
+                    ? "展开文件管理（影匣库的物理目录）"
+                    : "折叠文件管理（影匣库的物理目录）"
+                }
+              >
+                <FolderIcon />
+                <span className={`nav-caret${videoFoldersCollapsed ? "" : " is-open"}`}>▸</span>
+                <span className="nav-label">文件管理</span>
+                <span className="nav-count">
+                  <span className="count-roll" key={videoFolders.length}>
+                    {videoFolders.length}
+                  </span>
+                </span>
+              </button>
+
+              <div
+                className={`nav-collection-list${videoFoldersCollapsed ? " is-collapsed" : ""}`}
+                aria-hidden={videoFoldersCollapsed}
+              >
+                {videoFolders.length === 0 ? (
+                  <p className="nav-empty-hint">影匣库里没有按目录归档的视频</p>
+                ) : (
+                  videoFolders.map((entry) => (
+                    <div
+                      className={`nav-row${videoCollection === entry.id ? " is-active" : ""}`}
+                      key={entry.id}
+                    >
+                      <button
+                        type="button"
+                        className={`nav-item${videoCollection === entry.id ? " is-active" : ""}`}
+                        onClick={() => setVideoCollection(entry.id)}
+                        title={`${entry.path || entry.name}\n${entry.count} 个视频`}
+                      >
+                        <FolderIcon width={16} height={16} />
                         <span className="nav-label">{entry.name}</span>
                         <span className="nav-count">
                           <span className="count-roll" key={entry.count}>
@@ -3042,6 +3372,17 @@ export default function LibraryView({
               >
                 <BookIcon width={16} height={16} />
                 <span className="nav-label">待看目录</span>
+              </button>
+
+              {/* 1.4.17：影匣回收站（与画匣同源，只读影匣库的 trashed=1）。 */}
+              <button
+                type="button"
+                className="nav-item"
+                onClick={() => setVideoTrashOpen(true)}
+                title="影匣回收站：查看已删除的视频（恢复与彻底删除由影匣负责）"
+              >
+                <TrashIcon width={16} height={16} />
+                <span className="nav-label">回收站</span>
               </button>
 
               <div className="nav-divider" aria-hidden="true" />
@@ -3108,17 +3449,24 @@ export default function LibraryView({
             type="button"
             className="nav-item nav-group-toggle"
             data-flyout-trigger="collections"
-            onClick={(event) => {
-              // 1.4.11：收窄时弹浮层，展开时折叠/展开列表（见 toggleCollectionsCollapsed）。
-              if (sidebarCollapsed || sidebarWidth < 150) {
-                measureAnchor(event.currentTarget);
-                setCollectionsFlyout((open) => !open);
-                return;
-              }
-              toggleCollectionsCollapsed();
+            onClick={toggleCollectionsCollapsed}
+            onContextMenu={(event) => {
+              /*
+                1.4.16（管理员澄清）：浮层是「右键菜单」的形态，不是左键行为。
+                左键 = 折叠/展开导航条里的收藏夹子项（宽窄都一样）；
+                右键 = 弹出收藏夹浮层（快速跳转，不用先展开列表）。
+              */
+              event.preventDefault();
+              event.stopPropagation();
+              measureAnchor(event.currentTarget);
+              setCollectionsFlyout((open) => !open);
             }}
             aria-expanded={!collectionsCollapsed}
-            title={collectionsCollapsed ? "展开收藏夹列表" : "折叠收藏夹列表"}
+            title={
+              collectionsCollapsed
+                ? "展开收藏夹列表（右键：快速跳转）"
+                : "折叠收藏夹列表（右键：快速跳转）"
+            }
           >
             {/* 管理员 2026-11-28：折叠按钮要有自己的图标——紧凑模式只留图标时
                 它才可见可点（以前 compact 下 caret/文字/计数全隐藏 = 空白框）。 */}
@@ -3134,11 +3482,11 @@ export default function LibraryView({
 
           <div
             className={`nav-collection-list${
-              collectionsCollapsed && !sidebarCollapsed && sidebarWidth >= 150
+              collectionsCollapsed
                 ? " is-collapsed"
                 : ""
             }`}
-            aria-hidden={collectionsCollapsed && !sidebarCollapsed && sidebarWidth >= 150}
+            aria-hidden={collectionsCollapsed}
           >
             {collections.map((collection, index) => {
             const isRenaming = renamingCollectionId === collection.id;
@@ -4321,6 +4669,21 @@ export default function LibraryView({
                               setSelected(null);
                               setOpenSeries(next);
                             }}
+                            onOpenInTab={(next) => {
+                              /*
+                                1.4.20（管理员点名「合集缺失卡片展示，并入合集的
+                                画廊卡片很少有展示的机会，大改合集详情模式，
+                                双击合集直接开新页，展示合集内画廊卡片封面，
+                                合集内拖拽改变画廊排序，排序对应话数」）：
+
+                                双击合集 = 开一个独立标签页，里面是合集内
+                                全部画廊卡片的封面墙，可以拖拽调顺序。
+                                以前只能开一个浮层抽屉，卡片小、还挡着主界面。
+                              */
+                              setSelected(null);
+                              setOpenSeries(null);
+                              onOpenSeriesTab?.(next);
+                            }}
                           />
                         </div>
                       ))}
@@ -4328,7 +4691,12 @@ export default function LibraryView({
                   </div>
                 </section>
               )}
-              <div className="archive-grid">
+              <div
+                className="archive-grid"
+                ref={gridRef}
+                style={{ gridTemplateColumns: gridTemplateFor(cardsPerRow) }}
+                onPointerDown={startMarquee}
+              >
                 {groupedItems.map((group, groupIndex) => (
                   <Fragment
                     key={
@@ -4398,7 +4766,7 @@ export default function LibraryView({
                         key={card.id}
                         card={card}
                         onOpen={setSelected}
-                        onOpenReader={(next) => {
+                        onOpenReader={(next, asQueue) => {
                           const mode =
                             window.localStorage.getItem(
                               "huaxia.ui.cardDoubleOpen",
@@ -4409,6 +4777,17 @@ export default function LibraryView({
                             return;
                           }
                           setSelected(null);
+                          /*
+                            1.4.21（管理员点名「框选文件双击框选组直接播放框选队列」）：
+                            多选状态下双击 = 把整个选区按当前顺序当队列播，
+                            而不是只播这一张。队列顺序 = 选区顺序（框选/点选的先后）。
+                          */
+                          if (asQueue && selectedIds.length > 1) {
+                            setReaderSeriesIds([...selectedIds]);
+                            notify(`按队列播放 ${selectedIds.length} 本`, "success");
+                          } else {
+                            setReaderSeriesIds(null);
+                          }
                           openReader(next);
                         }}
                         selectionMode={selectionMode}
@@ -5040,6 +5419,54 @@ export default function LibraryView({
               >
                 收藏到…
               </button>
+              {/*
+                1.4.18（管理员点名「右键画廊设置心仪功能缺失」）：
+                以前右键菜单里没有评分入口，只能进详情页才能打星。
+                现在直接给一排「心仪」档位，点一下就落库。
+              */}
+              <div className="ctx-rating">
+                <span className="ctx-rating-label">心仪</span>
+                <div className="ctx-rating-stars">
+                  {[20, 40, 60, 80, 100].map((score) => (
+                    <button
+                      key={score}
+                      type="button"
+                      className={`ctx-star${
+                        cardMenu.card.rating >= score ? " is-on" : ""
+                      }`}
+                      title={`评分 ${score}`}
+                      onClick={() => {
+                        void updateRating(cardMenu.card.id, score);
+                        closeCardMenu();
+                      }}
+                    >
+                      ★
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    className="ctx-star is-clear"
+                    title="清除评分"
+                    onClick={() => {
+                      void updateRating(cardMenu.card.id, 0);
+                      closeCardMenu();
+                    }}
+                  >
+                    ×
+                  </button>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  void api
+                    .revealInExplorer(cardMenu.card.filePath)
+                    .catch((error) => notify(`定位失败：${String(error)}`, "error"));
+                  closeCardMenu();
+                }}
+              >
+                在资源管理器中显示
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -5083,6 +5510,14 @@ export default function LibraryView({
       {videoQueueOpen && (
         <VideoQueuePanel
           onClose={() => setVideoQueueOpen(false)}
+          onNotify={notify}
+        />
+      )}
+
+      {/* 1.4.17：影匣回收站（只读影匣库的 trashed=1）。 */}
+      {videoTrashOpen && (
+        <VideoTrashPanel
+          onClose={() => setVideoTrashOpen(false)}
           onNotify={notify}
         />
       )}

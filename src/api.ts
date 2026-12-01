@@ -491,13 +491,47 @@ export const api = {
     invoke<{
       root: string;
       error: string;
-      items: { id: number; name: string; group: string; kind: string; count: number }[];
+      items: {
+        id: number;
+        name: string;
+        group: string;
+        kind: string;
+        count: number;
+        /** 1.4.16：`kind=auto` 时是真实物理目录，其余为空。 */
+        path: string;
+      }[];
     }>("video_collections"),
 
   /** 1.3.3：打开影匣库内视频（系统默认播放器，文件原位不动）。 */
   videoOpen: (path: string) => invoke<void>("video_open", { path }),
   /** 1.3.3：资源管理器定位影匣库内视频。 */
   videoReveal: (path: string) => invoke<void>("video_reveal", { path }),
+
+  /** 1.4.12：读应用日志尾部（设置页「查看最近日志」）。 */
+  readAppLog: (lines?: number) =>
+    invoke<string>("read_app_log", { lines: lines ?? 200 }),
+  /** 1.4.12：日志文件路径。 */
+  appLogPath: () => invoke<string>("app_log_path"),
+  /** 1.4.12：队列满时丢弃的日志条数（判断日志是否完整）。 */
+  appLogDropped: () => invoke<number>("app_log_dropped"),
+
+  /**
+   * 1.4.17：影匣回收站（只读）。
+   *
+   * 影匣库的 `videos.trashed = 1` 就是回收站。画匣只读——恢复/彻底删除
+   * 仍由影匣负责（铁律：画匣不写影匣库）。
+   */
+  videoTrash: () =>
+    invoke<{
+      id: number;
+      path: string;
+      name: string;
+      duration: number;
+      bytes: number;
+      addedAt: number;
+      thumb: string;
+      cover: string;
+    }[]>("video_trash"),
 
   /** 1.4.11：单条视频的完整详情（详情面板用，字段比列表页多）。 */
   videoDetail: (id: number) =>
@@ -578,6 +612,14 @@ export const api = {
   /** 更新收藏夹侧栏图标（形状 + 填充色）。 */
   updateCollectionStyle: (collectionId: number, icon: string, color: string) =>
     invoke<void>("update_collection_style", { collectionId, icon, color }),
+
+  /**
+   * 1.4.18：把阅读器当前页设为画集封面。
+   *
+   * 管理员点名「画廊阅读模式工具栏缺失设封面功能」「右键画廊设置心仪功能缺失」。
+   */
+  setArchiveCover: (id: number, pageIndex: number) =>
+    invoke<void>("set_archive_cover", { id, pageIndex }),
 
   /** 在资源管理器中定位并选中画集文件。 */
   revealInExplorer: (path: string) =>

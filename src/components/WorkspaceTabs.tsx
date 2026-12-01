@@ -25,6 +25,7 @@ import BookmarkMenu, { type BookmarkMenuCtx } from "./BookmarkMenu";
 import ContextMenu, { SEP, item as menuItem } from "./ContextMenu";
 import LibraryOverviewDialog from "./LibraryOverviewDialog";
 import VideoLibraryView from "./VideoLibraryView";
+import SeriesTab from "./SeriesTab";
 import GalleryTab from "./GalleryTab";
 import {
   DEFAULT_TAB_GROUPS,
@@ -56,6 +57,7 @@ export interface WorkTab {
 export type TabKind =
   | "home"
   | "gallery"
+  | "series"
   | "browser"
   | "tags"
   | "video"
@@ -78,6 +80,7 @@ const engineRects = new Map<string, { left: number; top: number }>();
 const TAB_GLYPH: Record<TabKind, string> = {
   home: "🏠",
   gallery: "📖",
+  series: "📚",
   browser: "🌐",
   tags: "#️⃣",
   video: "🎬",
@@ -90,6 +93,7 @@ const TAB_GLYPH: Record<TabKind, string> = {
 const TAB_TITLE: Record<TabKind, string> = {
   home: "主页",
   gallery: "阅读",
+  series: "合集",
   browser: "新页",
   tags: "标签中心",
   video: "视频库",
@@ -599,6 +603,16 @@ export default function WorkspaceTabs({
   /** 点开画集：新开一个 gallery 标签，主页原样保留。 */
   const openGallery = (card: { id: number; title: string }) => {
     openTab("gallery", card.title || `画集 ${card.id}`, true, card.id);
+  };
+
+  /**
+   * 1.4.20：双击合集开独立标签页（管理员点名「双击合集直接开新页，
+   * 展示合集内画廊卡片封面，合集内拖拽改变画廊排序」）。
+   *
+   * 复用 gallery 标签的 archiveId 字段存合集 id，另用 kind="series" 区分。
+   */
+  const openSeriesTab = (series: { id: number; name: string }) => {
+    openTab("series", series.name || `合集 ${series.id}`, true, series.id);
   };
 
   const addBrowserTab = () => {
@@ -1530,6 +1544,7 @@ export default function WorkspaceTabs({
             navRequest={navRequest}
             onNavHandled={() => setNavRequest(null)}
             onOpenGallery={openGallery}
+            onOpenSeriesTab={openSeriesTab}
           />
         </div>
         {/* 浏览器标签：url 空 = React 新页；有 url = 原生子 webview。 */}
@@ -1595,6 +1610,37 @@ export default function WorkspaceTabs({
                       new CustomEvent("huaxia:open-detail", { detail: archiveId }),
                     );
                   }, 60);
+                }}
+              />
+            </div>
+          ))}
+        {/* 1.4.20：合集标签页（封面墙 + 拖拽排序，双击合集卡打开）。 */}
+        {tabs
+          .filter((tab) => tab.kind === "series")
+          .map((tab) => (
+            <div
+              key={tab.id}
+              style={{
+                position: "absolute",
+                inset: 0,
+                visibility: activeId === tab.id ? "visible" : "hidden",
+                contentVisibility: activeId === tab.id ? "visible" : "hidden",
+              }}
+            >
+              <SeriesTab
+                seriesId={tab.archiveId ?? 0}
+                onClose={() => {
+                  closeTab(tab.id);
+                  setActiveId("home");
+                }}
+                onReadArchive={(archiveId) => {
+                  // 合集里点一话 = 开一个 gallery 标签读它（和主画廊一致）。
+                  openTab("gallery", `画集 ${archiveId}`, true, archiveId);
+                }}
+                onNotify={(message, kind) => {
+                  window.dispatchEvent(
+                    new CustomEvent("huaxia:toast", { detail: { message, kind } }),
+                  );
                 }}
               />
             </div>

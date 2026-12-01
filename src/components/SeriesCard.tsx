@@ -7,6 +7,11 @@ import { holoActiveFor, readHoloStrength } from "./PersonalizeSettings";
 interface SeriesCardProps {
   series: SeriesSummary;
   onOpen: (series: SeriesSummary) => void;
+  /**
+   * 1.4.20：双击开独立标签页（管理员点名「双击合集直接开新页，
+   * 展示合集内画廊卡片封面」）。不传就退回 onOpen。
+   */
+  onOpenInTab?: (series: SeriesSummary) => void;
 }
 
 /**
@@ -15,7 +20,7 @@ interface SeriesCardProps {
  * 封面按成员轮换（默认 2.6 秒一换，鼠标悬停暂停）——所有封面都预挂载、
  * 用透明度交叉淡入，切的时候不会闪白，也不会重复请求图片。
  */
-function SeriesCard({ series, onOpen }: SeriesCardProps) {
+function SeriesCard({ series, onOpen, onOpenInTab }: SeriesCardProps) {
   const items = series.items;
   const withCover = items.filter((item) => item.coverPath);
   // 指定的封面排最前，其余按集数顺序跟后面轮换。
@@ -71,6 +76,13 @@ function SeriesCard({ series, onOpen }: SeriesCardProps) {
       tabIndex={0}
       aria-label={`打开合集 ${series.name}`}
       onClick={() => onOpen(series)}
+      onDoubleClick={(event) => {
+        // 1.4.20：双击开独立标签页（封面墙 + 拖拽排序）。
+        if (!onOpenInTab) return;
+        event.preventDefault();
+        event.stopPropagation();
+        onOpenInTab(series);
+      }}
       onPointerEnter={() => setPaused(true)}
       onPointerLeave={() => setPaused(false)}
       onKeyDown={(event) => {

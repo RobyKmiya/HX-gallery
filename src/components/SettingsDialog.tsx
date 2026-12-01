@@ -1,5 +1,11 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
+import {
+  readImmersiveControls,
+  readPassthrough,
+  writeImmersiveControls,
+  writePassthrough,
+} from "./WindowControlsPassthrough";
 import { notifyModalOpen, notifyModalClose } from "../modalBus";
 import {
   readTabSettings,
@@ -181,6 +187,41 @@ export default function SettingsDialog({
   const [diagBundlePath, setDiagBundlePath] = useState<string | null>(null);
   const [diagBusy, setDiagBusy] = useState(false);
   const [diagError, setDiagError] = useState<string | null>(null);
+  /** 1.4.12：应用日志查看（卡顿/白屏排查用）。 */
+  const [logText, setLogText] = useState<string | null>(null);
+  const [logPath, setLogPath] = useState<string>("");
+  const [logDropped, setLogDropped] = useState(0);
+  const [logBusy, setLogBusy] = useState(false);
+  /** 1.4.19：窗口三键穿透开关。 */
+  const [passthrough, setPassthrough] = useState(readPassthrough);
+  const [immersiveControls, setImmersiveControls] = useState(readImmersiveControls);
+
+  const loadAppLog = async () => {
+    setLogBusy(true);
+    try {
+      const [text, path, dropped] = await Promise.all([
+        api.readAppLog(300),
+        api.appLogPath(),
+        api.appLogDropped(),
+      ]);
+      setLogText(text || "（日志还是空的）");
+      setLogPath(path);
+      setLogDropped(dropped);
+    } catch (error) {
+      setLogText(`读取日志失败：${String(error)}`);
+    } finally {
+      setLogBusy(false);
+    }
+  };
+
+  const openLogFolder = async () => {
+    try {
+      const path = await api.appLogPath();
+      if (path) await api.revealInExplorer(path);
+    } catch {
+      // 打不开就算了，路径已经显示在界面上
+    }
+  };
 
   const runHealthCheck = async () => {
     setHealthBusy(true);
@@ -364,6 +405,37 @@ export default function SettingsDialog({
             {tab === "general" && (
               <>
                 <h3>视图</h3>
+                {/*
+                  1.4.19：窗口三键穿透（管理员点名第 12、13 项）。
+                  详情页会盖住右上角的最小化/最大化/关闭，这里给两个开关：
+                  平时穿透、沉浸模式穿透（沉浸时默认完全透明，鼠标靠近才显形）。
+                */}
+                <label className="settings-row">
+                  <span>详情页时窗口三键可点</span>
+                  <input
+                    type="checkbox"
+                    checked={passthrough}
+                    onChange={(event) => {
+                      setPassthrough(event.target.checked);
+                      writePassthrough(event.target.checked);
+                    }}
+                  />
+                </label>
+                <label className="settings-row">
+                  <span>沉浸模式显示窗口三键</span>
+                  <input
+                    type="checkbox"
+                    checked={immersiveControls}
+                    onChange={(event) => {
+                      setImmersiveControls(event.target.checked);
+                      writeImmersiveControls(event.target.checked);
+                    }}
+                  />
+                </label>
+                <p className="settings-hint">
+                  沉浸模式下三键完全透明，鼠标移到右上角就能点——盲选到位置直接触发。
+                  关掉这一项，沉浸时就不显示三键。
+                </p>
                 <label className="settings-row">
                   <span>默认浏览方式</span>
                   <select
@@ -923,6 +995,44 @@ export default function SettingsDialog({
                       </li>
                     ))}
                   </ul>
+                )}
+
+                {/*
+                  1.4.12（管理员点名「没有日志补充日志方便调试修改」）：
+                  以前出问题只能让人去 %APPDATA% 翻文件。现在这里直接看
+                  应用日志尾部——卡顿、白屏、IPC 失败、前端异常都在同一条
+                  时间线上，不用再猜。
+                */}
+                <h3 style={{ marginTop: 18 }}>应用日志</h3>
+                <p className="settings-hint">
+                  慢命令（超过 200ms）、前端异常、白屏探针、panic 都记在同一个文件里。
+                  卡顿或闪退后先看这里，再导出诊断包。
+                </p>
+                <div className="diag-actions">
+                  <button
+                    type="button"
+                    className="btn btn-compact"
+                    disabled={logBusy}
+                    onClick={() => void loadAppLog()}
+                  >
+                    {logBusy ? "读取中…" : "查看最近日志"}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-quiet btn-compact"
+                    onClick={() => void openLogFolder()}
+                  >
+                    打开日志目录
+                  </button>
+                </div>
+                {logPath && (
+                  <p className="settings-hint" style={{ wordBreak: "break-all" }}>
+                    日志文件：{logPath}
+                    {logDropped > 0 ? `（队列满丢弃 ${logDropped} 条）` : ""}
+                  </p>
+                )}
+                {logText && (
+                  <pre className="app-log-view">{logText}</pre>
                 )}
               </>
             )}

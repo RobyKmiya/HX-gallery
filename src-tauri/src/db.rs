@@ -1909,6 +1909,34 @@ pub fn set_rating(conn: &Connection, id: i64, rating: i64) -> Result<(), String>
     Ok(())
 }
 
+/// 1.4.18：把画集的封面换成指定 key（管理员点名「设封面」功能缺失）。
+///
+/// 只改 `cover_key` 一列，不动别的字段。key 由调用方生成并校验形态
+/// （`is_cover_key`），这里只负责落库。
+pub fn set_cover_key(conn: &Connection, id: i64, cover_key: &str) -> Result<(), String> {
+    let changed = conn
+        .execute(
+            "UPDATE archives SET cover_key = ?1 WHERE id = ?2 AND deleted_at IS NULL",
+            params![cover_key, id],
+        )
+        .map_err(|e| format!("更新封面失败: {e}"))?;
+
+    if changed == 0 {
+        return Err("画集不存在，可能已被移除".to_string());
+    }
+    Ok(())
+}
+
+/// 读一条画集的 rel_path 与 content_hash（设封面时要用它拼缓存文件名）。
+pub fn cover_source(conn: &Connection, id: i64) -> Result<(String, String), String> {
+    conn.query_row(
+        "SELECT rel_path, COALESCE(content_hash, '') FROM archives WHERE id = ?1 AND deleted_at IS NULL",
+        params![id],
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+    )
+    .map_err(|e| format!("读取画集信息失败: {e}"))
+}
+
 /// 读一条画集的备注（详情页展示源链接用）。
 pub fn get_note(conn: &Connection, id: i64) -> Result<Option<String>, String> {
     match conn.query_row(

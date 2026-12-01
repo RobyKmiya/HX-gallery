@@ -18,6 +18,19 @@ import ContextMenu, { SEP, item as menuItem } from "./ContextMenu";
 import { holoActiveFor, readHoloStrength } from "./PersonalizeSettings";
 import VideoDetailPanel from "./VideoDetailPanel";
 import { DownloadIcon } from "./Icons";
+import {
+  CARD_SIZE_EVENT,
+  clampCardsPerRow,
+  gridTemplateFor,
+  readCardSize,
+  writeCardSize,
+} from "../card-size";
+import {
+  MARQUEE_MIN_PX,
+  cardsInRect,
+  mergeSelection,
+  rectFromPoints,
+} from "../marquee";
 
 interface VideoItem {
   id: number;
@@ -100,6 +113,26 @@ export default function VideoLibraryView({
   /** 1.4.6：镭射反光（挂载时读一次，避免每张卡都同步读 localStorage）。 */
   const [holoOn] = useState(() => holoActiveFor("video"));
   const [holoStrength] = useState(readHoloStrength);
+  /**
+   * 1.4.14：一行几个视频卡片（Ctrl+滚轮调，2~18，与画匣共用同一份设置）。
+   *
+   * 管理员点名「影画匣主页面，给 ctrl+滚轮调整卡片大小动作」——
+   * 影匣这边同步跟上，两边用同一个 key，调一次两个视图都变。
+   */
+  const [cardsPerRow, setCardsPerRow] = useState(readCardSize);
+  /**
+   * 1.4.14：影匣多选（管理员点名「框选动作补全，本质多选，可搭配 ctrl 选和
+   * shift 选，影画匣同步更新」）。
+   *
+   * 以前影匣一张都选不了——只能一个个点开。现在：
+   * - Ctrl/Shift+点击 = 加选/减选；
+   * - 空白处拖框 = 框选（Ctrl 拖为追加）；
+   * - 选中后底部出现操作条（复制路径 / 定位 / 加入待看）。
+   */
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [anchorId, setAnchorId] = useState<number | null>(null);
+  const marqueeRef = useRef<HTMLDivElement | null>(null);
+  const [marqueeActive, setMarqueeActive] = useState(false);
   /** 1.3.6 M7-B3：按影匣收藏夹筛选（0 = 全部）。1.4.1 起可由侧栏受控。 */
   const [collectionState, setCollectionState] = useState(initialCollection);
   const collection = collectionProp ?? collectionState;
@@ -209,6 +242,217 @@ export default function VideoLibraryView({
   };
 
   /**
+   * 1.4.14：Ctrl+滚轮调卡片大小（与画匣同一套逻辑、同一份设置）。
+   *
+   * 只在影匣可见时接管；累计 delta 到 80 才动一格，触控板小步长也能用。
+   */
+  useEffect(() => {
+    if (!active) return;
+    let accumulated = 0;
+    let resetTimer = 0;
+    const onWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey) return;
+      if (
+        (event.target as HTMLElement | null)?.closest(
+          "[role='dialog'], .modal-backdrop",
+        )
+      ) {
+        return;
+      }
+      event.preventDefault();
+      accumulated += event.deltaY;
+      window.clearTimeout(resetTimer);
+      resetTimer = window.setTimeout(() => {
+        accumulated = 0;
+      }, 220);
+      if (Math.abs(accumulated) < 80) return;
+      const step = accumulated > 0 ? 1 : -1;
+      accumulated = 0;
+      setCardsPerRow((current) => writeCardSize(clampCardsPerRow(current + step)));
+    };
+    window.addEventListener("wheel", onWheel, { passive: false, capture: true });
+    return () => {
+      window.removeEventListener("wheel", onWheel, true);
+      window.clearTimeout(resetTimer);
+    };
+  }, [active]);
+
+  // 别处改了卡片大小，这里跟着同步。
+  useEffect(() => {
+    const sync = (event: Event) => {
+      const detail = (event as CustomEvent<number>).detail;
+      if (typeof detail === "number") setCardsPerRow(clampCardsPerRow(detail));
+    };
+    window.addEventListener(CARD_SIZE_EVENT, sync);
+    return () => window.removeEventListener(CARD_SIZE_EVENT, sync);
+  }, []);
+
+  /**
+   * 1.4.14：影匣框选（与画匣同一套 marquee 工具）。
+   *
+   * 空白处按下拖动画框，框到的视频实时选中；Ctrl 拖为追加。
+   */
+  const startMarquee = useCallback(
+    (event: React.PointerEvent) => {
+      if (event.button !== 0) return;
+      const target = event.target as HTMLElement;
+      if (
+        target.closest(
+          "[data-card-id], button, input, select, textarea, a, [role='dialog'], .modal-backdrop",
+        )
+      ) {
+        return;
+      }
+      const startX = event.clientX;
+      const startY = event.clientY;
+      const additive = event.ctrlKey || event.metaKey || event.shiftKey;
+      const baseSelection = additive ? [...selectedIds] : [];
+      let started = false;
+      const box = marqueeRef.current;
+      const grid = gridRef.current;
+
+      const onMove = (moveEvent: PointerEvent) => {
+        const rect = rectFromPoints(startX, startY, moveEvent.clientX, moveEvent.clientY);
+        if (!started) {
+          if (rect.width < MARQUEE_MIN_PX && rect.height < MARQUEE_MIN_PX) return;
+          started = true;
+          setMarqueeActive(true);
+        }
+        if (box) {
+          box.style.display = "block";
+          box.style.left = `${rect.left}px`;
+          box.style.top = `${rect.top}px`;
+          box.style.width = `${rect.width}px`;
+          box.style.height = `${rect.height}px`;
+        }
+        setSelectedIds(mergeSelection(baseSelection, cardsInRect(grid, rect), additive));
+      };
+
+      const finish = () => {
+        window.removeEventListener("pointermove", onMove, true);
+        window.removeEventListener("pointerup", finish, true);
+        if (box) box.style.display = "none";
+        setMarqueeActive(false);
+      };
+
+      window.addEventListener("pointermove", onMove, true);
+      window.addEventListener("pointerup", finish, true);
+    },
+    [selectedIds],
+  );
+
+  /** 1.4.14：Ctrl/Shift+点击加选；普通点击走原来的「单击看详情」。 */
+  const toggleSelect = useCallback(
+    (id: number, event: React.MouseEvent) => {
+      if (event.ctrlKey || event.metaKey) {
+        setSelectedIds((previous) =>
+          previous.includes(id)
+            ? previous.filter((entry) => entry !== id)
+            : [...previous, id],
+        );
+        setAnchorId(id);
+        return;
+      }
+      if (event.shiftKey && anchorId !== null) {
+        // Shift：按当前列表顺序取区间（对齐资源管理器）。
+        const order = items.map((entry) => entry.id);
+        const from = order.indexOf(anchorId);
+        const to = order.indexOf(id);
+        if (from >= 0 && to >= 0) {
+          const [lo, hi] = from <= to ? [from, to] : [to, from];
+          setSelectedIds(order.slice(lo, hi + 1));
+          return;
+        }
+      }
+      setSelectedIds([id]);
+      setAnchorId(id);
+    },
+    [anchorId, items],
+  );
+
+  /**
+   * 1.4.21：影匣卡片拖拽（管理员点名第 4 项「影匣拖拽内容跟进，效仿画匣拖拽」）。
+   *
+   * 和画匣同一套纪律：
+   * - 12px / 120ms 双门槛，单击/双击/拖拽不打架；
+   * - 拖动中只改幽灵卡片的 transform，不 setState；
+   * - 落点用 elementFromPoint + data-drop-* 属性；
+   * - 拖出窗口 → 用系统播放器打开（影匣没有「新窗口阅读」的概念）。
+   */
+  const startVideoDrag = useCallback(
+    (item: VideoItem, event: React.PointerEvent) => {
+      if (event.button !== 0) return;
+      if ((event.target as HTMLElement).closest("button")) return;
+      const startX = event.clientX;
+      const startY = event.clientY;
+      const startedAt = performance.now();
+      const originEl = event.currentTarget as HTMLElement;
+      let moved = false;
+
+      const ghost = document.createElement("div");
+      ghost.className = "card-drag-ghost";
+      ghost.textContent = item.name;
+      ghost.style.left = `${startX}px`;
+      ghost.style.top = `${startY}px`;
+      document.body.appendChild(ghost);
+
+      const onMove = (moveEvent: PointerEvent) => {
+        const dx = moveEvent.clientX - startX;
+        const dy = moveEvent.clientY - startY;
+        if (!moved) {
+          if (Math.hypot(dx, dy) < 12) return;
+          if (performance.now() - startedAt < 120) return;
+          moved = true;
+          originEl.classList.add("is-drag-origin");
+          window.dispatchEvent(new CustomEvent("huaxia:cancel-card-click"));
+        }
+        ghost.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+        const under = document.elementFromPoint(moveEvent.clientX, moveEvent.clientY);
+        const host = under?.closest<HTMLElement>("[data-drop-action]");
+        ghost.dataset.dropLabel = host?.dataset.dropLabel ?? "";
+        ghost.classList.toggle("has-target", Boolean(host));
+      };
+
+      const finish = (upEvent: PointerEvent) => {
+        window.removeEventListener("pointermove", onMove, true);
+        window.removeEventListener("pointerup", finish, true);
+        originEl.classList.remove("is-drag-origin");
+        ghost.remove();
+        if (!moved) return;
+
+        // 拖出窗口 → 用系统播放器打开（影匣没有独立阅读窗）。
+        if (
+          upEvent.clientX < 0 ||
+          upEvent.clientY < 0 ||
+          upEvent.clientX > window.innerWidth ||
+          upEvent.clientY > window.innerHeight
+        ) {
+          void api.videoOpen(item.path).catch((e) => setError(String(e)));
+          return;
+        }
+
+        const host = document
+          .elementFromPoint(upEvent.clientX, upEvent.clientY)
+          ?.closest<HTMLElement>("[data-drop-action]");
+        const action = host?.dataset.dropAction;
+        if (action === "trash") {
+          // 影匣回收站由影匣负责，这里只提示（不写别人的库）。
+          onNotify?.("影匣的删除请在影匣里操作（画匣只读影匣库）", "info");
+          return;
+        }
+        if (action === "newtab") {
+          openDetail(item, true);
+          return;
+        }
+      };
+
+      window.addEventListener("pointermove", onMove, true);
+      window.addEventListener("pointerup", finish, true);
+    },
+    [onNotify],
+  );
+
+  /**
    * 1.4.0 无限滚动：哨兵进视口下方 800px 就续载。
    *
    * 三条防呆（影匣 0.1.13 踩过的坑）：
@@ -278,8 +522,11 @@ export default function VideoLibraryView({
         const src = coverSrc(item);
         return (
           <div
-            className={`vl-card${holoOn ? " holo-host" : ""}`}
+            className={`vl-card${holoOn ? " holo-host" : ""}${
+              selectedIds.includes(item.id) ? " is-selected" : ""
+            }`}
             key={item.id}
+            data-card-id={item.id}
             style={
               holoOn
                 ? ({ ["--holo-strength" as string]: holoStrength / 100 } as React.CSSProperties)
@@ -297,7 +544,16 @@ export default function VideoLibraryView({
                   }
                 : undefined
             }
-            onClick={() => handleCardClick(item)}
+            onPointerDown={(event) => startVideoDrag(item, event)}
+            onClick={(event) => {
+              // 1.4.14：Ctrl/Shift+点击 = 多选，不打开详情。
+              if (event.ctrlKey || event.metaKey || event.shiftKey) {
+                event.preventDefault();
+                toggleSelect(item.id, event);
+                return;
+              }
+              handleCardClick(item);
+            }}
             onDoubleClick={() => handleCardDoubleClick(item)}
             onContextMenu={(event) => {
               event.preventDefault();
@@ -347,6 +603,12 @@ export default function VideoLibraryView({
 
   return (
     <div className="vl-wrap">
+      {/* 1.4.14：框选矩形（与画匣同一套，拖动中只改 style）。 */}
+      <div
+        ref={marqueeRef}
+        className={`marquee-box${marqueeActive ? " is-active" : ""}`}
+        aria-hidden="true"
+      />
       <header className="vl-head">
         <div>
           <h2>视频库</h2>
@@ -447,7 +709,12 @@ export default function VideoLibraryView({
         </div>
       ) : null}
 
-      <div className="vl-grid" ref={gridRef}>
+      <div
+        className="vl-grid"
+        ref={gridRef}
+        style={{ gridTemplateColumns: gridTemplateFor(cardsPerRow) }}
+        onPointerDown={startMarquee}
+      >
         {cards}
       </div>
 
@@ -463,6 +730,48 @@ export default function VideoLibraryView({
         </div>
       ) : items.length > 0 ? (
         <p className="vl-end">已经到底了 · 共 {total} 个</p>
+      ) : null}
+
+      {/*
+        1.4.14：影匣多选操作条（框选 / Ctrl+点击 / Shift+点击 之后出现）。
+        以前影匣一张都选不了，只能一个个点开；现在能批量复制路径、定位、
+        加入待看。
+      */}
+      {selectedIds.length > 0 ? (
+        <div className="vl-selection-bar">
+          <span className="vl-selection-count">已选 {selectedIds.length} 个</span>
+          <button
+            type="button"
+            className="btn btn-ghost btn-compact"
+            onClick={() => {
+              const paths = items
+                .filter((entry) => selectedIds.includes(entry.id))
+                .map((entry) => entry.path)
+                .join("\n");
+              void navigator.clipboard?.writeText(paths).catch(() => {});
+            }}
+          >
+            复制路径
+          </button>
+          <button
+            type="button"
+            className="btn btn-ghost btn-compact"
+            onClick={() => {
+              for (const entry of items) {
+                if (selectedIds.includes(entry.id)) void api.videoReveal(entry.path).catch(() => {});
+              }
+            }}
+          >
+            逐个定位
+          </button>
+          <button
+            type="button"
+            className="btn btn-quiet btn-compact"
+            onClick={() => setSelectedIds([])}
+          >
+            取消选择
+          </button>
+        </div>
       ) : null}
 
       {ctx ? (

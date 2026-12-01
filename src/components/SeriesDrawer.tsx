@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import CopyTitleButton from "./CopyTitleButton";
 import { api, assetUrl } from "../api";
 import type { SeriesItem, SeriesSummary } from "../types";
@@ -66,6 +66,37 @@ export default function SeriesDrawer({
       // 存不了就只在本次生效
     }
   }, [coverSize]);
+
+  /**
+   * 1.4.20：Ctrl+滚轮调封面大小（替代原来的拖条）。
+   *
+   * 步进 20px，夹在 110~320（和原拖条同一范围）。累计 delta 到 80 才动一格，
+   * 触控板小步长也能用；只在封面墙视图里生效。
+   */
+  const seriesGridRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (view !== "grid") return;
+    let accumulated = 0;
+    let resetTimer = 0;
+    const onWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey) return;
+      event.preventDefault();
+      accumulated += event.deltaY;
+      window.clearTimeout(resetTimer);
+      resetTimer = window.setTimeout(() => {
+        accumulated = 0;
+      }, 220);
+      if (Math.abs(accumulated) < 80) return;
+      const step = accumulated > 0 ? 20 : -20;
+      accumulated = 0;
+      setCoverSize((current) => Math.min(320, Math.max(110, current + step)));
+    };
+    window.addEventListener("wheel", onWheel, { passive: false, capture: true });
+    return () => {
+      window.removeEventListener("wheel", onWheel, true);
+      window.clearTimeout(resetTimer);
+    };
+  }, [view]);
   /** 排序只是视图层面：只有「集数顺序」是真实存储顺序，其他排序下隐藏调序按钮。 */
   const [sortBy, setSortBy] = useState<"position" | "title" | "pages">(
     "position",
@@ -258,25 +289,14 @@ export default function SeriesDrawer({
       {view === "grid" ? (
         <>
           {/*
-            1.4.4（管理员点名「封面墙补充功能，封面大小拖条」）：
-            拖条控制封面卡片宽度，网格用 auto-fill 自动换行——
-            拖大就少列、拖小就多列，不需要手写断点。
+            1.4.20（管理员点名「取消合集封面大小拖条，统一由 ctrl+滚轮快捷控制」）：
+            拖条去掉了，改成 Ctrl+滚轮——和主画廊的卡片大小是同一套手势，
+            不用再记「这里有个拖条、那里有个滚轮」。
+            大小仍存本机（huaxia.series.coverSize），下次打开还是这个尺寸。
           */}
-          <div className="series-grid-size">
-            <span>封面大小</span>
-            <input
-              type="range"
-              min={110}
-              max={320}
-              step={10}
-              value={coverSize}
-              onChange={(event) => setCoverSize(Number(event.target.value))}
-              aria-label="封面大小"
-            />
-            <strong>{coverSize}px</strong>
-          </div>
           <div
             className="series-grid"
+            ref={seriesGridRef}
             style={{
               gridTemplateColumns: `repeat(auto-fill, minmax(${coverSize}px, 1fr))`,
             }}

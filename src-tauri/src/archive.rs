@@ -336,6 +336,32 @@ pub fn inspect_archive_with_password(
     }
 }
 
+/// 1.4.18：把压缩包里的**指定页**写成画集封面（管理员点名「画廊阅读模式
+/// 工具栏缺失设封面功能」「右键画廊设置心仪功能缺失」）。
+///
+/// 以前封面永远是第一张图，用户看到喜欢的一页没法设成封面。
+/// 这里复用 `write_cover` 的解码 + 缩放链路，只换源页。
+///
+/// 返回新的 cover_key（`<content_hash>.jpg` 形态，与自动封面同一套命名，
+/// 所以缓存目录、协议、清理逻辑全都不用改）。
+pub(crate) fn write_cover_from_page(
+    archive_path: &Path,
+    page_index: i64,
+    destination: &Path,
+    password: Option<&str>,
+) -> Result<(), String> {
+    let entries = container::list_entries(archive_path)?;
+    // 页序号要按「图片条目」算，和阅读器里的页码一致。
+    let images: Vec<ContainerEntry> = entries
+        .into_iter()
+        .filter(|item| is_image_name(&item.name) && !is_ignored_entry(&item.name))
+        .collect();
+    let entry = images
+        .get(page_index.max(0) as usize)
+        .ok_or_else(|| "页码超出范围，无法设为封面".to_string())?;
+    write_cover(archive_path, entry, destination, password)
+}
+
 fn write_cover(
     path: &Path,
     entry: &ContainerEntry,

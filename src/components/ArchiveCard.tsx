@@ -38,7 +38,7 @@ interface ArchiveCardProps {
   /** 队列两端禁用对应方向的按钮。 */
   queueEdges?: { upDisabled: boolean; downDisabled: boolean };
   /** 双击卡片：直接进阅读（模式由设置决定）。 */
-  onOpenReader?: (card: ArchiveCardData) => void;
+  onOpenReader?: (card: ArchiveCardData, asQueue?: boolean) => void;
   /** 1.4.6：开始拖拽（宿主负责落点判定与动作）。 */
   onDragStart?: (card: ArchiveCardData, event: ReactPointerEvent) => void;
 }
@@ -96,6 +96,10 @@ function ArchiveCard({
   // 单击延迟 240ms 再开详情：详情抽屉一弹出来网格就重排，双击的第二下
   // 会落在别的卡片上（「双击点歪」，辅屏上必现）。延迟期间来了第二下就
   // 取消详情、直接开看。
+  //
+  // 1.4.12：这个延迟同时承担「等拖拽判定」的职责——拖拽阈值是 12px/120ms，
+  // 240ms 足够覆盖，所以按住拖动时单击定时器会先被 pointerup 清掉，
+  // 不会出现「拖完还弹了个详情」。
   const clickTimerRef = useRef<number | null>(null);
   const clearClickTimer = () => {
     if (clickTimerRef.current !== null) {
@@ -104,6 +108,18 @@ function ArchiveCard({
     }
   };
   useEffect(() => clearClickTimer, []);
+
+  /**
+   * 1.4.12：宿主判定「真进拖拽态」时广播这个事件，卡片把待落地的单击取消。
+   *
+   * 以前拖完松手还会弹详情——因为 pointerdown 时挂的 240ms 定时器没人清。
+   * 现在拖拽一开始就清掉，单击/双击/拖拽三条路彻底分开。
+   */
+  useEffect(() => {
+    const cancel = () => clearClickTimer();
+    window.addEventListener("huaxia:cancel-card-click", cancel);
+    return () => window.removeEventListener("huaxia:cancel-card-click", cancel);
+  }, []);
 
   const activate = (event?: ReactMouseEvent) => {
     // M4：Ctrl/Cmd/Shift 点选一律走宿主的选择状态机，不开详情。
@@ -174,7 +190,12 @@ function ArchiveCard({
         clearClickTimer();
         event.preventDefault();
         event.stopPropagation();
-        onOpenReader(card);
+        /*
+          1.4.21（管理员点名「框选文件双击框选组直接播放框选队列」）：
+          多选状态下双击任意一张 = 把整个选区按顺序当队列播。
+          宿主通过 onOpenReader 的第二个参数拿到「队列」意图。
+        */
+        onOpenReader(card, selectionMode && selected);
       }}
       onContextMenu={
         onContextMenu

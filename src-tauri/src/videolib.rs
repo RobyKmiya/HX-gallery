@@ -72,6 +72,14 @@ pub struct MergedCollection {
     pub group: String,
     pub kind: String,
     pub count: i64,
+    /// 1.4.16：这个集合对应的真实物理目录（`kind=auto` 才有）。
+    ///
+    /// 管理员点名「影匣收藏夹里有 1、10、1400-1599、2…9 等收藏夹，这些收藏夹
+    /// 不属于收藏，是文件管理，应创建文件管理并导入这些文件夹，反应数据库
+    /// 真实物理格式和地址」。实测 vault.db 里这些是 `kind='auto'`，
+    /// 由影匣按磁盘目录自动生成，`name` 就是目录名——所以这里把绝对路径
+    /// 一并带出去，前端按 kind 分成「收藏夹」和「文件管理」两组。
+    pub path: String,
 }
 
 #[derive(Serialize)]
@@ -92,13 +100,15 @@ pub struct VideoCollections {
 /// 主线程只等结果，界面照常响应。
 #[tauri::command]
 pub async fn video_collections() -> VideoCollections {
-    tauri::async_runtime::spawn_blocking(video_collections_blocking)
-        .await
-        .unwrap_or_else(|error| VideoCollections {
-            root: String::new(),
-            error: format!("影匣收藏夹查询异常结束：{error}"),
-            items: Vec::new(),
-        })
+    tauri::async_runtime::spawn_blocking(|| {
+        crate::applog::timed("video_collections", video_collections_blocking)
+    })
+    .await
+    .unwrap_or_else(|error| VideoCollections {
+        root: String::new(),
+        error: format!("影匣收藏夹查询异常结束：{error}"),
+        items: Vec::new(),
+    })
 }
 
 /// 同步版本：`collections_overview` 已经在阻塞线程里了，直接调它，
@@ -134,13 +144,27 @@ pub fn video_collections_blocking() -> VideoCollections {
         out.error = "读取影匣收藏夹失败".to_string();
         return out;
     };
+    let root_text = root.to_string_lossy().to_string();
     let rows = statement.query_map([], |row| {
+        let kind: String = row.get(3)?;
+        let name: String = row.get(1)?;
+        // 1.4.16：`kind=auto` 的集合就是磁盘目录，路径 = 库根 + 目录名。
+        // 其余（system/custom）是真正的收藏夹，没有对应目录。
+        let path = if kind == "auto" {
+            PathBuf::from(&root_text)
+                .join(&name)
+                .to_string_lossy()
+                .to_string()
+        } else {
+            String::new()
+        };
         Ok(MergedCollection {
             id: row.get(0)?,
-            name: row.get(1)?,
+            name,
             group: row.get(2)?,
-            kind: row.get(3)?,
+            kind,
             count: row.get(4)?,
+            path,
         })
     });
     if let Ok(iter) = rows {
@@ -282,9 +306,14 @@ fn clean_note(note: &str) -> String {
 /// 「画匣切换影匣还是会卡」就是它。现在整段查询在阻塞线程池里跑。
 #[tauri::command]
 pub async fn video_library_page(app: AppHandle, query: VideoQuery) -> Result<VideoPage, String> {
-    tauri::async_runtime::spawn_blocking(move || video_library_page_blocking(app, query))
-        .await
-        .map_err(|error| format!("视频库查询异常结束：{error}"))?
+    tauri::async_runtime::spawn_blocking(move || {
+        // 1.4.12：慢查询自动记 WARN（含耗时），卡了就有证据，不用事后猜。
+        crate::applog::timed_result("video_library_page", || {
+            video_library_page_blocking(app, query)
+        })
+    })
+    .await
+    .map_err(|error| format!("视频库查询异常结束：{error}"))?
 }
 
 fn video_library_page_blocking(app: AppHandle, query: VideoQuery) -> Result<VideoPage, String> {
@@ -475,9 +504,11 @@ fn is_web_playable(path: &Path) -> bool {
 
 #[tauri::command]
 pub async fn video_detail(app: AppHandle, id: i64) -> Result<VideoDetail, String> {
-    tauri::async_runtime::spawn_blocking(move || video_detail_blocking(app, id))
-        .await
-        .map_err(|error| format!("视频详情查询异常结束：{error}"))?
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::applog::timed_result("video_detail", || video_detail_blocking(app, id))
+    })
+    .await
+    .map_err(|error| format!("视频详情查询异常结束：{error}"))?
 }
 
 fn video_detail_blocking(app: AppHandle, id: i64) -> Result<VideoDetail, String> {
@@ -559,6 +590,73 @@ fn video_detail_blocking(app: AppHandle, id: i64) -> Result<VideoDetail, String>
     Ok(detail)
 }
 
+/// 1.4.17：影匣回收站（管理员点名「影匣回收站缺失，功能与画匣应同步，
+/// 同源，全面管理」）。
+///
+/// 影匣库的 `videos.trashed = 1` 就是回收站。画匣这边**只读**——
+/// 铁律是「画匣不写影匣库」，所以这里只提供查看与「在资源管理器定位」，
+/// 恢复/彻底删除仍由影匣自己负责（界面上会写明）。
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrashedVideo {
+    pub id: i64,
+    pub path: String,
+    pub name: String,
+    pub duration: f64,
+    pub bytes: i64,
+    pub added_at: i64,
+    pub thumb: String,
+    pub cover: String,
+}
+
+#[tauri::command]
+pub async fn video_trash(app: AppHandle) -> Result<Vec<TrashedVideo>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::applog::timed_result("video_trash", || video_trash_blocking(app))
+    })
+    .await
+    .map_err(|error| format!("影匣回收站查询异常结束：{error}"))?
+}
+
+fn video_trash_blocking(app: AppHandle) -> Result<Vec<TrashedVideo>, String> {
+    let (conn, root) = open_db_with_retry()?;
+    let mut statement = conn
+        .prepare(
+            "SELECT v.id, v.path, v.file_name, v.duration_sec, v.size_bytes, v.added_at, \
+             v.mtime, v.contact_sheet, \
+             (SELECT c.path FROM video_covers c WHERE c.video_id = v.id LIMIT 1) AS cover \
+             FROM videos v WHERE v.trashed = 1 ORDER BY v.added_at DESC, v.id DESC",
+        )
+        .map_err(|error| format!("准备影匣回收站查询失败：{error}"))?;
+
+    let items = statement
+        .query_map([], |row| {
+            let id: i64 = row.get(0)?;
+            let path: String = row.get(1)?;
+            let mtime: i64 = row.get(6)?;
+            let contact: String = row.get(7)?;
+            let cover: Option<String> = row.get(8)?;
+            let mid_cover = crate::vcover::cached_cover(&app, id, mtime)
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_default();
+            Ok(TrashedVideo {
+                id,
+                path,
+                name: row.get(2)?,
+                duration: row.get(3)?,
+                bytes: row.get(4)?,
+                added_at: row.get(5)?,
+                thumb: thumb_of(&root, cover, contact),
+                cover: mid_cover,
+            })
+        })
+        .map_err(|error| format!("查询影匣回收站失败：{error}"))?
+        .filter_map(Result::ok)
+        .collect();
+
+    Ok(items)
+}
+
 /// 1.3.3：在系统默认播放器打开视频（不复制、不转码；文件仍在影匣库原位）。
 #[tauri::command]
 pub fn video_open(path: String) -> Result<(), String> {
@@ -576,14 +674,23 @@ pub fn video_open(path: String) -> Result<(), String> {
 /// 1.3.3：在资源管理器中定位视频文件。
 #[tauri::command]
 pub fn video_reveal(path: String) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+
     let root = library_root()?;
     let target = PathBuf::from(&path);
     if !inside_root(&root, &target) {
         return Err("拒绝定位库外文件".to_string());
     }
+    /*
+        1.4.18：以前是 `.arg(format!("/select,{}", target.display()))`——
+        路径没加引号，文件名里只要有空格（影匣里几乎全都有），
+        explorer 就把参数拆成好几段，`/select,` 直接失效。
+        现在整段当一个 raw arg 传，并用引号包住路径。
+    */
     std::thread::spawn(move || {
+        let arg = format!("/select,\"{}\"", target.display());
         let _ = std::process::Command::new("explorer")
-            .arg(format!("/select,{}", target.display()))
+            .raw_arg(arg)
             .spawn();
     });
     Ok(())

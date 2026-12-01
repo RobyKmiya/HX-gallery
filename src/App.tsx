@@ -7,6 +7,7 @@ import WorkspaceTabs from "./components/WorkspaceTabs";
 import { detectDetachedWindow } from "./tabSettings";
 import WallpaperLock from "./components/WallpaperLock";
 import BootScreen from "./components/BootScreen";
+import WindowControlsPassthrough from "./components/WindowControlsPassthrough";
 import "./App.css";
 
 type BootPhase = "booting" | "welcome" | "library";
@@ -270,11 +271,19 @@ export default function App() {
 
   if (phase === "library" && library?.libraryPath) {
     return (
-      <WorkspaceTabs
-        library={library}
-        onLibraryChanged={refreshLibrary}
-        onSwitchLibrary={switchLibrary}
-      />
+      <>
+        <WorkspaceTabs
+          library={library}
+          onLibraryChanged={refreshLibrary}
+          onSwitchLibrary={switchLibrary}
+        />
+        {/*
+          1.4.19：窗口三键穿透层。详情抽屉/模态遮罩的 z-index 比标签栏高，
+          会把右上角的最小化/最大化/关闭盖住；这一层盖在所有浮层之上，
+          只占三键那一小块，点下去就是真的窗口操作。
+        */}
+        <WindowControlsPassthrough />
+      </>
     );
   }
 

@@ -20,8 +20,7 @@ import { api, vcoverUrl, vhumbUrl, vstreamUrl } from "../api";
 import { notifyModalClose, notifyModalOpen } from "../modalBus";
 import { CloseIcon, FilmIcon, PlayIcon, RevealIcon, StarIcon } from "./Icons";
 
-export interface VideoDetailData {
-  id: number;
+export interface VideoDetailData {  id: number;
   path: string;
   name: string;
   duration: number;
@@ -49,8 +48,7 @@ export interface VideoDetailData {
   playable: boolean;
 }
 
-function humanBytes(bytes: number): string {
-  if (!bytes || bytes <= 0) return "—";
+function humanBytes(bytes: number): string {  if (!bytes || bytes <= 0) return "—";
   if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
   if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(0)} MB`;
   return `${(bytes / 1024).toFixed(0)} KB`;
@@ -65,6 +63,25 @@ function humanDuration(seconds: number): string {
   return h > 0
     ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`
     : `${m}:${String(s).padStart(2, "0")}`;
+}
+
+/**
+ * 1.4.12：详情内存缓存。
+ *
+ * 反复点开同一个视频时不再重复走 IPC（那要开库 + 查 25 列 + 排抽帧任务）。
+ * 30 秒内命中就直接用；只留最近 8 条，不会无限涨。
+ */
+const DETAIL_CACHE_TTL_MS = 30_000;
+const DETAIL_CACHE_LIMIT = 8;
+const DETAIL_CACHE = new Map<number, { data: VideoDetailData; at: number }>();
+
+function rememberDetail(id: number, data: VideoDetailData): void {
+  DETAIL_CACHE.set(id, { data, at: Date.now() });
+  if (DETAIL_CACHE.size > DETAIL_CACHE_LIMIT) {
+    // Map 保持插入顺序，删最旧的那条。
+    const oldest = DETAIL_CACHE.keys().next().value;
+    if (oldest !== undefined) DETAIL_CACHE.delete(oldest);
+  }
 }
 
 /**
@@ -111,11 +128,28 @@ export default function VideoDetailPanel({
     let cancelled = false;
     setLoading(true);
     setError("");
+    /*
+      1.4.12（管理员点名「影匣详情点开视频依旧会卡顿，多点几下白屏闪退」）：
+
+      以前每次打开详情都重新 invoke 一次 video_detail——那要开库（外接盘
+      休眠时退避重试最多 3.7 秒）、查 25 列、还要 spawn 抽帧任务。
+      反复点开同一个视频就是反复开库，几秒内能把主线程和磁盘一起拖死。
+
+      现在先查内存缓存：同一个 id 在 30 秒内打开过就直接用，不再走 IPC。
+      缓存只存最近 8 条，不会无限涨。
+    */
+    const cached = DETAIL_CACHE.get(id);
+    if (cached && Date.now() - cached.at < DETAIL_CACHE_TTL_MS) {
+      setDetail(cached.data);
+      setLoading(false);
+      return;
+    }
     void api
       .videoDetail(id)
       .then((data) => {
         if (cancelled) return;
         setDetail(data);
+        rememberDetail(id, data);
       })
       .catch((e) => {
         if (cancelled) return;
@@ -138,6 +172,39 @@ export default function VideoDetailPanel({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
+  }, [immersive, onClose]);
+
+  /**
+   * 1.4.13（管理员点名「影匣主页面双击视频直接全屏沉浸式播放，
+   * 侧键返回详情页」）：
+   *
+   * 鼠标侧键在 WebView 里是 `mouseup` 的 button 3（后退）/ 4（前进）。
+   * 沉浸播放时按侧键 = 退出沉浸、回到详情页；详情页按侧键 = 关掉详情。
+   * 用 `auxclick` 更准（Chrome/WebView2 对侧键派发 auxclick），
+   * 同时兜底监听 mouseup，两个都判一次不会重复触发（用时间戳去抖）。
+   */
+  useEffect(() => {
+    let lastHandled = 0;
+    const handleSide = (event: MouseEvent) => {
+      // button 3 = 后退键，4 = 前进键。
+      if (event.button !== 3 && event.button !== 4) return;
+      const now = performance.now();
+      if (now - lastHandled < 300) return;
+      lastHandled = now;
+      event.preventDefault();
+      event.stopPropagation();
+      if (immersive) {
+        setImmersive(false);
+      } else {
+        onClose();
+      }
+    };
+    window.addEventListener("auxclick", handleSide, true);
+    window.addEventListener("mouseup", handleSide, true);
+    return () => {
+      window.removeEventListener("auxclick", handleSide, true);
+      window.removeEventListener("mouseup", handleSide, true);
+    };
   }, [immersive, onClose]);
 
   const poster = useMemo(() => {
@@ -175,13 +242,20 @@ export default function VideoDetailPanel({
   };
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div
+      className={`modal-backdrop${immersive ? " is-immersive-backdrop" : ""}`}
+      onClick={onClose}
+    >
       <div
         className={`video-detail${immersive ? " is-immersive" : ""}`}
         onClick={(event) => event.stopPropagation()}
         role="dialog"
         aria-label="视频详情"
       >
+        {/*
+          1.4.13：沉浸播放时顶栏自动收起，鼠标靠上边缘才浮出来。
+          这样「双击直接全屏沉浸」是真的全屏——不是带一条工具栏的伪全屏。
+        */}
         <header className="video-detail-head">
           <div className="video-detail-title">
             <FilmIcon width={16} height={16} />
