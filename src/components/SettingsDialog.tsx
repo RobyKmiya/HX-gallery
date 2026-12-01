@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import {
   readImmersiveControls,
@@ -41,7 +41,15 @@ import {
   type GestureAction,
   type GestureSlot,
 } from "../gestures";
-import { AlertIcon, BookIcon, CloseIcon, FolderIcon, RefreshIcon, TagIcon } from "./Icons";
+import {
+  AlertIcon,
+  BookIcon,
+  CloseIcon,
+  FolderIcon,
+  RefreshIcon,
+  SearchIcon,
+  TagIcon,
+} from "./Icons";
 import WallpaperLockSettings from "./WallpaperLockSettings";
 import PersonalizeSettings from "./PersonalizeSettings";
 import BrowserDataSettings from "./BrowserDataSettings";
@@ -95,23 +103,75 @@ interface SettingsDialogProps {
   onClose: () => void;
 }
 
-const TABS: { key: SettingsTab; label: string }[] = [
-  { key: "general", label: "通用" },
-  { key: "reading", label: "阅读" },
-  { key: "personalize", label: "个性化" },
-  { key: "wallpaper", label: "壁纸锁" },
-  { key: "web", label: "匣浏览器" },
-  { key: "browser", label: "浏览器数据" },
-  { key: "userscript", label: "用户脚本" },
-  { key: "adblock", label: "广告拦截" },
-  { key: "keys", label: "快捷键" },
-  { key: "gestures", label: "鼠标手势" },
-  { key: "storage", label: "存储" },
-  { key: "backup", label: "备份迁移" },
-  { key: "diag", label: "诊断" },
-  { key: "guide", label: "新手教程" },
-  { key: "more", label: "更多入口" },
+/**
+ * 1.4.19（管理员点名「设置项归类整理。大类单独起，小类分一起，
+ * 添加设置搜索，可以搜到对应功能字」）：
+ *
+ * 以前 15 个页签平铺成一列，找东西全靠记位置。现在按大类分组：
+ * 外观与布局 / 阅读与播放 / 匣浏览器 / 数据与运维 / 帮助。
+ *
+ * 每个页签带 keywords，设置搜索框按「标签 + 关键词」匹配，
+ * 搜「镭射」「里程条」「壁纸」都能直接跳到对应页。
+ */
+interface SettingsTabMeta {
+  key: SettingsTab;
+  label: string;
+  /** 搜索关键词（功能字，用户可能怎么叫它）。 */
+  keywords: string[];
+}
+
+interface SettingsGroup {
+  title: string;
+  tabs: SettingsTabMeta[];
+}
+
+const SETTINGS_GROUPS: SettingsGroup[] = [
+  {
+    title: "外观与布局",
+    tabs: [
+      { key: "general", label: "通用", keywords: ["视图", "卡片大小", "每行", "浏览方式", "双击", "详情停靠", "窗口三键", "视频卡片", "主题色"] },
+      { key: "personalize", label: "个性化", keywords: ["镭射", "反光", "holo", "特效", "心仪", "凝视", "动态卡片"] },
+      { key: "wallpaper", label: "壁纸锁", keywords: ["壁纸", "锁屏", "密码", "启动锁"] },
+    ],
+  },
+  {
+    title: "阅读与播放",
+    tabs: [
+      { key: "reading", label: "阅读", keywords: ["阅读器", "双页", "沉浸", "工具栏", "里程条", "滚轮", "阈值", "播放", "排序", "幻灯", "档案", "预读"] },
+      { key: "keys", label: "快捷键", keywords: ["按键", "改键", "热键", "快捷键"] },
+      { key: "gestures", label: "鼠标手势", keywords: ["手势", "鼠标", "拖动"] },
+    ],
+  },
+  {
+    title: "匣浏览器",
+    tabs: [
+      { key: "web", label: "匣浏览器", keywords: ["浏览器", "网页", "标签", "主页", "新页"] },
+      { key: "browser", label: "浏览器数据", keywords: ["历史", "书签", "账号", "密码", "登录态", "cookie"] },
+      { key: "userscript", label: "用户脚本", keywords: ["油猴", "脚本", "userscript", "画匣盾"] },
+      { key: "adblock", label: "广告拦截", keywords: ["广告", "拦截", "屏蔽", "元素"] },
+    ],
+  },
+  {
+    title: "数据与运维",
+    tabs: [
+      { key: "storage", label: "存储", keywords: ["库", "目录", "路径", "缓存", "空间"] },
+      { key: "backup", label: "备份迁移", keywords: ["备份", "恢复", "迁移", "导出", "导入"] },
+      { key: "diag", label: "诊断", keywords: ["日志", "自检", "诊断包", "app.log", "崩溃", "性能"] },
+    ],
+  },
+  {
+    title: "帮助",
+    tabs: [
+      { key: "guide", label: "新手教程", keywords: ["教程", "帮助", "说明", "怎么用"] },
+      { key: "more", label: "更多入口", keywords: ["发版", "更新", "关于", "版本"] },
+    ],
+  },
 ];
+
+/** 扁平化（兼容旧代码里按 key 找 label 的地方）。 */
+export const TABS: SettingsTabMeta[] = SETTINGS_GROUPS.flatMap(
+  (group) => group.tabs,
+);
 
 /** 阅读器/全局键位表（只读展示；改键位等有真实需求再做）。 */
 /** 结构键：与布局/播放语义绑定，不参与自定义。 */
@@ -144,6 +204,26 @@ export default function SettingsDialog({
   onClose,
 }: SettingsDialogProps) {
   const [tab, setTab] = useState<SettingsTab>("general");
+  /** 1.4.19：设置搜索关键词。 */
+  const [settingsQuery, setSettingsQuery] = useState("");
+  /**
+   * 1.4.19：按关键词过滤分组。
+   *
+   * 匹配「标签 + keywords」，大小写不敏感。空查询返回全部分组。
+   */
+  const filteredGroups = useMemo(() => {
+    const keyword = settingsQuery.trim().toLowerCase();
+    if (!keyword) return SETTINGS_GROUPS;
+    return SETTINGS_GROUPS.map((group) => ({
+      ...group,
+      tabs: group.tabs.filter(
+        (entry) =>
+          entry.label.toLowerCase().includes(keyword) ||
+          entry.keywords.some((word) => word.toLowerCase().includes(keyword)),
+      ),
+    })).filter((group) => group.tabs.length > 0);
+  }, [settingsQuery]);
+
   const [bindings, setBindings] = useState(() => loadShortcuts());
   // 模态让位（P1 工作台）：原生子 webview 盖不住 React 模态，
   // 打开/关闭时广播，让内建浏览器 host 整体隐藏/恢复。
@@ -204,6 +284,24 @@ export default function SettingsDialog({
   const [immersiveControls, setImmersiveControls] = useState(readImmersiveControls);
   /** 1.4.14：每行卡片数（与 Ctrl+滚轮共用一份存储）。 */
   const [cardsPerRow, setCardsPerRow] = useState(readCardSize);
+  /** 1.4.19：沉浸模式工具栏（always 常显 / auto 自动折叠）。 */
+  /** 1.4.19：视频卡片是否显示详情（默认关）。 */
+  const [videoCardInfo, setVideoCardInfo] = useState(() => {
+    try {
+      return window.localStorage.getItem("huaxia.video.cardInfo") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const [immersiveBar, setImmersiveBar] = useState(() => {
+    try {
+      return window.localStorage.getItem("huaxia.reader.immersiveBar") === "auto"
+        ? "auto"
+        : "always";
+    } catch {
+      return "always";
+    }
+  });
 
   const loadAppLog = async () => {
     setLogBusy(true);
@@ -398,16 +496,49 @@ export default function SettingsDialog({
 
         <div className="settings-body">
           <nav className="settings-nav" aria-label="设置分组">
-            {TABS.map((entry) => (
-              <button
-                key={entry.key}
-                type="button"
-                className={`settings-nav-item${tab === entry.key ? " is-active" : ""}`}
-                onClick={() => setTab(entry.key)}
-              >
-                {entry.label}
-              </button>
-            ))}
+            {/*
+              1.4.19：设置搜索。按「标签 + 关键词」匹配，搜「镭射」「里程条」
+              「壁纸」都能直接跳到对应页；搜不到时给一句提示，不留空白。
+            */}
+            <div className="settings-search">
+              <SearchIcon width={13} height={13} />
+              <input
+                value={settingsQuery}
+                onChange={(event) => setSettingsQuery(event.target.value)}
+                placeholder="搜索设置…"
+                aria-label="搜索设置"
+                spellCheck={false}
+              />
+              {settingsQuery ? (
+                <button
+                  type="button"
+                  className="settings-search-clear"
+                  onClick={() => setSettingsQuery("")}
+                  aria-label="清空搜索"
+                >
+                  <CloseIcon width={11} height={11} />
+                </button>
+              ) : null}
+            </div>
+            {filteredGroups.length === 0 ? (
+              <p className="settings-nav-empty">没有匹配的设置项</p>
+            ) : (
+              filteredGroups.map((group) => (
+                <div className="settings-nav-group" key={group.title}>
+                  <span className="settings-nav-group-title">{group.title}</span>
+                  {group.tabs.map((entry) => (
+                    <button
+                      key={entry.key}
+                      type="button"
+                      className={`settings-nav-item${tab === entry.key ? " is-active" : ""}`}
+                      onClick={() => setTab(entry.key)}
+                    >
+                      {entry.label}
+                    </button>
+                  ))}
+                </div>
+              ))
+            )}
           </nav>
 
           <div className="settings-content">
@@ -471,6 +602,31 @@ export default function SettingsDialog({
                 <p className="settings-hint">
                   2~18 个。数字越大卡片越小；默认 {CARD_SIZE_DEFAULT} 个（保持原来的观感）。
                   主画廊和影匣共用这一份设置。
+                </p>
+                {/*
+                  1.4.19（管理员点名「影匣主界面每个视频卡片都展现了详情信息。
+                  默认关掉，设置里给接口，可以自行开启」）。
+                */}
+                <label className="settings-row">
+                  <span>视频卡片显示详情</span>
+                  <input
+                    type="checkbox"
+                    checked={videoCardInfo}
+                    onChange={(event) => {
+                      const next = event.target.checked;
+                      setVideoCardInfo(next);
+                      try {
+                        window.localStorage.setItem("huaxia.video.cardInfo", next ? "1" : "0");
+                      } catch {
+                        // 存不了就只在本次生效
+                      }
+                      window.dispatchEvent(new CustomEvent("huaxia:video-card-info"));
+                    }}
+                  />
+                </label>
+                <p className="settings-hint">
+                  打开后影匣卡片会显示分辨率、体积、评分、tag 与备注；默认关闭，
+                  只留文件名，封面更大更好认。
                 </p>
                 <label className="settings-row">
                   <span>默认浏览方式</span>
@@ -638,6 +794,32 @@ export default function SettingsDialog({
             {tab === "reading" && (
               <>
                 <h3>阅读偏好</h3>
+                {/*
+                  1.4.19（管理员点名「顶部应始终有此功能，且自动呼出工具栏关掉，
+                  设置里留接口即可」）：默认「常显」，想回到自动折叠在这里切。
+                */}
+                <label className="settings-row">
+                  <span>沉浸模式工具栏</span>
+                  <select
+                    value={immersiveBar}
+                    onChange={(event) => {
+                      const next = event.target.value;
+                      setImmersiveBar(next);
+                      try {
+                        window.localStorage.setItem("huaxia.reader.immersiveBar", next);
+                      } catch {
+                        // 存不了就只在本次生效
+                      }
+                    }}
+                  >
+                    <option value="always">常显（可拖动 / 双击全屏）</option>
+                    <option value="auto">自动折叠（鼠标靠边呼出）</option>
+                  </select>
+                </label>
+                <p className="settings-hint">
+                  常显时顶栏一直在，按住空白处可拖动窗口、双击可切换全屏。
+                  自动折叠时鼠标移到上/下边缘才浮出，移开 1.2 秒收回。
+                </p>
                 <PrefToggle
                   flagKey="huaxia.reader.autoProfile"
                   label="按画集类别自动套用阅读档案"

@@ -17,7 +17,7 @@ import { api, vcoverUrl, vhumbUrl } from "../api";
 import ContextMenu, { SEP, item as menuItem } from "./ContextMenu";
 import { holoActiveFor, readHoloStrength } from "./PersonalizeSettings";
 import VideoDetailPanel from "./VideoDetailPanel";
-import { DownloadIcon } from "./Icons";
+import { CloseIcon, DownloadIcon, SearchIcon } from "./Icons";
 import {
   CARD_SIZE_EVENT,
   clampCardsPerRow,
@@ -123,6 +123,17 @@ export default function VideoLibraryView({
    * 影匣这边同步跟上，两边用同一个 key，调一次两个视图都变。
    */
   const [cardsPerRow, setCardsPerRow] = useState(readCardSize);
+  /**
+   * 1.4.19：视频卡片是否显示详情（分辨率/体积/评分/tag/备注）。
+   * 默认关——一屏看下来全是字，封面反而被挤小。设置里可开。
+   */
+  const [showCardInfo, setShowCardInfo] = useState(() => {
+    try {
+      return window.localStorage.getItem("huaxia.video.cardInfo") === "1";
+    } catch {
+      return false;
+    }
+  });
   /**
    * 1.4.14：影匣多选（管理员点名「框选动作补全，本质多选，可搭配 ctrl 选和
    * shift 选，影画匣同步更新」）。
@@ -279,6 +290,19 @@ export default function VideoLibraryView({
       window.clearTimeout(resetTimer);
     };
   }, [active]);
+
+  // 1.4.19：设置页改了「视频卡片显示详情」，这里跟着同步。
+  useEffect(() => {
+    const sync = () => {
+      try {
+        setShowCardInfo(window.localStorage.getItem("huaxia.video.cardInfo") === "1");
+      } catch {
+        // 读不到就保持现状
+      }
+    };
+    window.addEventListener("huaxia:video-card-info", sync);
+    return () => window.removeEventListener("huaxia:video-card-info", sync);
+  }, []);
 
   // 别处改了卡片大小，这里跟着同步。
   useEffect(() => {
@@ -580,28 +604,43 @@ export default function VideoLibraryView({
             </div>
             <div className="vl-meta">
               <strong className="vl-name">{item.name}</strong>
-              <span className="vl-sub">
-                {item.width > 0 ? `${item.width}×${item.height}` : "分辨率未知"} · {humanBytes(item.bytes)}
-                {item.rating > 0 ? ` · 评分 ${item.rating}` : ""}
-              </span>
-              {item.tags.length > 0 ? (
-                <div className="vl-tags">
-                  {item.tags.slice(0, 7).map((tag) => (
-                    <span className="vl-tag" key={tag}>
-                      {tag}
-                    </span>
-                  ))}
-                  {item.tags.length > 7 ? <span className="vl-tag">+{item.tags.length - 7}</span> : null}
-                </div>
-              ) : (
-                <span className="vl-sub is-dim">没有 tag</span>
-              )}
-              {item.note ? <span className="vl-note">{item.note}</span> : null}
+              {/*
+                1.4.19（管理员点名「影匣主界面每个视频卡片都展现了详情信息。
+                默认关掉，设置里给接口，可以自行开启」）：
+
+                以前每张卡都铺满分辨率/体积/评分/tag/备注，一屏看下来全是字，
+                封面反而被挤小了。现在默认只留文件名，想看详情在
+                设置→通用→「视频卡片显示详情」里打开。
+              */}
+              {showCardInfo ? (
+                <>
+                  <span className="vl-sub">
+                    {item.width > 0 ? `${item.width}×${item.height}` : "分辨率未知"} ·{" "}
+                    {humanBytes(item.bytes)}
+                    {item.rating > 0 ? ` · 评分 ${item.rating}` : ""}
+                  </span>
+                  {item.tags.length > 0 ? (
+                    <div className="vl-tags">
+                      {item.tags.slice(0, 7).map((tag) => (
+                        <span className="vl-tag" key={tag}>
+                          {tag}
+                        </span>
+                      ))}
+                      {item.tags.length > 7 ? (
+                        <span className="vl-tag">+{item.tags.length - 7}</span>
+                      ) : null}
+                    </div>
+                  ) : (
+                    <span className="vl-sub is-dim">没有 tag</span>
+                  )}
+                  {item.note ? <span className="vl-note">{item.note}</span> : null}
+                </>
+              ) : null}
             </div>
           </div>
         );
       }),
-    [items],
+    [items, showCardInfo],
   );
 
   return (
@@ -612,59 +651,91 @@ export default function VideoLibraryView({
         className={`marquee-box${marqueeActive ? " is-active" : ""}`}
         aria-hidden="true"
       />
-      <header className="vl-head">
-        <div>
-          <h2>视频库</h2>
-          <p className="vl-root" title={root}>
-            {/*
-              1.4.16：选中「文件管理」里的某个物理目录时，把真实路径显示出来
-              （管理员点名「反应数据库真实物理格式和地址」）。
-            */}
+      {/*
+        1.4.19（管理员点名「视频库、全部画集的上方导航形式不一样，高度不一样，
+        样式未对齐，搜索的样式也不一样，两边的搜索导航框风格应该对齐，
+        使用同一工具」）：
+
+        以前视频库用自己的一套 `vl-head` / `vl-tools`（h2 大标题 + 裸 input），
+        画匣用 `topbar is-dense`（单行标题 + 26px 紧凑控件 + 统一搜索框）。
+        两套高度、字号、间距全不一样，切形态时顶栏会跳。
+
+        现在视频库直接复用画匣那套 `topbar is-dense` 结构：
+        同一个标题区、同一个 `.search-field` 搜索框、同一套 `.btn-compact`
+        与 `.select-field` 尺寸。两边顶栏高度恒定一致，切形态不跳。
+      */}
+      <header className="topbar is-dense">
+        <div className="topbar-title">
+          <h1>{activeFolderPath ? "文件管理" : "视频库"}</h1>
+          <span className="title-meta" title={activeFolderPath || root}>
             {activeFolderPath ? (
               <>
-                文件管理：<strong>{activeFolderPath}</strong> · {total} 个视频
+                {activeFolderPath} · {total} 个视频
               </>
             ) : (
               <>
-                同源只读：{root || "影匣库"} · 共 {total} 个视频 · {tagged} 个有 tag ·{" "}
-                {withThumb} 个有缩略图
+                {total} 个视频 · {tagged} 个有 tag · {withThumb} 个有缩略图
               </>
             )}
-          </p>
+          </span>
         </div>
-        <div className="vl-tools">
-          <input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") runSearch();
-            }}
-            placeholder="搜索文件名 / tag / 备注，回车"
-            spellCheck={false}
-          />
-          <select
-            value={collection}
-            onChange={(e) => setCollection(Number(e.target.value))}
-            title="只看影匣的某个收藏夹（同源只读）"
-          >
-            <option value={0}>全部收藏夹</option>
-            {collections.map((entry) => (
-              <option key={entry.id} value={entry.id}>
-                {entry.group ? `${entry.group} / ` : ""}
-                {entry.name}（{entry.count}）
-              </option>
-            ))}
-          </select>
-          <select value={sort} onChange={(e) => setSort(e.target.value)}>
-            <option value="added">最近入库</option>
-            <option value="duration">时长</option>
-            <option value="rating">评分</option>
-            <option value="name">文件名</option>
-          </select>
+        <div className="topbar-tools">
+          {/* 与画匣同一个搜索框组件（.search-field），样式完全一致。 */}
+          <div className="search-field">
+            <SearchIcon width={14} height={14} />
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") runSearch();
+              }}
+              placeholder="搜索文件名 / tag / 备注"
+              aria-label="搜索视频"
+              spellCheck={false}
+            />
+            {search ? (
+              <button
+                type="button"
+                className="search-clear"
+                onClick={() => {
+                  setSearch("");
+                  setFirstLoad(true);
+                  setItems([]);
+                  setPage(1);
+                  void load(1, true, "");
+                }}
+                aria-label="清空搜索"
+              >
+                <CloseIcon width={12} height={12} />
+              </button>
+            ) : null}
+          </div>
+          <label className="select-field is-bare" title="只看影匣的某个收藏夹（同源只读）">
+            <select
+              value={collection}
+              onChange={(e) => setCollection(Number(e.target.value))}
+            >
+              <option value={0}>全部收藏夹</option>
+              {collections.map((entry) => (
+                <option key={entry.id} value={entry.id}>
+                  {entry.group ? `${entry.group} / ` : ""}
+                  {entry.name}（{entry.count}）
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="select-field is-bare" title="排序方式">
+            <select value={sort} onChange={(e) => setSort(e.target.value)}>
+              <option value="added">最近入库</option>
+              <option value="duration">时长</option>
+              <option value="rating">评分</option>
+              <option value="name">文件名</option>
+            </select>
+          </label>
           {/* 1.4.5：只看收藏——同步影匣的 favorite 字段。 */}
           <button
             type="button"
-            className={`btn btn-compact${favoriteOnly ? " btn-primary" : ""}`}
+            className={`btn btn-ghost btn-compact${favoriteOnly ? " is-filtering" : ""}`}
             onClick={() => setFavoriteOnly((v) => !v)}
             title="只看影匣里标了收藏的视频"
           >

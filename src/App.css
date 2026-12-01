@@ -5260,11 +5260,13 @@ body.is-splitting {
   1.4.21（管理员点名「播放器的沉浸模式自动折叠工具栏，鼠标靠边靠底时呼出」）：
 
   以前沉浸态是 `display:none` 彻底移除工具栏——想设封面、想在文件管理器打开
-  就得先退出沉浸，很别扭。现在改成**自动折叠**：
-  - 默认收起（透明 + 移出屏幕边缘），画面完全干净；
-  - 鼠标移到上边缘 60px 内 → 顶栏滑下来；
-  - 鼠标移到下边缘 60px 内 → 底栏滑上来；
-  - 移开 1.2 秒后自动收回（用 CSS transition，不占 JS）。
+  就得先退出沉浸，很别扭。1.4.21 改成自动折叠，但那个行为太容易误触、
+  呼出后还挡画面。
+
+  1.4.19（管理员点名「顶部应始终有此功能，且自动呼出工具栏关掉，
+  设置里留接口即可」）：**默认改成常显**——顶栏一直在，随时可拖动、
+  可双击全屏。想回到自动折叠的老行为，设置→阅读→「沉浸模式工具栏」
+  切到「自动折叠」即可（那时才走下面 `.is-bar-visible` 那套）。
 */
 .reader.is-immersive .reader-head,
 .reader.is-immersive .reader-bar {
@@ -5272,18 +5274,34 @@ body.is-splitting {
   left: 0;
   right: 0;
   z-index: 40;
-  opacity: 0;
-  pointer-events: none;
+  /* 1.4.19：默认常显（auto 模式下由 .is-bar-visible 覆盖回折叠态）。 */
+  opacity: 1;
+  pointer-events: auto;
   transition: opacity 0.22s ease, transform 0.22s ease;
 }
 
 .reader.is-immersive .reader-head {
   top: 0;
-  transform: translateY(-100%);
+  transform: translateY(0);
 }
 
 .reader.is-immersive .reader-bar {
   bottom: 0;
+  transform: translateY(0);
+}
+
+/* auto 模式：默认收起，鼠标靠近上/下边缘才呼出。 */
+.reader.is-immersive.is-bar-auto .reader-head,
+.reader.is-immersive.is-bar-auto .reader-bar {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.reader.is-immersive.is-bar-auto .reader-head {
+  transform: translateY(-100%);
+}
+
+.reader.is-immersive.is-bar-auto .reader-bar {
   transform: translateY(100%);
 }
 
@@ -12643,4 +12661,81 @@ body.is-marquee-dragging {
   min-width: 2ch;
   font-variant-numeric: tabular-nums;
   color: var(--accent-strong);
+}
+
+/* ============================================================
+   1.4.19：设置搜索 + 分组导航
+   ------------------------------------------------------------
+   管理员点名「设置项归类整理。大类单独起，小类分一起，
+   添加设置搜索，可以搜到对应功能字」。
+   ============================================================ */
+.settings-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 10px;
+  padding: 0 8px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--faint);
+}
+
+.settings-search:focus-within {
+  border-color: rgba(232, 163, 92, 0.55);
+  background: rgba(232, 163, 92, 0.06);
+}
+
+.settings-search input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 11.5px;
+  outline: none;
+}
+
+.settings-search-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--faint);
+  cursor: pointer;
+}
+
+.settings-search-clear:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--text);
+}
+
+.settings-nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-bottom: 8px;
+}
+
+.settings-nav-group-title {
+  padding: 5px 10px 3px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--faint);
+  text-transform: uppercase;
+}
+
+.settings-nav-empty {
+  margin: 0;
+  padding: 14px 10px;
+  font-size: 11.5px;
+  color: var(--faint);
+  text-align: center;
 }

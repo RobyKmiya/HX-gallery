@@ -9,6 +9,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type SyntheticEvent as ReactSyntheticEvent,
 } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, readerPageUrl } from "../api";
 import ReaderMenu, { type ReaderMenuEntry } from "./ReaderMenu";
 import {
@@ -360,16 +361,31 @@ export default function Reader({
   /** 沉浸（无框）阅读：顶栏 / 底栏 / 进度条一律不占位、不自动冒头，只留角落一颗淡点还原。 */
   const [immersive, setImmersive] = usePersistentFlag("huaxia.reader.immersive", true);
   /**
-   * 1.4.21：沉浸态工具栏是否呼出（管理员点名「沉浸模式自动折叠工具栏，
-   * 鼠标靠边靠底时呼出」）。
+   * 1.4.19（管理员点名「顶部应始终有此功能，且自动呼出工具栏关掉，
+   * 设置里留接口即可」）：
    *
-   * 鼠标进上/下边缘 60px 内就显示，移开后 1.2 秒自动收回。
-   * 用 ref 记定时器，避免每次移动都重挂。
+   * 沉浸态顶栏**默认常显**（不再靠鼠标靠边自动呼出——那个行为太容易误触，
+   * 而且呼出后还挡画面）。想回到「自动折叠」的老行为，在
+   * 设置→阅读→「沉浸模式工具栏」里切回「自动折叠」即可。
+   *
+   * 两种模式：
+   * - `always`（默认）：顶栏常显，随时可拖动/双击全屏；
+   * - `auto`：鼠标靠上/下边缘 60px 才浮出，移开 1.2 秒收回。
    */
+  const [barMode] = useState<"always" | "auto">(() => {
+    try {
+      return window.localStorage.getItem("huaxia.reader.immersiveBar") === "auto"
+        ? "auto"
+        : "always";
+    } catch {
+      return "always";
+    }
+  });
   const [barVisible, setBarVisible] = useState(false);
   const barTimerRef = useRef<number | null>(null);
   useEffect(() => {
-    if (!immersive) {
+    // always 模式：顶栏常显，不需要任何鼠标监听。
+    if (!immersive || barMode === "always") {
       setBarVisible(false);
       return;
     }
@@ -400,7 +416,23 @@ export default function Reader({
         barTimerRef.current = null;
       }
     };
-  }, [immersive]);
+  }, [immersive, barMode]);
+
+  /**
+   * 1.4.19：双击顶栏切换窗口全屏（管理员点名「无法双击全屏」）。
+   *
+   * 用 Tauri 的 setFullscreen 而不是 maximize——全屏才是「沉浸」该有的样子，
+   * 最大化还留着任务栏。再双击一次退出全屏。
+   */
+  const toggleWindowFullscreen = useCallback(async () => {
+    try {
+      const win = getCurrentWindow();
+      const isFull = await win.isFullscreen();
+      await win.setFullscreen(!isFull);
+    } catch {
+      // 拿不到窗口（拆窗/异常）就静默，不影响阅读
+    }
+  }, []);
   // 阅读 HUD（沉浸态的页码 + 2px 进度线）：追求极简沉浸的人可以关掉（设置 → 阅读）。
   const [showPageHud] = usePersistentFlag("huaxia.reader.showPageHud", true);
   // A16 翻页过渡（可选替换，默认关）：翻页时新页按方向轻滑入。
@@ -2138,8 +2170,8 @@ const archiveEpochRef = useRef(0);
   return (
     <div
       className={`reader${immersive ? " is-immersive" : ""}${
-        immersive && barVisible ? " is-bar-visible" : ""
-      }`}
+        immersive && barMode === "auto" ? " is-bar-auto" : ""
+      }${immersive && barVisible ? " is-bar-visible" : ""}`}
       role="dialog"
       aria-modal="true"
       aria-label={`阅读 ${card.title}`}
@@ -2148,7 +2180,25 @@ const archiveEpochRef = useRef(0);
         setMenu({ x: event.clientX, y: event.clientY });
       }}
     >
-      <header className="reader-head">
+      <header
+        className="reader-head"
+        /*
+          1.4.19（管理员点名「沉浸阅读时，画匣阅读自动呼出的顶端工具栏无法拖动，
+          无法双击全屏」）：
+
+          顶栏要能当窗口标题栏用：
+          - 按住空白处拖动窗口（data-tauri-drag-region）；
+          - 双击切换最大化/全屏。
+          按钮和输入框上不接管（它们自己的点击优先）。
+        */
+        data-tauri-drag-region
+        onDoubleClick={(event) => {
+          const target = event.target as HTMLElement;
+          if (target.closest("button, input, select, textarea, a")) return;
+          event.preventDefault();
+          void toggleWindowFullscreen();
+        }}
+      >
         <div className="reader-head-title">
           <span className="reader-icon">
             <BookIcon width={16} height={16} />
