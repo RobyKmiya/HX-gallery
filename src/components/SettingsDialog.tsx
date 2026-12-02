@@ -304,11 +304,12 @@ export default function SettingsDialog({
   });
   const [immersiveBar, setImmersiveBar] = useState(() => {
     try {
-      return window.localStorage.getItem("huaxia.reader.immersiveBar") === "auto"
-        ? "auto"
-        : "always";
+      // 1.4.22：默认改回 auto（沉浸只要画面），与 Reader 的读法保持一致。
+      return window.localStorage.getItem("huaxia.reader.immersiveBar") === "always"
+        ? "always"
+        : "auto";
     } catch {
-      return "always";
+      return "auto";
     }
   });
 
@@ -874,7 +875,8 @@ export default function SettingsDialog({
                 <h3>阅读偏好</h3>
                 {/*
                   1.4.19（管理员点名「顶部应始终有此功能，且自动呼出工具栏关掉，
-                  设置里留接口即可」）：默认「常显」，想回到自动折叠在这里切。
+                  设置里留接口即可」）：留接口。
+                  1.4.22（管理员点名「沉浸模式我要只有画面」）：默认改回自动折叠。
                 */}
                 <label className="settings-row">
                   <span>沉浸模式工具栏</span>
@@ -890,13 +892,13 @@ export default function SettingsDialog({
                       }
                     }}
                   >
+                    <option value="auto">自动折叠（默认，沉浸只有画面）</option>
                     <option value="always">常显（可拖动 / 双击全屏）</option>
-                    <option value="auto">自动折叠（鼠标靠边呼出）</option>
                   </select>
                 </label>
                 <p className="settings-hint">
+                  自动折叠时沉浸态只有画面，鼠标移到上/下边缘才浮出工具栏，移开 1.2 秒收回。
                   常显时顶栏一直在，按住空白处可拖动窗口、双击可切换全屏。
-                  自动折叠时鼠标移到上/下边缘才浮出，移开 1.2 秒收回。
                 </p>
                 <PrefToggle
                   flagKey="huaxia.reader.autoProfile"

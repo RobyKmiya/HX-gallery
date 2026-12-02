@@ -391,6 +391,36 @@ pub fn query_archives(
         .clamp(12, MAX_PAGE_SIZE);
     let offset = (page.saturating_sub(1) as i64) * page_size as i64;
 
+    /*
+      1.4.22（管理员点名「新增排序方式：进度排序，看的越少的画廊排越前，
+      实时更新排序（启动时），100%以上之后默认按看的越早的越后的顺序」）：
+
+      进度排序不是单一列，是三层键，所以这里单独给整段 ORDER BY 子句，
+      不走下面 `{sort} {direction}` 那套：
+
+      1. **读完的沉底**：`last_page >= page_count`（且 page_count > 0）排最后，
+         不管升序降序都一样——读完了就不该再占前面。
+      2. **没读过的排最前**：`last_page <= 0` 视为进度 0，比任何读过的都靠前。
+      3. **其余按进度比例升序**：`last_page * 1.0 / page_count` 越小越靠前，
+         也就是「看得越少越靠前」。
+      4. **同进度的按最近阅读时间**：读得越早的越靠后（`last_read_at DESC`），
+         刚看过的排在前面，方便接着看。
+
+      page_count 为 0（还没扫过页数）的按进度 0 处理，别让它除零。
+    */
+    let progress_order = if query.sort.as_deref() == Some("progress") {
+        Some(
+            "(CASE WHEN a.page_count > 0 AND a.last_page >= a.page_count THEN 1 ELSE 0 END) ASC, \
+             (CASE WHEN a.last_page <= 0 THEN 0.0 \
+                   WHEN a.page_count > 0 THEN (a.last_page * 1.0 / a.page_count) \
+                   ELSE 0.0 END) ASC, \
+             COALESCE(a.last_read_at, 0) DESC, "
+                .to_string(),
+        )
+    } else {
+        None
+    };
+
     let sort = match query.sort.as_deref() {
         Some("file_mtime") => "a.file_mtime",
         Some("rating") => "a.rating",
@@ -398,6 +428,8 @@ pub fn query_archives(
         Some("title") => "COALESCE(NULLIF(a.title, ''), a.file_name) COLLATE NOCASE",
         Some("page_count") => "a.page_count",
         Some("last_read_at") => "a.last_read_at",
+        // 进度排序的键已经在 progress_order 里给全了，这里给个稳定兜底。
+        Some("progress") => "a.id",
         _ => "a.added_at",
     };
 
@@ -850,6 +882,18 @@ pub fn query_archives(
         })
         .unwrap_or_default();
 
+    /*
+      1.4.22：进度排序自带完整键序（读完沉底 → 进度升序 → 最近阅读降序），
+      不再拼 `{sort} {direction}`，否则 direction 会把「读完沉底」翻过来。
+      其它排序键照旧走 null_order + sort + direction。
+    */
+    let order_clause = match &progress_order {
+        Some(clause) => format!("{queue_order}{group_order}{clause}a.id DESC"),
+        None => format!(
+            "{queue_order}{group_order}{null_order}{sort} {direction}, a.id DESC"
+        ),
+    };
+
     let sql = format!(
         "SELECT a.id,
                 COALESCE(NULLIF(a.title, ''), a.file_name),
@@ -872,7 +916,7 @@ pub fn query_archives(
          FROM archives a
          {tag_join}{collection_join}
          WHERE {filter}
-         ORDER BY {queue_order}{group_order}{null_order}{sort} {direction}, a.id DESC
+         ORDER BY {order_clause}
          LIMIT ? OFFSET ?"
     );
 

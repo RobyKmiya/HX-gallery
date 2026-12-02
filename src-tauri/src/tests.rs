@@ -1475,6 +1475,100 @@ fn recent_reading_sort_keeps_unread_last() {
     assert!(bing > 0);
 }
 
+/**
+ * 1.4.22（管理员点名「新增排序方式：进度排序，看的越少的画廊排越前，
+ * 实时更新排序（启动时），100%以上之后默认按看的越早的越后的顺序」）。
+ *
+ * 钉住三层键序：
+ * 1. 没读过的排最前（进度 0）；
+ * 2. 读了一部分的按进度比例升序（看得越少越靠前）；
+ * 3. 读完的（last_page >= page_count）沉底，不管 direction 怎么传；
+ * 4. 同进度的按最近阅读时间降序（读得越早的越靠后）。
+ */
+#[test]
+fn progress_sort_puts_least_read_first_and_finished_last() {
+    let fixture = Fixture::new();
+    // 每本 2 页，方便构造「读了一半」和「读完」。
+    for (name, salt) in [
+        ("未读.cbz", 11u8),
+        ("半本.cbz", 22),
+        ("读完.cbz", 33),
+        ("刚读一点.cbz", 44),
+    ] {
+        write_zip(&fixture.source.join(name), &["01.png", "02.png"], salt);
+    }
+
+    let report = importer::import_with_progress(
+        &fixture.library,
+        &fixture.covers,
+        archive_files(&fixture.source),
+        ImportOptions::default(),
+        |_| {},
+    );
+    assert_eq!(report.imported, 4, "errors: {:?}", report.errors);
+
+    let context = db::open_library(&fixture.library).unwrap();
+    let id_of = |title: &str| -> i64 {
+        context
+            .conn
+            .query_row(
+                "SELECT id FROM archives WHERE title = ?1",
+                [title],
+                |row| row.get(0),
+            )
+            .unwrap()
+    };
+
+    // 半本：读了 1/2，最近读过（时间 3000）。
+    context
+        .conn
+        .execute(
+            "UPDATE archives SET last_read_at = 3000, last_page = 1, page_count = 2 WHERE id = ?1",
+            [id_of("半本")],
+        )
+        .unwrap();
+    // 读完：2/2，读得最早（时间 1000）——应该沉底。
+    context
+        .conn
+        .execute(
+            "UPDATE archives SET last_read_at = 1000, last_page = 2, page_count = 2 WHERE id = ?1",
+            [id_of("读完")],
+        )
+        .unwrap();
+    // 刚读一点：1/4，读得最晚（时间 5000）——进度最小，排最前。
+    context
+        .conn
+        .execute(
+            "UPDATE archives SET last_read_at = 5000, last_page = 1, page_count = 4 WHERE id = ?1",
+            [id_of("刚读一点")],
+        )
+        .unwrap();
+
+    let titles = |direction: &str| {
+        library::query_archives(
+            &context.conn,
+            &fixture.library,
+            &fixture.covers,
+            &ArchiveQuery {
+                sort: Some("progress".to_string()),
+                direction: Some(direction.to_string()),
+                ..ArchiveQuery::default()
+            },
+        )
+        .unwrap()
+        .items
+        .into_iter()
+        .map(|item| item.title)
+        .collect::<Vec<_>>()
+    };
+
+    // 期望：未读(0) → 刚读一点(1/4) → 半本(1/2) → 读完(沉底)。
+    let expected = ["未读", "刚读一点", "半本", "读完"];
+    assert_eq!(titles("asc"), expected);
+    // 进度排序的键序是固定的，direction 不该把它翻过来。
+    assert_eq!(titles("desc"), expected);
+}
+
 #[test]
 fn reader_reads_pages_and_persists_progress() {
     let fixture = Fixture::new();

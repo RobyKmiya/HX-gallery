@@ -219,7 +219,9 @@ export type SortKey =
   | "file_size"
   | "title"
   | "page_count"
-  | "last_read_at";
+  | "last_read_at"
+  /** 1.4.22：进度排序——看得越少越靠前，读完的沉底。 */
+  | "progress";
 
 /** 待看目录。以日期命名，最多同时存在 3 个。 */
 export interface Queue {

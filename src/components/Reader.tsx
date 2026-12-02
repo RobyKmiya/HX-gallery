@@ -361,24 +361,33 @@ export default function Reader({
   /** 沉浸（无框）阅读：顶栏 / 底栏 / 进度条一律不占位、不自动冒头，只留角落一颗淡点还原。 */
   const [immersive, setImmersive] = usePersistentFlag("huaxia.reader.immersive", true);
   /**
-   * 1.4.19（管理员点名「顶部应始终有此功能，且自动呼出工具栏关掉，
-   * 设置里留接口即可」）：
+   * 1.4.22（管理员点名「画廊的沉浸模式工具栏怎么不隐藏了？沉浸模式我要只有画面！」）：
    *
-   * 沉浸态顶栏**默认常显**（不再靠鼠标靠边自动呼出——那个行为太容易误触，
-   * 而且呼出后还挡画面）。想回到「自动折叠」的老行为，在
-   * 设置→阅读→「沉浸模式工具栏」里切回「自动折叠」即可。
+   * 1.4.19 把默认从 auto 改成了 always，于是沉浸态顶栏一直挂着、
+   * 画面被压掉一条。现在默认改回 auto——沉浸就是只有画面，
+   * 鼠标靠上/下边缘 60px 才浮出工具栏，移开 1.2 秒收回。
    *
-   * 两种模式：
-   * - `always`（默认）：顶栏常显，随时可拖动/双击全屏；
-   * - `auto`：鼠标靠上/下边缘 60px 才浮出，移开 1.2 秒收回。
+   * 光改默认值不够：1.4.19 那版只要用户动过设置页就会把 "always" 写进
+   * localStorage，改默认值救不了已经存下的值。所以加一次性迁移——
+   * 1.4.22 之前存下的 "always" 一律视为「旧默认」改回 auto，
+   * 迁移标记写进 localStorage，之后用户在设置里主动选常显就不会再被改。
    */
   const [barMode] = useState<"always" | "auto">(() => {
+    const MIGRATED_KEY = "huaxia.reader.immersiveBarMigrated";
     try {
-      return window.localStorage.getItem("huaxia.reader.immersiveBar") === "auto"
-        ? "auto"
-        : "always";
+      const raw = window.localStorage.getItem("huaxia.reader.immersiveBar");
+      const migrated = window.localStorage.getItem(MIGRATED_KEY) === "1";
+      if (!migrated) {
+        // 旧版本存下的 always 是「默认值」不是「用户选择」，改回 auto。
+        if (raw === "always") {
+          window.localStorage.setItem("huaxia.reader.immersiveBar", "auto");
+        }
+        window.localStorage.setItem(MIGRATED_KEY, "1");
+        return "auto";
+      }
+      return raw === "always" ? "always" : "auto";
     } catch {
-      return "always";
+      return "auto";
     }
   });
   const [barVisible, setBarVisible] = useState(false);

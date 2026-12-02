@@ -169,6 +169,12 @@ interface LibraryViewProps {
 
 const SORT_OPTIONS: { value: SortKey; label: string }[] = [
   { value: "added_at", label: "最近添加" },
+  /*
+    1.4.22（管理员点名「新增排序方式：进度排序，看的越少的画廊排越前，
+    实时更新排序（启动时），100%以上之后默认按看的越早的越后的顺序」）：
+    看得越少越靠前，读完的沉底，同进度按最近阅读时间排。
+  */
+  { value: "progress", label: "进度（看得少的在前）" },
   { value: "last_read_at", label: "最近阅读" },
   { value: "file_mtime", label: "文件修改时间" },
   { value: "rating", label: "评分" },
@@ -4421,10 +4427,25 @@ export default function LibraryView({
               onClick={() =>
                 setDirection((current) => (current === "asc" ? "desc" : "asc"))
               }
-              title={direction === "asc" ? "当前升序" : "当前降序"}
+              /*
+                1.4.22：进度排序自带固定键序（读完沉底 → 进度升序 → 最近阅读降序），
+                升降序对它没有意义，禁用掉，免得按了没反应。
+              */
+              disabled={sort === "progress"}
+              title={
+                sort === "progress"
+                  ? "进度排序的键序是固定的（看得少的在前、读完的沉底）"
+                  : direction === "asc"
+                    ? "当前升序"
+                    : "当前降序"
+              }
             >
               <SwapIcon width={15} height={15} />
-              {direction === "asc" ? "升序" : "降序"}
+              {sort === "progress"
+                ? "固定"
+                : direction === "asc"
+                  ? "升序"
+                  : "降序"}
             </button>
 
             <div className="segmented" aria-label="浏览模式">
