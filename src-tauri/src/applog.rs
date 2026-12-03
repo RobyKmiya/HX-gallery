@@ -272,6 +272,75 @@ pub fn read_app_log(lines: Option<usize>) -> Result<String, String> {
     Ok(all[start..].join("\n"))
 }
 
+/// 1.4.23：按关键词搜索日志（管理员点名「需要比较全面的日志方便你以后
+/// 搜索资料和修理」）。
+///
+/// 搜索范围包含当前 `app.log` 与轮转出来的 `app.log.1`——事故往往跨过
+/// 轮转边界，只搜当前文件会漏掉前半段。
+///
+/// 参数：
+/// - `query`：关键词，大小写不敏感，多个词用空格分隔（全部命中才算）。
+/// - `level`：可选，只留某个级别（INFO / WARN / ERROR）。
+/// - `limit`：最多返回多少条，默认 200，上限 2000。
+///
+/// 返回按时间正序（老的在前），方便顺着时间线读。
+#[tauri::command]
+pub fn search_app_log(
+    query: String,
+    level: Option<String>,
+    limit: Option<usize>,
+) -> Result<String, String> {
+    let path = LOG_PATH
+        .get()
+        .ok_or_else(|| "日志尚未初始化".to_string())?;
+    let want = limit.unwrap_or(200).clamp(1, 2000);
+    let needles: Vec<String> = query
+        .split_whitespace()
+        .map(|word| word.to_lowercase())
+        .collect();
+    let level_filter = level
+        .as_deref()
+        .map(|value| value.trim().to_uppercase())
+        .filter(|value| !value.is_empty());
+
+    // 当前文件 + 轮转文件，按时间顺序拼起来（.1 是更早的）。
+    let mut sources: Vec<PathBuf> = Vec::new();
+    let rotated = path.with_extension("log.1");
+    if rotated.exists() {
+        sources.push(rotated);
+    }
+    sources.push(path.clone());
+
+    let mut hits: Vec<String> = Vec::new();
+    for source in sources {
+        let Ok(text) = std::fs::read_to_string(&source) else {
+            continue;
+        };
+        for line in text.lines() {
+            if let Some(want_level) = &level_filter {
+                // 行格式 `[时间] [级别] [标签] 内容`，级别在第二个方括号里。
+                if !line.contains(&format!("[{want_level}]")) {
+                    continue;
+                }
+            }
+            if !needles.is_empty() {
+                let lower = line.to_lowercase();
+                if !needles.iter().all(|needle| lower.contains(needle)) {
+                    continue;
+                }
+            }
+            hits.push(line.to_string());
+        }
+    }
+
+    if hits.is_empty() {
+        return Ok(String::new());
+    }
+    // 只留最后 want 条（最新的），但仍按时间正序返回。
+    let start = hits.len().saturating_sub(want);
+    Ok(hits[start..].join("\n"))
+}
+
 /// 日志文件路径（设置页显示「日志在哪」）。
 #[tauri::command]
 pub fn app_log_path() -> String {

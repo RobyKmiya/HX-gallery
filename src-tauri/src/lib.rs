@@ -3568,6 +3568,7 @@ pub fn run() {    // 单实例守卫必须在建窗口之前抢：抢不到说�
             videolib::video_reveal,
             applog::log_frontend,
             applog::read_app_log,
+            applog::search_app_log,
             applog::app_log_path,
             applog::app_log_dropped,
             set_rating,

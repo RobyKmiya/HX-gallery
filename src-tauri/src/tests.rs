@@ -3459,3 +3459,51 @@ fn bulk_link_resolves_alias_instead_of_creating_twin() {
     );
 }
 
+
+/*
+  1.4.23：parse_page_count 的回归测试。
+
+  这个函数被改错过两次，两次都是「没先跳过标签属性」：
+  - 第一版把所有数字拼接 → class 名里的 2 + 页数 49 = 249；
+  - 第二版只取第一段连续数字 → 取到 class 名里的 2，于是只抓第一页 20 张。
+
+  所以这里把三种真实 HTML 形状都钉住，改这个函数前先跑它们。
+*/
+#[cfg(test)]
+mod page_count_tests {
+    use crate::netdl::parse_page_count_for_test;
+
+    #[test]
+    fn parses_standard_exhentai_length_row() {
+        let html = r#"<table id="gdd"><tr><td class="gdt1">Length:</td><td class="gdt2">49 pages</td></tr></table>"#;
+        assert_eq!(parse_page_count_for_test(html), 49);
+    }
+
+    #[test]
+    fn parses_single_page_gallery() {
+        let html = r#"<td class="gdt1">Length:</td><td class="gdt2">1 page</td>"#;
+        assert_eq!(parse_page_count_for_test(html), 1);
+    }
+
+    #[test]
+    fn parses_large_page_count_without_concatenating_class_digits() {
+        // 三位数页数：class 名里的 2 绝不能混进来（否则会变成 2123 之类）。
+        let html = r#"<td class="gdt1">Length:</td><td class="gdt2">1234 pages</td>"#;
+        assert_eq!(parse_page_count_for_test(html), 1234);
+    }
+
+    #[test]
+    fn returns_zero_when_length_row_missing() {
+        let html = r#"<html><body>登录页，没有 gdd 表</body></html>"#;
+        assert_eq!(parse_page_count_for_test(html), 0);
+    }
+
+    #[test]
+    fn pages_needed_matches_thumb_pagination() {
+        // 20 张一页：49 页要翻 3 次（0/1/2），不是 1 次。
+        assert_eq!(crate::netdl::pages_needed_for_test(49), 3);
+        assert_eq!(crate::netdl::pages_needed_for_test(20), 1);
+        assert_eq!(crate::netdl::pages_needed_for_test(21), 2);
+        assert_eq!(crate::netdl::pages_needed_for_test(0), 1);
+    }
+}

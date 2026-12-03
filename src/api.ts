@@ -510,6 +510,16 @@ export const api = {
   /** 1.4.12：读应用日志尾部（设置页「查看最近日志」）。 */
   readAppLog: (lines?: number) =>
     invoke<string>("read_app_log", { lines: lines ?? 200 }),
+  /**
+   * 1.4.23：按关键词搜索日志（含轮转文件 app.log.1）。
+   * 多个词用空格分隔，全部命中才算；level 可选 INFO/WARN/ERROR。
+   */
+  searchAppLog: (query: string, level?: string, limit?: number) =>
+    invoke<string>("search_app_log", {
+      query,
+      level: level ?? null,
+      limit: limit ?? 200,
+    }),
   /** 1.4.12：日志文件路径。 */
   appLogPath: () => invoke<string>("app_log_path"),
   /** 1.4.12：队列满时丢弃的日志条数（判断日志是否完整）。 */

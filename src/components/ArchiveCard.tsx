@@ -233,6 +233,20 @@ function ArchiveCard({
 
         <span className="format-badge">{card.ext.toUpperCase()}</span>
 
+        {/*
+          1.4.23（管理员点名「画廊补充展示每个画廊有的面（页）数」）：
+          页数一直显示在封面上，不用点进详情才知道这本有多少页。
+          pageCount 为 0 表示还没扫过（或扫描失败），这时不显示，避免误导。
+        */}
+        {card.pageCount > 0 && (
+          <span
+            className="page-count-badge"
+            title={`共 ${card.pageCount} 页`}
+          >
+            {card.pageCount} 页
+          </span>
+        )}
+
         <span className="rating-badge" title="评分">
           <StarIcon width={11} height={11} />
           {card.rating}

@@ -283,7 +283,7 @@ const setupPath = (() => {
     // 目录不存在就走下面的报错
   }
   return exact;
-});
+})();
 
 step(`安装到 ${INSTALL_DIR}`, 15, () => {
   if (!fs.existsSync(setupPath)) {

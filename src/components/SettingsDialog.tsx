@@ -285,6 +285,9 @@ export default function SettingsDialog({
   const [logPath, setLogPath] = useState<string>("");
   const [logDropped, setLogDropped] = useState(0);
   const [logBusy, setLogBusy] = useState(false);
+  /** 1.4.23：日志搜索关键词与级别过滤。 */
+  const [logQuery, setLogQuery] = useState("");
+  const [logLevel, setLogLevel] = useState("");
   /** 1.4.19：窗口三键穿透开关。 */
   const [passthrough, setPassthrough] = useState(readPassthrough);
   const [immersiveControls, setImmersiveControls] = useState(readImmersiveControls);
@@ -326,6 +329,27 @@ export default function SettingsDialog({
       setLogDropped(dropped);
     } catch (error) {
       setLogText(`读取日志失败：${String(error)}`);
+    } finally {
+      setLogBusy(false);
+    }
+  };
+
+  /** 1.4.23：按关键词搜日志（含轮转文件），结果替换下面的日志视图。 */
+  const searchAppLog = async () => {
+    const query = logQuery.trim();
+    if (!query) return;
+    setLogBusy(true);
+    try {
+      const text = await api.searchAppLog(query, logLevel || undefined, 300);
+      setLogText(
+        text
+          ? text
+          : `（没有匹配「${query}」的日志${
+              logLevel ? `（级别 ${logLevel}）` : ""
+            }）`,
+      );
+    } catch (error) {
+      setLogText(`搜索日志失败：${String(error)}`);
     } finally {
       setLogBusy(false);
     }
@@ -1357,6 +1381,42 @@ export default function SettingsDialog({
                     onClick={() => void openLogFolder()}
                   >
                     打开日志目录
+                  </button>
+                </div>
+                {/*
+                  1.4.23（管理员点名「需要比较全面的日志方便你以后搜索资料和修理」）：
+                  日志文件会轮转，事故往往跨过轮转边界，所以搜索同时覆盖
+                  app.log 与 app.log.1。多个词用空格分隔，全部命中才算。
+                */}
+                <div className="log-search-row">
+                  <input
+                    type="search"
+                    className="log-search-input"
+                    value={logQuery}
+                    placeholder="搜索日志：如 netdl 页数 / WARN / 卡顿"
+                    onChange={(event) => setLogQuery(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") void searchAppLog();
+                    }}
+                  />
+                  <select
+                    className="log-search-level"
+                    value={logLevel}
+                    onChange={(event) => setLogLevel(event.target.value)}
+                    aria-label="日志级别"
+                  >
+                    <option value="">全部级别</option>
+                    <option value="WARN">只看 WARN</option>
+                    <option value="ERROR">只看 ERROR</option>
+                    <option value="INFO">只看 INFO</option>
+                  </select>
+                  <button
+                    type="button"
+                    className="btn btn-compact"
+                    disabled={logBusy || !logQuery.trim()}
+                    onClick={() => void searchAppLog()}
+                  >
+                    搜索
                   </button>
                 </div>
                 {logPath && (

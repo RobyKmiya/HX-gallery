@@ -25,6 +25,8 @@ use std::sync::{Arc, Mutex};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, Url};
 
+use crate::applog;
+
 /// 单本内部的图片并发上限：图站高峰期 8 路足够，再高只会触发限速。
 const CONCURRENCY: usize = 8;
 /// 全局图片并发闸门：多本并行时也别把 WebView2 / 系统代理打爆。
@@ -732,16 +734,32 @@ fn percent_decode_plus(raw: &str) -> String {
     }
     String::from_utf8_lossy(&out).to_string()
 }
+/// 从作品页 HTML 里读出总页数（exhentai 的 `Length: 49 pages`）。
+///
+/// 这个函数被改错过两次，都是同一个坑：**没先跳过标签属性**。
+/// 所以现在有专门的测试钉住（见 tests.rs 的 parse_page_count_*）。
 fn parse_page_count(html: &str) -> usize {
     // exhentai #gdd：<td class="gdt1">Length:</td><td class="gdt2">49 pages</td>
     //
     // 2026-11-29 大 bug（管理员实测 0/249 页、实际 49 张）：旧实现把块内
     // **所有数字拼接**，而 between 返回的内容带着下一个 td 的开头
     // `<td class="gdt2">49 pages`——class 名里的 2 和页数 49 拼成了 249。
-    // 改成只取第一段连续数字：遇到第一个非数字且已有数字就停。
+    //
+    // 2026-12-03 大 bug（管理员实测只下到 20 页，作品实际 49 页）：
+    // 上一版改成「只取第一段连续数字」，结果取到的是 class 名里的 **2**，
+    // 不是页数 49。于是 total=2 → 翻页数=1 → 只抓第一页 20 张。
+    // 两次都错在同一个地方：**没有先跳过标签属性**。
+    //
+    // 正确做法：先剥掉 `<td ...>` 这个开标签（到第一个 `>` 为止），
+    // 剩下的才是正文 `49 pages`，再取第一段连续数字。
     if let Some(block) = between(html, ">Length:</td>", "</td>") {
+        // 剥开标签：block 形如 `<td class="gdt2">49 pages`。
+        let body = match block.find('>') {
+            Some(pos) => &block[pos + 1..],
+            None => block,
+        };
         let mut digits = String::new();
-        for c in block.chars() {
+        for c in body.chars() {
             if c.is_ascii_digit() {
                 digits.push(c);
             } else if !digits.is_empty() {
@@ -755,18 +773,51 @@ fn parse_page_count(html: &str) -> usize {
     0
 }
 
+/// 测试专用：暴露 parse_page_count 给 tests.rs（它是私有函数）。
+#[cfg(test)]
+pub(crate) fn parse_page_count_for_test(html: &str) -> usize {
+    parse_page_count(html)
+}
+
+/// 测试专用：暴露翻页数计算。
+#[cfg(test)]
+pub(crate) fn pages_needed_for_test(total: usize) -> usize {
+    pages_needed(total)
+}
+
+/// 缩略图分页：每页 20 张，算出要翻几次。total=0 时至少翻 1 次。
+fn pages_needed(total: usize) -> usize {
+    if total == 0 {
+        1
+    } else {
+        (total + THUMBS_PER_PAGE - 1) / THUMBS_PER_PAGE
+    }
+}
+
 /// 收集所有缩略图指向的图片页链接（按页翻）。
 fn collect_page_links(app: &AppHandle, gallery_url: &str, total: usize) -> Result<Vec<String>, String> {
     let mut links: Vec<String> = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    let pages = if total == 0 {
-        1
-    } else {
-        (total + THUMBS_PER_PAGE - 1) / THUMBS_PER_PAGE
-    };
+    let pages = pages_needed(total);
+    /*
+      1.4.23（管理员点名「画匣的日志功能有做好吗，需要比较全面的日志
+      方便你以后搜索资料和修理」）：
+
+      下载这条链以前**一条日志都没有**——「只下到 20 页」这种事故
+      只能靠用户反馈才发现，日志里查不到任何线索。
+      现在把关键节点都记下来：总页数、要翻几页、每页抓到多少、
+      最终收集到多少、以及「抓到的数量与声明页数不符」这种异常。
+    */
+    applog::info(
+        "netdl",
+        format!(
+            "开始收集缩略图：url={gallery_url} 声明页数={total} 需翻页={pages}"
+        ),
+    );
     let base = gallery_url.trim_end_matches('/');
     for page in 0..pages {
         if task_is_canceled() {
+            applog::warn("netdl", format!("收集缩略图被取消（第 {}/{} 页）", page + 1, pages));
             break;
         }
         set_status(|s| s.stage = format!("收集第 {}/{} 页缩略图…", page + 1, pages));
@@ -776,6 +827,7 @@ fn collect_page_links(app: &AppHandle, gallery_url: &str, total: usize) -> Resul
             format!("{base}/?p={page}")
         };
         let html = fetch_text(app, &url)?;
+        let before = links.len();
         let mut cursor = 0usize;
         while let Some(pos) = html[cursor..].find("href=\"") {
             let start = cursor + pos + 6;
@@ -795,6 +847,35 @@ fn collect_page_links(app: &AppHandle, gallery_url: &str, total: usize) -> Resul
                 links.push(absolute);
             }
         }
+        applog::info(
+            "netdl",
+            format!(
+                "第 {}/{} 页：新增 {} 条，累计 {} 条",
+                page + 1,
+                pages,
+                links.len() - before,
+                links.len()
+            ),
+        );
+    }
+    /*
+      1.4.23：收尾对账。抓到的数量明显少于声明页数时记 WARN——
+      这正是「只下到 20 页」那类事故的信号，以后翻日志一眼就能看到。
+    */
+    if total > 0 && links.len() < total {
+        applog::warn(
+            "netdl",
+            format!(
+                "缩略图数量不符：声明 {total} 页，实际只收集到 {} 条（差 {} 条）",
+                links.len(),
+                total.saturating_sub(links.len())
+            ),
+        );
+    } else {
+        applog::info(
+            "netdl",
+            format!("缩略图收集完成：声明 {total} 页，实际 {} 条", links.len()),
+        );
     }
     Ok(links)
 }
@@ -1324,6 +1405,24 @@ fn run_download(app: &AppHandle, url: &str) -> Result<String, String> {
     };
     let tags = parse_tags(&html);
     let total = parse_page_count(&html);
+    /*
+      1.4.23：解析结果落日志。`声明页数=0` 说明 Length 行没解析出来
+      （登录态失效 / 页面结构变了），这时只能翻 1 页——正是「只下到 20 页」
+      的典型症状，日志里必须能直接看到。
+    */
+    applog::info(
+        "netdl",
+        format!(
+            "作品页解析：url={url} 标题={title} 声明页数={total} 标签组数={}",
+            tags.len()
+        ),
+    );
+    if total == 0 {
+        applog::warn(
+            "netdl",
+            format!("没解析出总页数（Length 行缺失或结构变化），将只抓第一页：{url}"),
+        );
+    }
     let flat: Vec<(String, String)> = tags
         .iter()
         .flat_map(|(ns, values)| {
@@ -1342,6 +1441,7 @@ fn run_download(app: &AppHandle, url: &str) -> Result<String, String> {
 
     let links = collect_page_links(app, url, total)?;
     if links.is_empty() {
+        applog::error("netdl", format!("没找到任何图片页：{url}"));
         return Err("没找到任何图片页，可能是登录态失效或链接不是作品页".to_string());
     }
     let count = links.len();
@@ -1925,6 +2025,14 @@ pub(crate) fn download_and_package(
     if count == 0 {
         return Err("没有可下载的图片".to_string());
     }
+    // 1.4.23：下载开始落日志（标题 + 张数 + 来源），方便事后对账。
+    applog::info(
+        "netdl",
+        format!(
+            "开始下载打包：标题={title} 张数={count} 来源={}",
+            source_url.unwrap_or(referer)
+        ),
+    );
     // 多章整本下载：进度条按整本累计（base = 前面各章张数之和）。
     // pack_total 清零：itemPercent 靠它区分下载/打包分支，上章残留会让进度条错走 90+ 段。
     let (done_base, grand_total) = progress.unwrap_or((0, count));

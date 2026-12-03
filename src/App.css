@@ -1385,6 +1385,29 @@ body.is-splitting {
   backdrop-filter: blur(6px);
 }
 
+/* 1.4.23：页数角标。放左下角——左上被格式占、右上被评分占，
+   左下空着，且和底部的进度条不冲突（进度条贴底边，角标在它上面）。 */
+.page-count-badge {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 10px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.9);
+  background: rgba(10, 11, 14, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(6px);
+  pointer-events: none;
+}
+
+/* 有进度条时把页数角标抬高一点，别压在进度条上。 */
+.archive-card:has(.cover-progress-track) .page-count-badge {
+  bottom: 14px;
+}
+
 .rating-badge {
   position: absolute;
   top: 8px;
@@ -12125,6 +12148,43 @@ body.is-pointer-dragging * {
   white-space: pre-wrap;
   word-break: break-all;
   scrollbar-width: thin;
+}
+
+/* 1.4.23：日志搜索行（关键词 + 级别 + 搜索按钮）。 */
+.log-search-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0 4px;
+}
+
+.log-search-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+}
+
+.log-search-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.log-search-level {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
 }
 
 /* ============================================================
