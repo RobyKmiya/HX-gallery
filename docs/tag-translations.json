@@ -5,11 +5,6 @@
   "source": "ai"
  },
  {
-  "id": 6,
-  "translatedName": "中文",
-  "source": "ai"
- },
- {
   "id": 7,
   "translatedName": "已翻译",
   "source": "ai"
@@ -107,11 +102,6 @@
  {
   "id": 29,
   "translatedName": "山含",
-  "source": "ai"
- },
- {
-  "id": 31,
-  "translatedName": "全彩",
   "source": "ai"
  },
  {
@@ -531,7 +521,7 @@
  },
  {
   "id": 119,
-  "translatedName": "马赛克修正",
+  "translatedName": "马赛克",
   "source": "ai"
  },
  {
@@ -542,11 +532,6 @@
  {
   "id": 121,
   "translatedName": "网袜",
-  "source": "ai"
- },
- {
-  "id": 122,
-  "translatedName": "英文",
   "source": "ai"
  },
  {
@@ -736,7 +721,7 @@
  },
  {
   "id": 160,
-  "translatedName": "漫画",
+  "translatedName": "漫画书",
   "source": "ai"
  },
  {
@@ -866,7 +851,7 @@
  },
  {
   "id": 186,
-  "translatedName": "多作品系列",
+  "translatedName": "多卷系列",
   "source": "ai"
  },
  {
@@ -916,7 +901,7 @@
  },
  {
   "id": 196,
-  "translatedName": "长篇剧情",
+  "translatedName": "篇章",
   "source": "ai"
  },
  {
@@ -1136,7 +1121,7 @@
  },
  {
   "id": 250,
-  "translatedName": "全码",
+  "translatedName": "全修正",
   "source": "ai"
  },
  {
@@ -1171,7 +1156,7 @@
  },
  {
   "id": 271,
-  "translatedName": "差分套组",
+  "translatedName": "差分套",
   "source": "ai"
  },
  {
@@ -1365,8 +1350,8 @@
   "source": "ai"
  },
  {
-  "id": 401,
-  "translatedName": "日文",
+  "id": 388,
+  "translatedName": "粗翻",
   "source": "ai"
  },
  {
@@ -1375,23 +1360,18 @@
   "source": "ai"
  },
  {
+  "id": 422,
+  "translatedName": "单行本",
+  "source": "ai"
+ },
+ {
+  "id": 426,
+  "translatedName": "多余广告",
+  "source": "ai"
+ },
+ {
   "id": 437,
   "translatedName": "小栗帽",
-  "source": "ai"
- },
- {
-  "id": 439,
-  "translatedName": "同人志",
-  "source": "ai"
- },
- {
-  "id": 498,
-  "translatedName": "超巨乳",
-  "source": "ai"
- },
- {
-  "id": 505,
-  "translatedName": "校服",
   "source": "ai"
  },
  {
@@ -1400,8 +1380,188 @@
   "source": "ai"
  },
  {
+  "id": 562,
+  "translatedName": "正太控",
+  "source": "ai"
+ },
+ {
   "id": 564,
-  "translatedName": "口罩",
+  "translatedName": "面具",
+  "source": "ai"
+ },
+ {
+  "id": 589,
+  "translatedName": "阴道",
+  "source": "ai"
+ },
+ {
+  "id": 626,
+  "translatedName": "全彩",
+  "source": "ai"
+ },
+ {
+  "id": 627,
+  "translatedName": "中文",
+  "source": "ai"
+ },
+ {
+  "id": 639,
+  "translatedName": "日文",
+  "source": "ai"
+ },
+ {
+  "id": 649,
+  "translatedName": "同人志",
+  "source": "ai"
+ },
+ {
+  "id": 650,
+  "translatedName": "家庭教师",
+  "source": "ai"
+ },
+ {
+  "id": 687,
+  "translatedName": "高个女生",
+  "source": "ai"
+ },
+ {
+  "id": 688,
+  "translatedName": "巨乳萝莉",
+  "source": "ai"
+ },
+ {
+  "id": 689,
+  "translatedName": "骑行短裤",
+  "source": "ai"
+ },
+ {
+  "id": 690,
+  "translatedName": "成长",
+  "source": "ai"
+ },
+ {
+  "id": 698,
+  "translatedName": "画集",
+  "source": "ai"
+ },
+ {
+  "id": 720,
+  "translatedName": "校服",
+  "source": "ai"
+ },
+ {
+  "id": 738,
+  "translatedName": "漫画",
+  "source": "ai"
+ },
+ {
+  "id": 743,
+  "translatedName": "欧美CG",
+  "source": "ai"
+ },
+ {
+  "id": 745,
+  "translatedName": "金属盔甲",
+  "source": "ai"
+ },
+ {
+  "id": 746,
+  "translatedName": "揉蛋",
+  "source": "ai"
+ },
+ {
+  "id": 751,
+  "translatedName": "总集篇",
+  "source": "ai"
+ },
+ {
+  "id": 774,
+  "translatedName": "多人",
+  "source": "ai"
+ },
+ {
+  "id": 775,
+  "translatedName": "英文",
+  "source": "ai"
+ },
+ {
+  "id": 776,
+  "translatedName": "治愈",
+  "source": "ai"
+ },
+ {
+  "id": 777,
+  "translatedName": "大叔",
+  "source": "ai"
+ },
+ {
+  "id": 793,
+  "translatedName": "醉酒",
+  "source": "ai"
+ },
+ {
+  "id": 794,
+  "translatedName": "运动服",
+  "source": "ai"
+ },
+ {
+  "id": 798,
+  "translatedName": "扫描水印",
+  "source": "ai"
+ },
+ {
+  "id": 799,
+  "translatedName": "机翻",
+  "source": "ai"
+ },
+ {
+  "id": 805,
+  "translatedName": "阴道贴",
+  "source": "ai"
+ },
+ {
+  "id": 806,
+  "translatedName": "萝莉婆婆",
+  "source": "ai"
+ },
+ {
+  "id": 842,
+  "translatedName": "和服",
+  "source": "ai"
+ },
+ {
+  "id": 855,
+  "translatedName": "分镜连格",
+  "source": "ai"
+ },
+ {
+  "id": 856,
+  "translatedName": "女性主导",
+  "source": "ai"
+ },
+ {
+  "id": 857,
+  "translatedName": "站立性交",
+  "source": "ai"
+ },
+ {
+  "id": 882,
+  "translatedName": "哭泣",
+  "source": "ai"
+ },
+ {
+  "id": 908,
+  "translatedName": "日漫",
+  "source": "ai"
+ },
+ {
+  "id": 924,
+  "translatedName": "无码",
+  "source": "ai"
+ },
+ {
+  "id": 935,
+  "translatedName": "全码",
   "source": "ai"
  }
 ]

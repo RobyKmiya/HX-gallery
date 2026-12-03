@@ -408,8 +408,33 @@ fn log_file(app: &AppHandle) -> Option<PathBuf> {
     Some(dir.join("d2.log"))
 }
 
+/// 内置浏览器日志。
+///
+/// 1.4.24（管理员点名「画匣使用白屏明显增多，检查原因」+「需要比较全面的
+/// 日志方便你以后搜索资料和修理」）：
+///
+/// 以前这里只往 `d2.log` 写一行 `[秒级时间戳] 内容`——没有级别、没有标签，
+/// 而且**不在统一日志里**，设置页的日志搜索根本搜不到。白屏排查时
+/// 得手动去 cache 目录翻 3.7MB 的文件。
+///
+/// 现在双写：`d2.log` 保留（老习惯/老脚本可能还在读），同时进统一
+/// `app.log`，带 `d2` 标签，能被 `search_app_log` 搜到。
 pub(crate) fn log(app: &AppHandle, message: &str) {
+    // 统一日志（带标签，可搜索）。
+    crate::applog::info("d2", message);
+    // 老文件照写，保持兼容。
     let Some(path) = log_file(app) else { return };
+    /*
+      1.4.24：d2.log 以前没有轮转，实测被看门狗刷到 3.7MB 且全是重复行。
+      现在超过 4MB 就滚成 d2.log.1（只留一份），避免无限涨。
+    */
+    const MAX_BYTES: u64 = 4 * 1024 * 1024;
+    if let Ok(meta) = fs::metadata(&path) {
+        if meta.len() > MAX_BYTES {
+            let rotated = path.with_extension("log.1");
+            let _ = fs::rename(&path, &rotated);
+        }
+    }
     if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(path) {
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1399,8 +1424,17 @@ where
 ///
 /// 不设域名白名单：站点地址千变万化，硬编码只会把用户挡在登录页外面。
 /// 是否可抓取由解析器决定，与能否浏览解耦。
+///
+/// 1.4.24（管理员点名「画匣使用白屏明显增多，检查原因」）：
+///
+/// **必须 async**。以前是同步命令，Tauri 2 把同步命令放主线程跑，而这里
+/// 会调 `browser::is_alive()` → `eval_json()` → `recv_timeout` 阻塞等
+/// webview 的脚本回调；那个回调本身又要回主线程执行——**主线程等主线程**，
+/// 直接死锁。实测主线程卡死 12 分钟、界面全白，看门狗刷了 3.7MB 日志。
+///
+/// 改成 async 后命令跑在 tokio 工作线程，阻塞等待不再占主线程。
 #[tauri::command]
-pub fn d2_open(
+pub async fn d2_open(
     app: AppHandle,
     url: String,
     adblock: Option<bool>,
@@ -1596,8 +1630,11 @@ pub fn browser_active_url(label: String) -> Result<String, String> {
 }
 
 /// 1.3.1：在新的独立窗口打开网址（书签右键「在新窗口中打开」）。
+///
+/// 1.4.24：改 async——理由同 `d2_open`（同步命令跑主线程，内部会阻塞等
+/// webview 回调，主线程等主线程 = 死锁 = 白屏）。
 #[tauri::command]
-pub fn d2_open_window(app: AppHandle, url: String) -> Result<(), String> {
+pub async fn d2_open_window(app: AppHandle, url: String) -> Result<(), String> {
     crate::browser::open_standalone_window(&app, &url)
 }
 
@@ -1645,8 +1682,11 @@ fn open_browser_window_embedded(
 }
 
 /// 读当前浏览窗口的地址（供「抓取当前页」一键使用，免去重新粘贴）。
+///
+/// 1.4.24：改 async——`resolve_label()` 内部会做存活探针（阻塞等 webview
+/// 回调），同步命令跑在主线程会死锁（详见 `d2_open` 的注释）。
 #[tauri::command]
-pub fn d2_current_url() -> Result<String, String> {
+pub async fn d2_current_url() -> Result<String, String> {
     let Some(label) = resolve_label() else {
         return Ok(String::new());
     };
@@ -1658,7 +1698,7 @@ pub fn d2_current_url() -> Result<String, String> {
 
 /// 后退。
 #[tauri::command]
-pub fn d2_back() -> Result<(), String> {
+pub async fn d2_back() -> Result<(), String> {
     let Some(label) = resolve_label() else {
         return Err("浏览窗口还没打开".to_string());
     };
@@ -1667,7 +1707,7 @@ pub fn d2_back() -> Result<(), String> {
 
 /// 前进。
 #[tauri::command]
-pub fn d2_forward() -> Result<(), String> {
+pub async fn d2_forward() -> Result<(), String> {
     let Some(label) = resolve_label() else {
         return Err("浏览窗口还没打开".to_string());
     };
@@ -1676,7 +1716,7 @@ pub fn d2_forward() -> Result<(), String> {
 
 /// 刷新。
 #[tauri::command]
-pub fn d2_reload() -> Result<(), String> {
+pub async fn d2_reload() -> Result<(), String> {
     let Some(label) = resolve_label() else {
         return Err("浏览窗口还没打开".to_string());
     };

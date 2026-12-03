@@ -390,6 +390,17 @@ fn diag(app: &AppHandle, message: &str) {
 }
 
 /// 主线程心跳看门狗（进程内只起一次）。
+///
+/// 1.4.24（管理员点名「画匣使用白屏明显增多，检查原因」）：
+///
+/// 以前主线程一卡，这里每 1.6 秒写一条**一模一样的** WARN（含完整面包屑），
+/// 实测 12 分钟卡死写出 3.7MB 日志——把真正有用的信息全淹了，
+/// 事后想搜「卡之前发生了什么」反而搜不到。
+///
+/// 现在按「卡死轮次」节流：
+/// - 第 1 次卡死立刻记（带完整面包屑，这是最有价值的一条）；
+/// - 之后每 30 秒才记一条，且只记「已卡多久」，不再重复面包屑；
+/// - 主线程恢复时记一条「已恢复」，把卡死区间闭合。
 pub fn start_watchdog(app: &AppHandle) {
     if WATCHDOG_ON.swap(true, Ordering::SeqCst) {
         return;
@@ -397,6 +408,10 @@ pub fn start_watchdog(app: &AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
         let base = std::time::Instant::now();
+        /// 卡死期间两条日志的最小间隔（毫秒）。
+        const STALL_LOG_INTERVAL_MS: u128 = 30_000;
+        let mut stalled_since: Option<u128> = None;
+        let mut last_stall_log: u128 = 0;
         loop {
             let before = MAIN_BEAT.load(Ordering::Relaxed);
             let _ = app.run_on_main_thread(move || {
@@ -404,14 +419,38 @@ pub fn start_watchdog(app: &AppHandle) {
             });
             std::thread::sleep(Duration::from_millis(1_600));
             let after = MAIN_BEAT.load(Ordering::Relaxed);
+            let now = base.elapsed().as_millis();
             if after == before {
+                match stalled_since {
+                    None => {
+                        // 第一次发现卡死：完整记一条（面包屑最有价值）。
+                        stalled_since = Some(now);
+                        last_stall_log = now;
+                        diag(
+                            &app,
+                            &format!("⚠ 主线程已 {now}ms 没响应；最后面包屑：{}", crumbs()),
+                        );
+                    }
+                    Some(since) => {
+                        // 还在卡：每 30 秒才记一条，只报「已卡多久」。
+                        if now.saturating_sub(last_stall_log) >= STALL_LOG_INTERVAL_MS {
+                            last_stall_log = now;
+                            diag(
+                                &app,
+                                &format!(
+                                    "⚠ 主线程仍未响应：已卡 {}s（自 {}s 起）",
+                                    now / 1000,
+                                    since / 1000
+                                ),
+                            );
+                        }
+                    }
+                }
+            } else if let Some(since) = stalled_since.take() {
+                // 恢复了：闭合卡死区间，方便算总时长。
                 diag(
                     &app,
-                    &format!(
-                        "⚠ 主线程已 {}ms 没响应；最后面包屑：{}",
-                        base.elapsed().as_millis(),
-                        crumbs()
-                    ),
+                    &format!("✓ 主线程已恢复：本次卡死约 {}s", now.saturating_sub(since) / 1000),
                 );
             }
         }
