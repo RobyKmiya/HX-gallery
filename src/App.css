@@ -13216,3 +13216,9 @@ body.is-marquee-dragging {
   display: flex;
   gap: 8px;
 }
+
+/* 1.4.26：断链失败提示可能是多行（错误 + 已保留张数），按原样换行 */
+.net-dl-error {
+  white-space: pre-line;
+  line-height: 1.5;
+}

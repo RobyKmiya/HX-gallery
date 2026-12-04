@@ -331,6 +331,10 @@ pub(crate) fn curl_base() -> std::process::Command {
         .arg("--retry-delay")
         .arg("1")
         .arg("--retry-all-errors")
+        // 1.4.26：Windows schannel 默认做证书吊销检查，图床（wcneiel*.hat.network）
+        // 或代理链上取不到 CRL 时直接抛 35（SSL connect error），
+        // 表现就是「下到 89% 突然失败」。GitHub API 早就要这个参数，这里统一加上。
+        .arg("--ssl-no-revoke")
         .arg("--connect-timeout")
         .arg("30")
         .arg("--max-time")
@@ -496,24 +500,102 @@ fn fetch_html_smart(app: &AppHandle, url: &str) -> Result<String, String> {
 }
 
 /// 抓一个二进制文件到磁盘（带自动重试：图床抖一下就整本失败太亏了）。
+/// 1.4.26 断链续下：按作品 URL 生成**跨进程稳定**的续传目录。
+///
+/// 原来临时目录用 `pid + 时间戳`，重试必然新目录、只能从头下——89% 断一次
+/// 就白下 40 张。这里用 FNV-1a 把 URL 映射成固定 key，重试/重启都落同一个
+/// 目录，已下好的图片直接复用。
+fn resume_key(url: &str) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in url.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x1000_0000_01b3);
+    }
+    hash
+}
+
+fn resume_dir(key_src: &str) -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("xk-netdl-{:016x}", resume_key(key_src)))
+}
+
+/// 目录里这个序号已下好的图片（扩展名可能不同，按前缀找 + 校验文件头）。
+fn existing_page(dir: &std::path::Path, index: usize) -> Option<std::path::PathBuf> {
+    let prefix = format!("{index:04}.");
+    let entries = std::fs::read_dir(dir).ok()?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = path.file_name().and_then(|v| v.to_str()).unwrap_or("");
+        if name.starts_with(&prefix) && looks_like_image(&path) {
+            return Some(path);
+        }
+    }
+    None
+}
+
 fn fetch_file(app: &AppHandle, url: &str, referer: &str, dest: &Path) -> Result<(), String> {
     let mut last = String::new();
-    for attempt in 0..3u32 {
+    // 1.4.26 断链重连：3 次 → 5 次，退避 0.5/1/2/4s（上限 4s）。
+    // 图床 SSL 抖动（curl 35）基本能在第 2~3 次自愈；避免一张图毁掉整本。
+    for attempt in 0..5u32 {
         if attempt > 0 {
-            // 取消/暂停就不必再试了。
             wait_check()?;
-            std::thread::sleep(std::time::Duration::from_millis(900 * u64::from(attempt)));
+            let backoff = 500u64.saturating_mul(1 << (attempt - 1).min(3));
+            std::thread::sleep(std::time::Duration::from_millis(backoff.min(4000)));
+            // 上次可能留下半截文件，先删掉再重下，避免把残缺图当成功。
+            let _ = std::fs::remove_file(dest);
         }
-        match fetch_file_once(app, url, referer, dest) {
+        match fetch_file_once(app, url, referer, dest, attempt) {
             Ok(()) => return Ok(()),
             Err(error) if error == "已取消" => return Err(error),
-            Err(error) => last = error,
+            Err(error) => {
+                // SSL / 连接类错误换个握手姿势再试：部分代理对 HTTP/2 或 TLS1.3 不稳。
+                if attempt >= 2 {
+                    let _ = relaxed_retry(app, url, referer, dest);
+                }
+                last = error;
+            }
         }
     }
     Err(last)
 }
 
-fn fetch_file_once(app: &AppHandle, url: &str, referer: &str, dest: &Path) -> Result<(), String> {
+/// 重试兜底：强制 HTTP/1.1 + TLS1.2 再抓一次（同一个 dest）。
+fn relaxed_retry(app: &AppHandle, url: &str, referer: &str, dest: &Path) -> Result<(), String> {
+    let _ = std::fs::remove_file(dest);
+    wait_check()?;
+    let mut command = curl_base();
+    command
+        .arg("--fail")
+        .arg("--http1.1")
+        .arg("--tlsv1.2")
+        .arg("--max-time")
+        .arg("90");
+    let cookie = cookie_for(app, url);
+    if !cookie.is_empty() {
+        command.arg("-H").arg(format!("Cookie: {cookie}"));
+    }
+    if !referer.is_empty() {
+        command.arg("-e").arg(referer);
+    }
+    if let Some(proxy) = proxy_arg() {
+        command.arg("--proxy").arg(proxy);
+    }
+    command.arg("-o").arg(dest).arg(url);
+    let status = command.status().map_err(|e| format!("调用 curl 失败：{e}"))?;
+    if !status.success() || !looks_like_image(dest) {
+        let _ = std::fs::remove_file(dest);
+        return Err("relaxed retry failed".to_string());
+    }
+    Ok(())
+}
+
+fn fetch_file_once(
+    app: &AppHandle,
+    url: &str,
+    referer: &str,
+    dest: &Path,
+    _attempt: u32,
+) -> Result<(), String> {
     wait_check()?;
     let mut command = curl_base();
     command
@@ -1450,19 +1532,27 @@ fn run_download(app: &AppHandle, url: &str) -> Result<String, String> {
         s.stage = format!("并发 {CONCURRENCY} 路下载 {count} 张…");
     });
 
-    let temp = std::env::temp_dir().join(format!(
-        "xk-netdl-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis())
-            .unwrap_or(0)
-    ));
+    // 1.4.26：续传目录。key 必须含标题与首图——18comic 接口路径所有本子
+    // 共用同一个 referer 域名，只用 url 会让不同本子的 0001 混在一起。
+    let resume_src = format!(
+        "{}|{}|{}|{}",
+        url,
+        title,
+        urls.len(),
+        urls.first().cloned().unwrap_or_default()
+    );
+    let temp = resume_dir(&resume_src);
     std::fs::create_dir_all(&temp).map_err(|e| format!("建临时目录失败：{e}"))?;
+    let resumed: usize = (0..count).filter(|index| existing_page(&temp, *index).is_some()).count();
+    if resumed > 0 {
+        applog::info("netdl", format!("断链续下：已有 {resumed}/{count} 张，跳过重下"));
+        set_status(|s| s.stage = format!("续下：已有 {resumed}/{count} 张，继续剩余…"));
+    }
 
     let cursor = AtomicUsize::new(0);
-    let done = AtomicUsize::new(0);
-    let files: Mutex<Vec<Option<PathBuf>>> = Mutex::new(vec![None; count]);
+    let done = AtomicUsize::new(resumed);
+    let seeded: Vec<Option<PathBuf>> = (0..count).map(|index| existing_page(&temp, index)).collect();
+    let files: Mutex<Vec<Option<PathBuf>>> = Mutex::new(seeded);
     let first_error: Mutex<Option<String>> = Mutex::new(None);
 
     let worker_task = current_task();
@@ -1486,6 +1576,11 @@ fn run_download(app: &AppHandle, url: &str) -> Result<String, String> {
                     return;
                 }
                 let entry = &links[index];
+                // 续传：这个序号已在初始化时计入 done/seeded，这里只需跳过，
+                // 不能再 fetch_add（否则进度会超过总张数）。
+                if files.lock().map(|guard| guard[index].is_some()).unwrap_or(false) {
+                    continue;
+                }
                 let result = (|| -> Result<PathBuf, String> {
                     // 全局闸门：多本并行时总并发不超 GLOBAL_CONCURRENCY。
                     let _gate = if let Some(task) = current_task() {
@@ -1529,14 +1624,17 @@ fn run_download(app: &AppHandle, url: &str) -> Result<String, String> {
     });
 
     if task_is_canceled() {
-        let _ = std::fs::remove_dir_all(&temp);
-        set_status(|s| s.stage = "已取消".to_string());
+        // 保留目录：取消/断链后重试能接着下，不用从头再来。
+        set_status(|s| s.stage = "已取消（已下内容保留，可重试续下）".to_string());
         return Ok(String::new());
     }
     if let Ok(guard) = first_error.lock() {
         if let Some(error) = guard.as_ref() {
-            let _ = std::fs::remove_dir_all(&temp);
-            return Err(error.clone());
+            // 同样保留目录；错误文案里提示可续下。
+            return Err(format!(
+                "{error}\n已保留 {} 张，点「重试」会从断点续下",
+                done.load(std::sync::atomic::Ordering::SeqCst)
+            ));
         }
     }
 
