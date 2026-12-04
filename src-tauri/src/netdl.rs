@@ -1538,8 +1538,8 @@ fn run_download(app: &AppHandle, url: &str) -> Result<String, String> {
         "{}|{}|{}|{}",
         url,
         title,
-        urls.len(),
-        urls.first().cloned().unwrap_or_default()
+        links.len(),
+        links.first().cloned().unwrap_or_default()
     );
     let temp = resume_dir(&resume_src);
     std::fs::create_dir_all(&temp).map_err(|e| format!("建临时目录失败：{e}"))?;
@@ -2140,19 +2140,26 @@ pub(crate) fn download_and_package(
         s.pack_done = 0;
         s.pack_total = 0;
     });
-    let temp = std::env::temp_dir().join(format!(
-        "xk-netdl-nh-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis())
-            .unwrap_or(0)
-    ));
+    // 1.4.26：同样按「来源+标题+张数+首图」稳定目录，重试可续下。
+    let resume_src = format!(
+        "{}|{}|{}|{}",
+        referer,
+        title,
+        urls.len(),
+        urls.first().cloned().unwrap_or_default()
+    );
+    let temp = resume_dir(&resume_src);
     std::fs::create_dir_all(&temp).map_err(|e| format!("建临时目录失败：{e}"))?;
+    let resumed: usize = (0..count).filter(|index| existing_page(&temp, *index).is_some()).count();
+    if resumed > 0 {
+        applog::info("netdl", format!("断链续下：已有 {resumed}/{count} 张，跳过重下"));
+        set_status(|s| s.stage = format!("续下：已有 {resumed}/{count} 张，继续剩余…"));
+    }
 
     let cursor = AtomicUsize::new(0);
-    let done = AtomicUsize::new(0);
-    let files: Mutex<Vec<Option<PathBuf>>> = Mutex::new(vec![None; count]);
+    let done = AtomicUsize::new(resumed);
+    let seeded: Vec<Option<PathBuf>> = (0..count).map(|index| existing_page(&temp, index)).collect();
+    let files: Mutex<Vec<Option<PathBuf>>> = Mutex::new(seeded);
     let first_error: Mutex<Option<String>> = Mutex::new(None);
 
     let worker_task = current_task();
@@ -2183,6 +2190,10 @@ pub(crate) fn download_and_package(
                 };
                 if let Err(_) = wait_check() {
                     return;
+                }
+                // 续传：初始化已计入 done/seeded，这里只跳过，避免重复计数。
+                if files.lock().map(|guard| guard[index].is_some()).unwrap_or(false) {
+                    continue;
                 }
                 let image = &urls[index];
                 let dest = temp.join(format!("{index:04}.{}", extension_of(image)));
@@ -2236,14 +2247,16 @@ pub(crate) fn download_and_package(
     });
 
     if task_is_canceled() {
-        let _ = std::fs::remove_dir_all(&temp);
-        set_status(|s| s.stage = "已取消".to_string());
+        // 保留已下内容：重试从断点续下。
+        set_status(|s| s.stage = "已取消（已下内容保留，可重试续下）".to_string());
         return Ok(String::new());
     }
     if let Ok(guard) = first_error.lock() {
         if let Some(error) = guard.as_ref() {
-            let _ = std::fs::remove_dir_all(&temp);
-            return Err(error.clone());
+            return Err(format!(
+                "{error}\n已保留 {} 张，点「重试」会从断点续下",
+                done.load(Ordering::SeqCst)
+            ));
         }
     }
 
