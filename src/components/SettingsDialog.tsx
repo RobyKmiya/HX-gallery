@@ -217,6 +217,15 @@ export default function SettingsDialog({
    *
    * 匹配「标签 + keywords」，大小写不敏感。空查询返回全部分组。
    */
+  /** 当前页签所属的大类（左侧只列大类，页内再分段切换）。 */
+  const activeGroup = useMemo(
+    () =>
+      SETTINGS_GROUPS.find((group) =>
+        group.tabs.some((entry) => entry.key === tab),
+      ) ?? SETTINGS_GROUPS[0],
+    [tab],
+  );
+
   const filteredGroups = useMemo(() => {
     const keyword = settingsQuery.trim().toLowerCase();
     if (!keyword) return SETTINGS_GROUPS;
@@ -597,25 +606,60 @@ export default function SettingsDialog({
             {filteredGroups.length === 0 ? (
               <p className="settings-nav-empty">没有匹配的设置项</p>
             ) : (
-              filteredGroups.map((group) => (
-                <div className="settings-nav-group" key={group.title}>
-                  <span className="settings-nav-group-title">{group.title}</span>
-                  {group.tabs.map((entry) => (
+              filteredGroups.map((group) => {
+                const isOpen =
+                  settingsQuery.length > 0 || group.title === activeGroup.title;
+                return (
+                  <div className="settings-nav-group" key={group.title}>
                     <button
-                      key={entry.key}
                       type="button"
-                      className={`settings-nav-item${tab === entry.key ? " is-active" : ""}`}
-                      onClick={() => setTab(entry.key)}
+                      className={`settings-nav-group-title is-button${
+                        group.title === activeGroup.title ? " is-active" : ""
+                      }`}
+                      onClick={() => setTab(group.tabs[0].key)}
+                      title={`进入「${group.title}」`}
                     >
-                      {entry.label}
+                      {group.title}
+                      <span className="settings-nav-group-count">
+                        {group.tabs.length}
+                      </span>
                     </button>
-                  ))}
-                </div>
-              ))
+                    {isOpen &&
+                      group.tabs.map((entry) => (
+                        <button
+                          key={entry.key}
+                          type="button"
+                          className={`settings-nav-item${tab === entry.key ? " is-active" : ""}`}
+                          onClick={() => setTab(entry.key)}
+                        >
+                          {entry.label}
+                        </button>
+                      ))}
+                  </div>
+                );
+              })
             )}
           </nav>
 
           <div className="settings-content">
+            {/* 大类内分段：同一类的几页并排一行，避免左侧列表过长 */}
+            {activeGroup.tabs.length > 1 && settingsQuery.length === 0 && (
+              <div className="settings-segments" role="tablist">
+                <span className="settings-segments-title">{activeGroup.title}</span>
+                {activeGroup.tabs.map((entry) => (
+                  <button
+                    key={entry.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={tab === entry.key}
+                    className={`settings-segment${tab === entry.key ? " is-active" : ""}`}
+                    onClick={() => setTab(entry.key)}
+                  >
+                    {entry.label}
+                  </button>
+                ))}
+              </div>
+            )}
             {tab === "general" && (
               <>
                 <h3>视图</h3>

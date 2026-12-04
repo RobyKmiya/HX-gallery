@@ -13,7 +13,7 @@ use rusqlite::{Connection, OpenFlags};
 use serde::Serialize;
 use tauri::AppHandle;
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub struct VideoItem {
     pub id: i64,
     pub path: String,
@@ -34,7 +34,7 @@ pub struct VideoItem {
     pub added_at: i64,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub struct VideoPage {
     pub total: i64,
     pub items: Vec<VideoItem>,
@@ -64,7 +64,7 @@ pub struct VideoQuery {
 }
 
 /// 1.3.5 M7-B2：影匣收藏夹一条（按 group_name 分组，kind 区分系统/自定义）。
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct MergedCollection {
     pub id: i64,
@@ -82,13 +82,61 @@ pub struct MergedCollection {
     pub path: String,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct VideoCollections {
     pub root: String,
     /// 影匣库不可用时的原因；此时 items 为空，但画匣侧照常展示。
     pub error: String,
     pub items: Vec<MergedCollection>,
+}
+
+// ── 只读结果短缓存（1.4.25）──────────────────────────────
+//
+// 实测：影匣统计（三次 COUNT）在本机 340–400ms（日志 [12-03 01:37] 有记录），
+// 根因是外接盘打开 + 全表 COUNT 的 I/O。影匣库在画匣侧是**只读**的（所有写
+// 操作都在影匣应用里），所以短缓存完全安全：列表项永远现查（保证刷新即时），
+// 只把「统计三个数」按筛选条件缓存 8 秒，连续切视图/开关概览不再重复付 I/O。
+
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+static STATS_MEMO: Mutex<Option<(Instant, String, (i64, i64, i64))>> = Mutex::new(None);
+static COLLECTIONS_MEMO: Mutex<Option<(Instant, VideoCollections)>> = Mutex::new(None);
+
+const STATS_TTL: Duration = Duration::from_secs(8);
+const COLLECTIONS_TTL: Duration = Duration::from_secs(20);
+
+fn memo_stats_get(key: &str) -> Option<(i64, i64, i64)> {
+    let guard = STATS_MEMO.lock().ok()?;
+    let (at, cached_key, value) = guard.as_ref()?;
+    if cached_key == key && at.elapsed() < STATS_TTL {
+        Some(*value)
+    } else {
+        None
+    }
+}
+
+fn memo_stats_put(key: String, value: (i64, i64, i64)) {
+    if let Ok(mut guard) = STATS_MEMO.lock() {
+        *guard = Some((Instant::now(), key, value));
+    }
+}
+
+fn memo_collections_get() -> Option<VideoCollections> {
+    let guard = COLLECTIONS_MEMO.lock().ok()?;
+    let (at, value) = guard.as_ref()?;
+    if at.elapsed() < COLLECTIONS_TTL {
+        Some(value.clone())
+    } else {
+        None
+    }
+}
+
+fn memo_collections_put(value: &VideoCollections) {
+    if let Ok(mut guard) = COLLECTIONS_MEMO.lock() {
+        *guard = Some((Instant::now(), value.clone()));
+    }
 }
 
 /// 只读列出影匣收藏夹（含分组与条目数）。掉盘/库缺失只返回 error，不 panic。
@@ -100,7 +148,10 @@ pub struct VideoCollections {
 /// 主线程只等结果，界面照常响应。
 #[tauri::command]
 pub async fn video_collections() -> VideoCollections {
-    tauri::async_runtime::spawn_blocking(|| {
+    if let Some(hit) = memo_collections_get() {
+        return hit;
+    }
+    let value = tauri::async_runtime::spawn_blocking(|| {
         crate::applog::timed("video_collections", video_collections_blocking)
     })
     .await
@@ -108,7 +159,12 @@ pub async fn video_collections() -> VideoCollections {
         root: String::new(),
         error: format!("影匣收藏夹查询异常结束：{error}"),
         items: Vec::new(),
-    })
+    });
+    // 出错结果不缓存（掉盘恢复后要能立刻重试）
+    if value.error.is_empty() {
+        memo_collections_put(&value);
+    }
+    value
 }
 
 /// 同步版本：`collections_overview` 已经在阻塞线程里了，直接调它，
@@ -456,8 +512,12 @@ fn video_library_page_blocking(app: AppHandle, query: VideoQuery) -> Result<Vide
         _ => "v.added_at DESC, v.id DESC",
     };
 
+    let stats_key = format!("{where_sql}|{params:?}");
     let stats_started = std::time::Instant::now();
-    let total: i64 = conn
+    let (total, tagged, with_thumb) = if let Some(hit) = memo_stats_get(&stats_key) {
+        hit
+    } else {
+        let total: i64 = conn
         .query_row(
             &format!("SELECT COUNT(*) FROM videos v{where_sql}"),
             rusqlite::params_from_iter(params.iter()),
@@ -478,6 +538,10 @@ fn video_library_page_blocking(app: AppHandle, query: VideoQuery) -> Result<Vide
             |row| row.get(0),
         )
         .unwrap_or(0);
+        let value = (total, tagged, with_thumb);
+        memo_stats_put(stats_key, value);
+        value
+    };
     let stats_ms = stats_started.elapsed().as_millis();
     if stats_ms >= 200 {
         crate::applog::warn("video_library_page", format!("统计耗时 {stats_ms}ms"));
