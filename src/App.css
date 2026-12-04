@@ -13222,3 +13222,59 @@ body.is-marquee-dragging {
   white-space: pre-line;
   line-height: 1.5;
 }
+
+/* 1.4.28 影匣详情编辑：评分 / 收藏 / 收藏夹 / 回收站 */
+.video-rating { display: inline-flex; align-items: center; gap: 1px; }
+.video-star {
+  background: none; border: none; padding: 0 1px; cursor: pointer;
+  color: var(--faint); display: inline-flex; align-items: center;
+}
+.video-star.is-on { color: var(--accent); }
+.video-star:disabled { cursor: default; opacity: .6; }
+.video-rating-value { margin-left: 6px; font-size: 11px; color: var(--muted); }
+.video-fav-toggle {
+  border: 1px solid var(--border); border-radius: 999px;
+  background: none; color: var(--muted); font-size: 11px;
+  padding: 1px 9px; cursor: pointer;
+}
+.video-fav-toggle.is-on {
+  color: var(--accent); border-color: rgba(232, 163, 92, .42);
+  background: rgba(232, 163, 92, .12);
+}
+.video-collections { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.btn.is-danger { color: var(--danger, #e07263); }
+
+.video-collection-picker {
+  position: absolute; right: 18px; bottom: 18px; z-index: 6;
+  width: min(340px, 78vw); max-height: 60%;
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 12px 14px; border-radius: 12px;
+  border: 1px solid var(--border); background: var(--panel-raised, var(--panel));
+  box-shadow: 0 18px 48px rgba(0, 0, 0, .5);
+}
+.video-collection-picker > header {
+  display: flex; align-items: center; justify-content: space-between;
+}
+.video-collection-list { overflow: auto; display: flex; flex-direction: column; gap: 4px; }
+.video-collection-row {
+  display: flex; align-items: center; gap: 8px;
+  font-size: 12px; padding: 4px 2px; cursor: pointer;
+}
+.video-collection-picker > footer { display: flex; justify-content: flex-end; gap: 8px; }
+
+/* 1.4.28 视频卡拖拽落点：影匣收藏夹 chip */
+.vl-drop-chips {
+  display: flex; flex-wrap: wrap; gap: 6px;
+  padding: 8px 18px 2px;
+}
+.vl-drop-chip {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 2px 9px; border-radius: 999px; font-size: 11px;
+  border: 1px dashed var(--border); color: var(--muted);
+  transition: border-color .12s ease, color .12s ease, background .12s ease;
+}
+.vl-drop-chip em { font-style: normal; color: var(--faint); font-size: 10px; }
+.vl-drop-chip.is-drop-hover {
+  border-color: var(--accent); color: var(--accent);
+  background: rgba(232, 163, 92, .14);
+}

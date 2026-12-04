@@ -143,7 +143,7 @@ export default function VideoTrashPanel({
         */}
         <p className="video-trash-note">
           <AlertIcon width={12} height={12} />
-          恢复与彻底删除由影匣负责（画匣只读影匣库，绝不代写）。这里可以播放、
+          回收站是影匣库的 trashed 标记（软删）。画匣现在可以直接还原；彻底删除仍由影匣负责。这里可以播放、
           定位原文件、复制路径。
         </p>
 
@@ -188,6 +188,22 @@ export default function VideoTrashPanel({
                   </span>
                 </div>
                 <div className="video-trash-buttons">
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-compact"
+                    onClick={() => {
+                      void api
+                        .videoSetTrashed([item.id], false)
+                        .then(() => {
+                          onNotify?.("已还原到影匣", "success");
+                          void load();
+                        })
+                        .catch((e) => setError(String(e)));
+                    }}
+                    title="从回收站还原（影匣里也会同时恢复）"
+                  >
+                    还原
+                  </button>
                   <button
                     type="button"
                     className="btn btn-ghost btn-compact"

@@ -19,6 +19,7 @@
  * 不用原生 controls：原生那套在深色主题里是白底，和画匣风格不搭，
  * 而且没法加「下一集」「截图」这些按钮。
  */
+import { api } from "../api";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3];
@@ -39,8 +40,14 @@ export default function VideoPlayerControls({
   onNext,
   onPrev,
   onNotify,
+  videoId,
+  onCoverChanged,
 }: {
   videoRef: React.RefObject<HTMLVideoElement | null>;
+  /** 1.4.28：视频 id —— 有它才显示「设为封面」。 */
+  videoId?: number;
+  /** 封面写好后通知外层（列表刷新用）。 */
+  onCoverChanged?: () => void;
   /** 队列里还有下一个时传，显示「下一集」。 */
   onNext?: () => void;
   /** 1.4.21：队列里还有上一个时传，显示「上一集」。 */
@@ -55,6 +62,19 @@ export default function VideoPlayerControls({
   const [speed, setSpeed] = useState(1);
   const [hoverAt, setHoverAt] = useState<number | null>(null);
   const barRef = useRef<HTMLDivElement | null>(null);
+  /** 1.4.28：把当前帧设为视频卡面。 */
+  const captureCover = useCallback(async () => {
+    const video = videoRef.current;
+    if (!videoId || !video) return;
+    const seconds = Number.isFinite(video.currentTime) ? video.currentTime : 0;
+    try {
+      await api.videoCaptureCover(videoId, seconds);
+      onNotify?.("已用当前帧更新卡面", "success");
+      onCoverChanged?.();
+    } catch (error) {
+      onNotify?.(`设置封面失败：${String(error)}`, "error");
+    }
+  }, [onCoverChanged, onNotify, videoId, videoRef]);
 
   // 同步播放器状态（video 元素是唯一真源，这里只做镜像）。
   useEffect(() => {
@@ -337,6 +357,16 @@ export default function VideoPlayerControls({
         <button type="button" className="vp-btn" onClick={snapshot} title="截图当前帧到剪贴板">
           ⛶
         </button>
+        {videoId ? (
+          <button
+            type="button"
+            className="vp-btn"
+            onClick={() => void captureCover()}
+            title="用当前帧作为视频卡面（画匣封面缓存，不改源视频）"
+          >
+            ▣
+          </button>
+        ) : null}
         <button type="button" className="vp-btn" onClick={() => void togglePip()} title="画中画">
           ⧉
         </button>

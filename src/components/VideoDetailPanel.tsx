@@ -56,6 +56,8 @@ export interface VideoDetailData {  id: number;
   sourceAuthor: string;
   sourceSite: string;
   collections: string[];
+  /** 1.4.28：所属合集 id，编辑收藏夹用。 */
+  collectionIds: number[];
   playable: boolean;
 }
 
@@ -120,6 +122,7 @@ export default function VideoDetailPanel({
   queuePosition = null,
   onQueueNext,
   onQueuePrev,
+  onChanged,
 }: {
   id: number;
   onClose: () => void;
@@ -137,6 +140,8 @@ export default function VideoDetailPanel({
   onQueueNext?: () => void;
   /** 1.4.21：切到队列里的上一个（队列开头时为 undefined）。 */
   onQueuePrev?: () => void;
+  /** 1.4.28：评分/收藏夹/回收站改动后通知列表刷新。 */
+  onChanged?: () => void;
 }) {
   const [detail, setDetail] = useState<VideoDetailData | null>(null);
   const [error, setError] = useState("");
@@ -157,6 +162,99 @@ export default function VideoDetailPanel({
   } | null>(null);
   const wheelAccRef = useRef(new WheelAccumulator());
   const wheelResetRef = useRef(0);
+
+  /* ===== 1.4.28：详情内编辑（评分 / 收藏 / 收藏夹 / 回收站）===== */
+  const [busy, setBusy] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [allCollections, setAllCollections] = useState<
+    { id: number; name: string; group: string }[]
+  >([]);
+  /** 正在编辑的收藏夹（打开选择器时用 detail.collectionIds 初始化）。 */
+  const [picked, setPicked] = useState<number[]>([]);
+
+  const applyLocal = (patch: Partial<VideoDetailData>) => {
+    setDetail((prev) => (prev ? { ...prev, ...patch } : prev));
+    // 详情缓存也要同步，否则 30 秒内重开还是旧值。
+    const cached = DETAIL_CACHE.get(id);
+    if (cached) {
+      DETAIL_CACHE.set(id, { at: Date.now(), data: { ...cached.data, ...patch } });
+    }
+  };
+
+  const changeRating = async (rating: number) => {
+    if (!detail || busy) return;
+    setBusy(true);
+    try {
+      await api.videoSetRating(id, rating);
+      applyLocal({ rating });
+      onChanged?.();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const toggleFavorite = async () => {
+    if (!detail || busy) return;
+    setBusy(true);
+    try {
+      await api.videoSetFavorite(id, !detail.favorite);
+      applyLocal({ favorite: !detail.favorite });
+      onChanged?.();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openCollectionPicker = async () => {
+    setPicked(detail?.collectionIds ?? []);
+    setPickerOpen(true);
+    if (!allCollections.length) {
+      try {
+        const data = await api.videoCollections();
+        setAllCollections(data.items);
+      } catch (e) {
+        setError(String(e));
+      }
+    }
+  };
+
+  const saveCollections = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await api.videoSetCollections(id, picked);
+      const names = allCollections
+        .filter((entry) => picked.includes(entry.id))
+        .map((entry) => entry.name);
+      applyLocal({ collectionIds: picked, collections: names });
+      setPickerOpen(false);
+      onChanged?.();
+      onNotify?.("收藏夹已更新", "success");
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const moveToTrash = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await api.videoSetTrashed([id], true);
+      onNotify?.("已移入影匣回收站", "success");
+      onChanged?.();
+      onClose();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   useEffect(() => {
     notifyModalOpen();
@@ -492,6 +590,15 @@ export default function VideoDetailPanel({
                   <RevealIcon width={13} height={13} />
                   定位
                 </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-compact is-danger"
+                  onClick={() => void moveToTrash()}
+                  disabled={busy}
+                  title="移入影匣回收站（软删，可在回收站还原）"
+                >
+                  移入回收站
+                </button>
               </>
             ) : null}
             <button type="button" className="icon-button" onClick={closeNow} aria-label="关闭">
@@ -538,6 +645,8 @@ export default function VideoDetailPanel({
                 />
                 <VideoPlayerControls
                   videoRef={videoRef}
+                  videoId={detail.id}
+                  onCoverChanged={onChanged}
                   onNext={onQueueNext}
                   onPrev={onQueuePrev}
                   onNotify={onNotify}
@@ -606,8 +715,24 @@ export default function VideoDetailPanel({
               </div>
               <div>
                 <dt>评分</dt>
-                <dd>
-                  <StarIcon width={11} height={11} /> {detail.rating}
+                <dd className="video-rating">
+                  {[1, 2, 3, 4, 5].map((star) => {
+                    const active = detail.rating >= star * 2;
+                    return (
+                      <button
+                        key={star}
+                        type="button"
+                        className={`video-star${active ? " is-on" : ""}`}
+                        disabled={busy}
+                        aria-label={`评 ${star * 2} 分`}
+                        title={`评 ${star * 2} 分`}
+                        onClick={() => void changeRating(detail.rating === star * 2 ? 0 : star * 2)}
+                      >
+                        <StarIcon width={12} height={12} />
+                      </button>
+                    );
+                  })}
+                  <span className="video-rating-value">{detail.rating}</span>
                 </dd>
               </div>
               <div>
@@ -634,7 +759,16 @@ export default function VideoDetailPanel({
               </div>
               <div>
                 <dt>收藏</dt>
-                <dd>{detail.favorite ? "已收藏" : "未收藏"}</dd>
+                <dd>
+                  <button
+                    type="button"
+                    className={`video-fav-toggle${detail.favorite ? " is-on" : ""}`}
+                    disabled={busy}
+                    onClick={() => void toggleFavorite()}
+                  >
+                    {detail.favorite ? "★ 已收藏" : "☆ 收藏"}
+                  </button>
+                </dd>
               </div>
               {detail.sourceSite ? (
                 <div>
@@ -648,12 +782,28 @@ export default function VideoDetailPanel({
                   <dd>{detail.sourceAuthor}</dd>
                 </div>
               ) : null}
-              {detail.collections.length > 0 ? (
-                <div className="is-wide">
-                  <dt>所属合集</dt>
-                  <dd>{detail.collections.join(" · ")}</dd>
-                </div>
-              ) : null}
+              <div className="is-wide">
+                <dt>所属合集</dt>
+                <dd className="video-collections">
+                  {detail.collections.length > 0 ? (
+                    detail.collections.map((name) => (
+                      <span className="vl-tag" key={name}>
+                        {name}
+                      </span>
+                    ))
+                  ) : (
+                    <span className="vl-sub is-dim">未加入收藏夹</span>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-quiet btn-compact"
+                    onClick={() => void openCollectionPicker()}
+                    disabled={busy}
+                  >
+                    编辑
+                  </button>
+                </dd>
+              </div>
               <div className="is-wide">
                 <dt>文件路径</dt>
                 <dd className="is-path" title={detail.path}>
@@ -681,6 +831,61 @@ export default function VideoDetailPanel({
                 来源：{detail.sourceUrl}
               </p>
             ) : null}
+          </div>
+        ) : null}
+
+        {/* 1.4.28：收藏夹编辑（影匣合集，多选）。 */}
+        {pickerOpen ? (
+          <div className="video-collection-picker">
+            <header>
+              <strong>选择收藏夹</strong>
+              <button
+                type="button"
+                className="icon-button"
+                aria-label="关闭"
+                onClick={() => setPickerOpen(false)}
+              >
+                <CloseIcon width={14} height={14} />
+              </button>
+            </header>
+            {allCollections.length === 0 ? (
+              <p className="vl-sub is-dim">影匣里还没有收藏夹</p>
+            ) : (
+              <div className="video-collection-list">
+                {allCollections.map((entry) => (
+                  <label key={entry.id} className="video-collection-row">
+                    <input
+                      type="checkbox"
+                      checked={picked.includes(entry.id)}
+                      onChange={(event) =>
+                        setPicked((prev) =>
+                          event.target.checked
+                            ? [...prev, entry.id]
+                            : prev.filter((value) => value !== entry.id),
+                        )
+                      }
+                    />
+                    <span>
+                      {entry.group ? `${entry.group} / ` : ""}
+                      {entry.name}
+                    </span>
+                  </label>
+                ))}
+              </div>
+            )}
+            <footer>
+              <button type="button" className="btn btn-quiet" onClick={() => setPickerOpen(false)}>
+                取消
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={busy}
+                onClick={() => void saveCollections()}
+              >
+                保存
+              </button>
+            </footer>
           </div>
         ) : null}
       </div>

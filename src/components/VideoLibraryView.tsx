@@ -103,6 +103,28 @@ function humanDuration(seconds: number): string {
     : `${m}:${String(s).padStart(2, "0")}`;
 }
 
+/**
+ * 1.4.28：下一页预取缓存。
+ *
+ * 「视频加载速度有待优化」的主因是滚动到底才开始查——外接盘 + IPC 一轮
+ * 几百毫秒，用户看到的就是空白等图。这里在空闲时把下一页先查好放内存，
+ * 真滚到时立刻出，不再转圈。
+ */
+const PAGE_CACHE = new Map<string, { at: number; data: VideoPageData }>();
+const PAGE_CACHE_TTL_MS = 60_000;
+
+interface VideoPageData {
+  total: number;
+  root: string;
+  tagged: number;
+  with_thumb: number;
+  items: VideoItem[];
+}
+
+function pageKey(search: string, sort: string, collection: number, favoriteOnly: boolean, page: number) {
+  return `${search}|${sort}|${collection}|${favoriteOnly}|${page}`;
+}
+
 /** 卡片封面：优先中间帧，其次影匣接触表，都没有就首字母占位。 */
 function coverSrc(item: VideoItem): string {
   if (item.cover) return vcoverUrl(item.cover);
@@ -249,14 +271,27 @@ export default function VideoLibraryView({
       setLoading(true);
       setError("");
       try {
-        const data = await api.videoLibraryPage({
-          search: overrideSearch ?? search,
-          sort,
-          collection,
-          favorite_only: favoriteOnly,
-          page: nextPage,
-          pageSize,
-        });
+        const key = pageKey(overrideSearch ?? search, sort, collection, favoriteOnly, nextPage);
+        const cachedPage = PAGE_CACHE.get(key);
+        const useCache =
+          !replace && cachedPage && Date.now() - cachedPage.at < PAGE_CACHE_TTL_MS;
+        const data = useCache
+          ? cachedPage.data
+          : await api.videoLibraryPage({
+              search: overrideSearch ?? search,
+              sort,
+              collection,
+              favorite_only: favoriteOnly,
+              page: nextPage,
+              pageSize,
+            });
+        if (!useCache) {
+          PAGE_CACHE.set(key, { at: Date.now(), data });
+          if (PAGE_CACHE.size > 24) {
+            const oldest = [...PAGE_CACHE.entries()].sort((a, b) => a[1].at - b[1].at)[0];
+            if (oldest) PAGE_CACHE.delete(oldest[0]);
+          }
+        }
         setTotal(data.total);
         setRoot(data.root);
         setTagged(data.tagged);
@@ -276,6 +311,33 @@ export default function VideoLibraryView({
               at: Date.now(),
             },
           );
+        }
+        // 1.4.28：还有下一屏就趁空闲预取，滚到底直接出图。
+        const loadedCount = nextPage * pageSize;
+        if (loadedCount < data.total) {
+          const prefetch = () => {
+            const key = pageKey(overrideSearch ?? search, sort, collection, favoriteOnly, nextPage + 1);
+            if (PAGE_CACHE.has(key)) return;
+            void api
+              .videoLibraryPage({
+                search: overrideSearch ?? search,
+                sort,
+                collection,
+                favorite_only: favoriteOnly,
+                page: nextPage + 1,
+                pageSize,
+              })
+              .then((next) => PAGE_CACHE.set(key, { at: Date.now(), data: next }))
+              .catch(() => {});
+          };
+          const idle = window as unknown as {
+            requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => void;
+          };
+          if (idle.requestIdleCallback) {
+            idle.requestIdleCallback(prefetch, { timeout: 1500 });
+          } else {
+            window.setTimeout(prefetch, 400);
+          }
         }
       } catch (e) {
         setError(String(e));
@@ -583,8 +645,27 @@ export default function VideoLibraryView({
           ?.closest<HTMLElement>("[data-drop-action]");
         const action = host?.dataset.dropAction;
         if (action === "trash") {
-          // 影匣回收站由影匣负责，这里只提示（不写别人的库）。
-          onNotify?.("影匣的删除请在影匣里操作（画匣只读影匣库）", "info");
+          // 1.4.28：影画匣合并后允许受控写入——拖进回收站 = 软删（可还原）。
+          void api
+            .videoSetTrashed([item.id], true)
+            .then(() => {
+              onNotify?.("已移入影匣回收站", "success");
+              void load(1, true);
+            })
+            .catch((e) => setError(String(e)));
+          return;
+        }
+        if (action === "collection") {
+          const collectionId = Number(host?.dataset.dropId ?? 0);
+          if (collectionId > 0) {
+            void api
+              .videoAddToCollection(item.id, collectionId)
+              .then(() => {
+                onNotify?.(`已加入「${host?.dataset.dropLabel ?? "收藏夹"}」`, "success");
+                void load(1, true);
+              })
+              .catch((e) => setError(String(e)));
+          }
           return;
         }
         if (action === "newtab") {
@@ -921,6 +1002,26 @@ export default function VideoLibraryView({
         </div>
       ) : null}
 
+      {/* 1.4.28：影匣收藏夹落点行——把视频卡拖到 chip 上即可加入。 */}
+      {collections.length > 0 ? (
+        <div className="vl-drop-chips" aria-label="收藏夹落点">
+          {collections.slice(0, 14).map((entry) => (
+            <span
+              key={entry.id}
+              className="vl-drop-chip"
+              data-drop-action="collection"
+              data-drop-id={entry.id}
+              data-drop-label={entry.name}
+              title={`拖视频到这里 → 加入「${entry.name}」`}
+            >
+              {entry.group ? `${entry.group} / ` : ""}
+              {entry.name}
+              <em>{entry.count}</em>
+            </span>
+          ))}
+        </div>
+      ) : null}
+
       <div
         className="vl-grid"
         ref={gridRef}
@@ -1052,6 +1153,7 @@ export default function VideoLibraryView({
             setQueueIndex(0);
           }}
           onNotify={onNotify}
+          onChanged={() => void load(1, true)}
           /* 1.4.20：队列播放——播完自动接下一个。 */
           queuePosition={
             playQueue.length > 1

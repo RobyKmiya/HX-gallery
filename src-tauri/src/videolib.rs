@@ -653,6 +653,8 @@ pub struct VideoDetail {
     pub source_site: String,
     /// 所属合集（影匣自己的收藏夹/分组）。
     pub collections: Vec<String>,
+    /// 1.4.28：所属合集 id（编辑收藏夹用；与 collections 一一对应）。
+    pub collection_ids: Vec<i64>,
     /// 能不能用内置播放器直接播（WebView2 只认 mp4/webm/ogv 这一族）。
     pub playable: bool,
 }
@@ -743,6 +745,7 @@ fn video_detail_blocking(app: AppHandle, id: i64) -> Result<VideoDetail, String>
                 source_author: row.get(21)?,
                 source_site: row.get(22)?,
                 collections: Vec::new(),
+                collection_ids: Vec::new(),
             })
         })
         .map_err(|error| format!("视频不存在或读取失败：{error}"))?;
@@ -750,11 +753,16 @@ fn video_detail_blocking(app: AppHandle, id: i64) -> Result<VideoDetail, String>
     // 合集归属单独查一次（一条视频可能同时在多个收藏夹里）。
     let mut detail = detail;
     if let Ok(mut statement) = conn.prepare(
-        "SELECT c.name FROM collection_videos cv JOIN collections c ON c.id = cv.collection_id \
+        "SELECT c.id, c.name FROM collection_videos cv JOIN collections c ON c.id = cv.collection_id \
          WHERE cv.video_id = ?1 AND c.deleted_at = 0 ORDER BY c.name COLLATE NOCASE ASC",
     ) {
-        if let Ok(rows) = statement.query_map([id], |row| row.get::<_, String>(0)) {
-            detail.collections = rows.filter_map(Result::ok).collect();
+        if let Ok(rows) = statement.query_map([id], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        }) {
+            for (collection_id, name) in rows.flatten() {
+                detail.collection_ids.push(collection_id);
+                detail.collections.push(name);
+            }
         }
     }
     Ok(detail)
@@ -1131,4 +1139,167 @@ mod tests {
         // 多段只取第一段
         assert_eq!(parse_range("bytes=0-9,20-29", 1000), Some((0, 9)));
     }
+}
+
+// ===== 1.4.28：影匣库写入（评分 / 收藏夹 / 回收站）=====
+//
+// 历史约束是「画匣只读 vault.db」，但影画匣合并后管理员明确要求：详情里能
+// 评分、能改分类收藏夹、能进回收站。这里改成**受控写入**：
+// - 只改 videos 的 rating/favorite/trashed 和 collection_videos 关联；
+// - 不动 file 路径、不动 tag 体系、不做物理删除（回收站是软删）；
+// - 每次写前 busy_timeout，避免和影匣同时写时直接 SQLITE_BUSY。
+
+/// 可写连接（短生命周期，每次写完就关，不长期持有锁）。
+fn open_db_rw() -> Result<(Connection, PathBuf), String> {
+    let root = library_root()?;
+    let conn = Connection::open(db_path(&root))
+        .map_err(|error| format!("打开影匣库失败：{error}"))?;
+    conn.busy_timeout(std::time::Duration::from_secs(5))
+        .map_err(|error| format!("设置忙等待失败：{error}"))?;
+    Ok((conn, root))
+}
+
+/// 写操作统一在阻塞线程池跑：F 盘机械盘写事务可能几十到几百毫秒，
+/// 放主线程会让整个窗口顿一下。
+async fn run_write<T, F>(job: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(job)
+        .await
+        .map_err(|error| format!("写入任务异常结束：{error}"))?
+}
+
+/// 设置评分（0~10，影匣沿用 0-10 制）。
+#[tauri::command]
+pub async fn video_set_rating(id: i64, rating: i64) -> Result<(), String> {
+    let rating = rating.clamp(0, 10);
+    run_write(move || {
+        let (conn, _) = open_db_rw()?;
+        let changed = conn
+            .execute("UPDATE videos SET rating = ?1 WHERE id = ?2", rusqlite::params![rating, id])
+            .map_err(|error| format!("写入评分失败：{error}"))?;
+        if changed == 0 {
+            return Err("视频不存在".to_string());
+        }
+        Ok(())
+    })
+    .await
+}
+
+/// 收藏 / 取消收藏。
+#[tauri::command]
+pub async fn video_set_favorite(id: i64, favorite: bool) -> Result<(), String> {
+    run_write(move || {
+        let (conn, _) = open_db_rw()?;
+        conn.execute(
+            "UPDATE videos SET favorite = ?1 WHERE id = ?2",
+            rusqlite::params![i64::from(favorite), id],
+        )
+        .map_err(|error| format!("写入收藏失败：{error}"))?;
+        Ok(())
+    })
+    .await
+}
+
+/// 覆盖视频的收藏夹归属（传空数组 = 移出全部）。
+#[tauri::command]
+pub async fn video_set_collections(id: i64, collection_ids: Vec<i64>) -> Result<(), String> {
+    run_write(move || {
+        let (mut conn, _) = open_db_rw()?;
+        let tx = conn
+            .transaction()
+            .map_err(|error| format!("开启事务失败：{error}"))?;
+        tx.execute("DELETE FROM collection_videos WHERE video_id = ?1", [id])
+            .map_err(|error| format!("清理旧收藏夹失败：{error}"))?;
+        for collection_id in collection_ids {
+            tx.execute(
+                "INSERT OR IGNORE INTO collection_videos(collection_id, video_id, added_at, position)
+                 VALUES(?1, ?2, ?3, 0)",
+                rusqlite::params![collection_id, id, now_ms()],
+            )
+            .map_err(|error| format!("加入收藏夹失败：{error}"))?;
+        }
+        tx.commit().map_err(|error| format!("提交失败：{error}"))?;
+        Ok(())
+    })
+    .await
+}
+
+/// 1.4.28：拖拽用——把视频**追加**到某个收藏夹（不覆盖原有归属）。
+#[tauri::command]
+pub async fn video_add_to_collection(id: i64, collection_id: i64) -> Result<(), String> {
+    run_write(move || {
+        let (conn, _) = open_db_rw()?;
+        conn.execute(
+            "INSERT OR IGNORE INTO collection_videos(collection_id, video_id, added_at, position)
+             VALUES(?1, ?2, ?3, 0)",
+            rusqlite::params![collection_id, id, now_ms()],
+        )
+        .map_err(|error| format!("加入收藏夹失败：{error}"))?;
+        Ok(())
+    })
+    .await
+}
+
+/// 回收站：软删 / 还原（影匣的 trashed 字段）。
+#[tauri::command]
+pub async fn video_set_trashed(ids: Vec<i64>, trashed: bool) -> Result<usize, String> {
+    run_write(move || {
+        let (mut conn, _) = open_db_rw()?;
+        let tx = conn
+            .transaction()
+            .map_err(|error| format!("开启事务失败：{error}"))?;
+        let mut changed = 0usize;
+        for id in ids {
+            changed += tx
+                .execute(
+                    "UPDATE videos SET trashed = ?1 WHERE id = ?2",
+                    rusqlite::params![i64::from(trashed), id],
+                )
+                .map_err(|error| format!("写入回收站失败：{error}"))?;
+        }
+        tx.commit().map_err(|error| format!("提交失败：{error}"))?;
+        Ok(changed)
+    })
+    .await
+}
+
+/// 1.4.28：用播放器当前帧当封面。
+///
+/// 写的是**画匣自己的封面缓存**（C 盘 `vcache/<id>-<mtime>.jpg`），
+/// 不动影匣库、不动源视频；下次查询 `cached_cover` 直接命中，卡片立即换图。
+#[tauri::command]
+pub async fn video_capture_cover(
+    app: AppHandle,
+    id: i64,
+    seconds: f64,
+) -> Result<String, String> {
+    run_write(move || {
+        let (conn, _) = open_db_rw()?;
+        let row: (String, i64) = conn
+            .query_row(
+                "SELECT path, mtime FROM videos WHERE id = ?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .map_err(|error| format!("读取视频失败：{error}"))?;
+        let path = crate::vcover::capture_frame(
+            &app,
+            id,
+            std::path::Path::new(&row.0),
+            row.1,
+            seconds.max(0.0),
+        )?;
+        Ok(path.to_string_lossy().to_string())
+    })
+    .await
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|value| value.as_millis() as i64)
+        .unwrap_or(0)
 }

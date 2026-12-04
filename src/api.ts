@@ -507,6 +507,20 @@ export const api = {
   /** 1.3.3：资源管理器定位影匣库内视频。 */
   videoReveal: (path: string) => invoke<void>("video_reveal", { path }),
 
+  /** 1.4.28：影匣库受控写入——评分 / 收藏 / 收藏夹 / 回收站 / 当前帧封面。 */
+  videoSetRating: (id: number, rating: number) =>
+    invoke<void>("video_set_rating", { id, rating }),
+  videoSetFavorite: (id: number, favorite: boolean) =>
+    invoke<void>("video_set_favorite", { id, favorite }),
+  videoSetCollections: (id: number, collectionIds: number[]) =>
+    invoke<void>("video_set_collections", { id, collectionIds }),
+  videoAddToCollection: (id: number, collectionId: number) =>
+    invoke<void>("video_add_to_collection", { id, collectionId }),
+  videoSetTrashed: (ids: number[], trashed: boolean) =>
+    invoke<number>("video_set_trashed", { ids, trashed }),
+  videoCaptureCover: (id: number, seconds: number) =>
+    invoke<string>("video_capture_cover", { id, seconds }),
+
   /** 1.4.12：读应用日志尾部（设置页「查看最近日志」）。 */
   readAppLog: (lines?: number) =>
     invoke<string>("read_app_log", { lines: lines ?? 200 }),
@@ -571,6 +585,7 @@ export const api = {
       sourceAuthor: string;
       sourceSite: string;
       collections: string[];
+      collectionIds: number[];
       /** 内置播放器能不能直接播（WebView2 只认 mp4/webm/ogv 这一族）。 */
       playable: boolean;
     }>("video_detail", { id }),

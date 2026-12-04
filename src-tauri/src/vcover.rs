@@ -334,3 +334,44 @@ pub fn serve_cover(
         .body(bytes)
         .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
 }
+
+
+/// 1.4.28：按指定时刻抽一帧，覆盖该视频的封面缓存（管理员「播放时设置帧为卡面」）。
+///
+/// 先写 `.tmp.jpg` 再原子 rename：抽帧中途失败不会把已有封面弄坏。
+pub fn capture_frame(
+    app: &AppHandle,
+    video_id: i64,
+    source: &Path,
+    mtime: i64,
+    seconds: f64,
+) -> Result<PathBuf, String> {
+    let ffmpeg = find_tool("ffmpeg").ok_or_else(|| "没找到 ffmpeg（设置 → 工具路径里指定）".to_string())?;
+    let dir = cache_dir(app).ok_or_else(|| "封面缓存目录不可用".to_string())?;
+    let out = cache_file(&dir, video_id, mtime);
+    let tmp = dir.join(format!("{video_id}-{mtime}.tmp.jpg"));
+    let _ = std::fs::remove_file(&tmp);
+    let mut command = quiet_command(&ffmpeg);
+    command
+        .arg("-y")
+        .arg("-ss")
+        .arg(format!("{seconds:.3}"))
+        .arg("-i")
+        .arg(source)
+        .arg("-frames:v")
+        .arg("1")
+        .arg("-vf")
+        .arg("scale=480:-2")
+        .arg("-q:v")
+        .arg("3")
+        .arg(&tmp);
+    let status = command
+        .status()
+        .map_err(|error| format!("调用 ffmpeg 失败：{error}"))?;
+    if !status.success() || !tmp.is_file() {
+        let _ = std::fs::remove_file(&tmp);
+        return Err("ffmpeg 抽帧失败（视频可能损坏或盘未就绪）".to_string());
+    }
+    std::fs::rename(&tmp, &out).map_err(|error| format!("写封面失败：{error}"))?;
+    Ok(out)
+}
