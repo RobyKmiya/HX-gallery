@@ -1043,9 +1043,27 @@ fn package_cbz(
     Ok(())
 }
 
+/// 1.4.30：补协议头。
+///
+/// 管理员贴的是 `hanime1.me/user/293055/uploaded`（没有 https://），
+/// curl 会按 **http://** 去请求 → Cloudflare 直接 403 → 预览「解析失败」。
+/// 统一在入口补成 https，所有站点都受益。
+fn normalize_url(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let lowered = trimmed.to_ascii_lowercase();
+    if lowered.starts_with("http://") || lowered.starts_with("https://") {
+        return trimmed.to_string();
+    }
+    format!("https://{}", trimmed.trim_start_matches('/'))
+}
+
 /// 预览：只抓作品页，拿标题/标签/页数给前端确认，不下载。
 #[tauri::command]
 pub async fn net_dl_preview(app: AppHandle, url: String) -> Result<NetDlStatus, String> {
+    let url = normalize_url(&url);
     if url.contains("nhentai.net") {
         return preview_nhentai(&app, &url);
     }
@@ -1392,7 +1410,8 @@ pub fn start_task_core(
 
     let handle = app.clone();
     let task_for_thread = task.clone();
-    let url_owned = url.to_string();
+    // 1.4.30：同样补协议头（用户贴的常常没有 https://）。
+    let url_owned = normalize_url(url);
     let task_id_owned = task_id.to_string();
     std::thread::spawn(move || {
         // 绑定当前线程的任务身份：之后所有 set_status / cookie_for / fetch_file
