@@ -1049,6 +1049,10 @@ pub async fn net_dl_preview(app: AppHandle, url: String) -> Result<NetDlStatus, 
     if url.contains("nhentai.net") {
         return preview_nhentai(&app, &url);
     }
+    // 1.4.27：hanime1.me 视频（影匣下载目标）——标题/厂牌/标签/封面。
+    if url.contains("hanime1") {
+        return preview_hanime1(&app, &url);
+    }
     // 1.3.4：18comic 走移动 API 的源数据（标题/作者/作品/角色/标签），
     // 通用 HTML 解析拿不到作者，也不再靠 /tag/ 链接硬抠。
     if url.contains("18comic") || url.contains("jmcomic") || url.contains("comic18") {
@@ -1120,6 +1124,8 @@ fn site_of_url(url: &str) -> String {
         "exhentai".to_string()
     } else if host.contains("nhentai") {
         "nhentai".to_string()
+    } else if host.contains("hanime1") {
+        "hanime1".to_string()
     } else if host.contains("18comic") || host.contains("jmcomic") || host.contains("comic18") {
         "18comic".to_string()
     } else if host.contains("wnacg") {
@@ -1475,6 +1481,9 @@ fn run_download(app: &AppHandle, url: &str) -> Result<String, String> {
     }
     if url.contains("18comic") {
         return run_18comic_download(app, url);
+    }
+    if url.contains("hanime1") {
+        return run_hanime_download(app, url);
     }
     let html = fetch_text(app, url)?;
     let title = {
@@ -1838,6 +1847,341 @@ fn nhentai_image_urls(html: &str) -> Vec<String> {
 }
 
 /// 18comic：`/photo/{id}` 是单章（图片就在这页），`/album/{id}` 是整本（章节列表）。
+// ===== 1.4.27：hanime1.me 适配（影匣视频下载目标） =====
+
+/// 抓 hanime1 页面：必须带站内 Referer，否则 Cloudflare 直接 403。
+fn hanime_fetch(app: &AppHandle, url: &str) -> Result<String, String> {
+    wait_check()?;
+    let mut command = curl_base();
+    command
+        .arg("-e")
+        .arg("https://hanime1.me/")
+        .arg("--max-time")
+        .arg("45");
+    let cookie = cookie_for(app, url);
+    if !cookie.is_empty() {
+        command.arg("-H").arg(format!("Cookie: {cookie}"));
+    }
+    if let Some(proxy) = proxy_arg() {
+        command.arg("--proxy").arg(proxy);
+    }
+    command.arg(url);
+    let output = command
+        .output()
+        .map_err(|e| format!("调用 curl 失败：{e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "抓取 hanime1 页面失败（curl 退出码 {:?}）：{url}",
+            output.status.code()
+        ));
+    }
+    let html = String::from_utf8_lossy(&output.stdout).to_string();
+    if is_challenge(&html) || html.len() < 4000 {
+        return Err(
+            "hanime1 被 Cloudflare 拦住了：先在内置浏览器打开一次该站（过验证），再回来下载"
+                .to_string(),
+        );
+    }
+    Ok(html)
+}
+
+fn hanime_meta(html: &str, property: &str) -> Option<String> {
+    let key = format!("property=\"{property}\"");
+    let index = html.find(&key)?;
+    let rest = &html[index..];
+    let content = rest.find("content=\"")?;
+    let start = index + content + "content=\"".len();
+    let end = html[start..].find('"')?;
+    Some(unescape_basic(&html[start..start + end]))
+}
+
+fn unescape_basic(text: &str) -> String {
+    text.replace("&amp;", "&")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&nbsp;", " ")
+        .trim()
+        .to_string()
+}
+
+fn hanime_title(html: &str) -> Option<String> {
+    let raw = hanime_meta(html, "og:title")?;
+    // 站方标题后缀有两种：" - H動漫/裏番/線上看 - Hanime1.me" 和 " - Hanime1.me"。
+    let mut title = raw.as_str();
+    for suffix in [" - H動漫", " - Hanime1"] {
+        if let Some(head) = title.split(suffix).next() {
+            title = head;
+            break;
+        }
+    }
+    let title = title.trim().to_string();
+    if title.is_empty() {
+        None
+    } else {
+        Some(title)
+    }
+}
+
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'%' if index + 2 < bytes.len() => {
+                let hex = std::str::from_utf8(&bytes[index + 1..index + 3]).unwrap_or("");
+                if let Ok(byte) = u8::from_str_radix(hex, 16) {
+                    out.push(byte);
+                    index += 3;
+                    continue;
+                }
+                out.push(bytes[index]);
+                index += 1;
+            }
+            b'+' => {
+                out.push(b' ');
+                index += 1;
+            }
+            byte => {
+                out.push(byte);
+                index += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
+/// 标签：`<a href="/search?tags%5B%5D=4K">4K <span>(1)</span></a>`
+/// 厂牌：`Brand / ブランド: さんじくソフト`（归到「社团」分类）。
+fn hanime_tags(html: &str) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    let marker = "search?tags%5B%5D=";
+    let mut from = 0usize;
+    while let Some(offset) = html[from..].find(marker) {
+        let start = from + offset + marker.len();
+        let end = html[start..]
+            .find(|c: char| c == '"' || c == '&' || c == '<')
+            .map(|value| start + value)
+            .unwrap_or(html.len());
+        let name = unescape_basic(&percent_decode(&html[start..end]));
+        if !name.is_empty() && !out.iter().any(|(_, existing)| existing == &name) {
+            out.push(("tag".to_string(), name));
+        }
+        from = end.max(start + 1);
+    }
+    if let Some(pos) = html.find("Brand / ブランド:") {
+        let start = pos + "Brand / ブランド:".len();
+        let end = html[start..]
+            .find(|c: char| c == '<' || c == '\n')
+            .map(|value| start + value)
+            .unwrap_or(html.len());
+        let brand = unescape_basic(&html[start..end]);
+        if !brand.is_empty() && brand.chars().count() < 60 {
+            out.push(("社团".to_string(), brand));
+        }
+    }
+    out
+}
+
+/// 视频直链：`https://vdownload.hembed.com/409593-1080p.mp4?secure=...`（token 会过期，
+/// 每次下载都重新解析，不缓存）。
+fn hanime_mp4s(html: &str) -> Vec<(u32, String)> {
+    let mut out: Vec<(u32, String)> = Vec::new();
+    let needle = "p.mp4";
+    let mut from = 0usize;
+    while let Some(offset) = html[from..].find(needle) {
+        let pos = from + offset;
+        let mut digits = pos;
+        while digits > 0 && html.as_bytes()[digits - 1].is_ascii_digit() {
+            digits -= 1;
+        }
+        if digits == pos {
+            from = pos + needle.len();
+            continue;
+        }
+        let quality: u32 = html[digits..pos].parse().unwrap_or(0);
+        let mut start = digits;
+        while start > 0
+            && !matches!(
+                html.as_bytes()[start - 1],
+                b'"' | b'\'' | b' ' | b'\n' | b'\t' | b'(' | b'='
+            )
+        {
+            start -= 1;
+        }
+        let mut end = pos + needle.len();
+        while end < html.len()
+            && !matches!(
+                html.as_bytes()[end],
+                b'"' | b'\'' | b' ' | b'\n' | b'<' | b')'
+            )
+        {
+            end += 1;
+        }
+        let url = html[start..end].to_string();
+        if url.starts_with("http") && quality >= 240 && !out.iter().any(|(value, _)| *value == quality)
+        {
+            out.push((quality, url));
+        }
+        from = end.max(pos + needle.len());
+    }
+    out
+}
+
+fn preview_hanime1(app: &AppHandle, url: &str) -> Result<NetDlStatus, String> {
+    let html = hanime_fetch(app, url)?;
+    let title = hanime_title(&html).unwrap_or_else(|| "hanime1 视频".to_string());
+    let tags = hanime_tags(&html);
+    let qualities = hanime_mp4s(&html);
+    let best = qualities.iter().map(|(value, _)| *value).max().unwrap_or(0);
+    Ok(NetDlStatus {
+        running: false,
+        finished: false,
+        error: String::new(),
+        stage: if best > 0 {
+            format!("已解析：{} 个标签，最高 {best}p", tags.len())
+        } else {
+            format!("已解析：{} 个标签（未找到直链，可能需登录）", tags.len())
+        },
+        done: 0,
+        total: 1,
+        pack_done: 0,
+        pack_total: 0,
+        title,
+        tags,
+        path: String::new(),
+        cover: hanime_meta(&html, "og:image").unwrap_or_default(),
+        site: "hanime1".to_string(),
+    })
+}
+
+/// 下载 hanime1 视频到「下载/画匣视频」，并写一份 .hxmeta.json 给影匣导入时用。
+/// 支持断点续传：`curl -C -`，服务器不支持 Range（退出码 33）时自动改成整文件重下。
+fn run_hanime_download(app: &AppHandle, url: &str) -> Result<String, String> {
+    let html = hanime_fetch(app, url)?;
+    let title = hanime_title(&html).unwrap_or_else(|| "hanime1 视频".to_string());
+    let tags = hanime_tags(&html);
+    let mut qualities = hanime_mp4s(&html);
+    if qualities.is_empty() {
+        return Err(
+            "没解析到视频直链：可能未登录（会员限定）或页面结构变了。先在内置浏览器打开该视频页确认能播"
+                .to_string(),
+        );
+    }
+    qualities.sort_by_key(|(quality, _)| *quality);
+    // 默认 1080p 上限；没有 1080 就取最高，避免 4K 体积爆炸。
+    let (quality, media_url) = qualities
+        .iter()
+        .filter(|(value, _)| *value <= 1080)
+        .max_by_key(|(value, _)| *value)
+        .or_else(|| qualities.last())
+        .cloned()
+        .ok_or_else(|| "没有可用的视频清晰度".to_string())?;
+
+    set_status(|s| {
+        s.title = title.clone();
+        s.tags = tags.clone();
+        s.total = 1;
+        s.stage = format!("下载视频 {quality}p…");
+    });
+    applog::info(
+        "netdl",
+        format!("hanime1 下载：标题={title} 清晰度={quality}p 标签数={}", tags.len()),
+    );
+
+    let dir = app
+        .path()
+        .download_dir()
+        .unwrap_or_else(|_| std::env::temp_dir())
+        .join("画匣视频");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("建下载目录失败：{e}"))?;
+    let dest = dir.join(format!("{}-{quality}p.mp4", sanitize(&title)));
+
+    let mut command = curl_base();
+    command
+        .arg("-e")
+        .arg(url)
+        .arg("--max-time")
+        .arg("7200")
+        .arg("--retry")
+        .arg("3")
+        .arg("--retry-delay")
+        .arg("2")
+        .arg("-C")
+        .arg("-");
+    let cookie = cookie_for(app, url);
+    if !cookie.is_empty() {
+        command.arg("-H").arg(format!("Cookie: {cookie}"));
+    }
+    if let Some(proxy) = proxy_arg() {
+        command.arg("--proxy").arg(proxy);
+    }
+    command.arg("-o").arg(&dest).arg(&media_url);
+    let status = command
+        .status()
+        .map_err(|e| format!("调用 curl 失败：{e}"))?;
+    if !status.success() {
+        // 33 = 服务器不支持 Range；文件已存在时先删再整下。
+        if status.code() == Some(33) {
+            let _ = std::fs::remove_file(&dest);
+            let mut retry = curl_base();
+            retry
+                .arg("-e")
+                .arg(url)
+                .arg("--max-time")
+                .arg("7200");
+            if let Some(proxy) = proxy_arg() {
+                retry.arg("--proxy").arg(proxy);
+            }
+            retry.arg("-o").arg(&dest).arg(&media_url);
+            let second = retry
+                .status()
+                .map_err(|e| format!("调用 curl 失败：{e}"))?;
+            if !second.success() {
+                return Err(format!("视频下载失败（curl {:?}）", second.code()));
+            }
+        } else {
+            return Err(format!(
+                "视频下载失败（curl {:?}），已下载部分会保留，重试可续传",
+                status.code()
+            ));
+        }
+    }
+    let size = std::fs::metadata(&dest).map(|meta| meta.len()).unwrap_or(0);
+    if size < 1024 * 1024 {
+        return Err(format!(
+            "视频文件只有 {} 字节，可能直链已过期或被拒；请在浏览器里确认能播放后重试",
+            size
+        ));
+    }
+
+    // 元数据 sidecar：影匣导入时可读（画匣不写影匣库，只递一张小纸条）。
+    let sidecar = dest.with_file_name(format!(
+        "{}.hxmeta.json",
+        dest.file_stem().and_then(|v| v.to_str()).unwrap_or("video")
+    ));
+    let meta = serde_json::json!({
+        "title": title,
+        "source": url,
+        "site": "hanime1",
+        "tags": tags,
+        "quality": quality,
+    });
+    let _ = std::fs::write(&sidecar, serde_json::to_string_pretty(&meta).unwrap_or_default());
+
+    set_status(|s| {
+        s.done = 1;
+        s.path = dest.to_string_lossy().to_string();
+        s.stage = format!(
+            "已下载 {}p（{:.0} MB）：{}（到影匣导入）",
+            quality,
+            size as f64 / 1024.0 / 1024.0,
+            dest.to_string_lossy()
+        );
+    });
+    Ok(dest.to_string_lossy().to_string())
+}
+
 fn run_18comic_download(app: &AppHandle, url: &str) -> Result<String, String> {
     // 先走站点移动 API 的源数据路线（jm_api.rs，jmcomic 同款协议）：
     // 标题/标签/章节/图片清单都是结构化的，不靠硬抠网页、也不吃 Cloudflare。
