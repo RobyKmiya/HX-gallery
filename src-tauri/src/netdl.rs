@@ -467,9 +467,15 @@ fn fetch_text(app: &AppHandle, url: &str) -> Result<String, String> {
 
 /// 是不是 Cloudflare 挑战页（curl 拿到这种就是被拦了）。
 fn is_challenge(html: &str) -> bool {
-    html.contains("Just a moment")
-        || html.contains("cf-chl")
-        || html.contains("challenge-platform")
+    // 1.4.31：正常页面也会带 Cloudflare 的 jsd 探测脚本
+    // `/cdn-cgi/challenge-platform/scripts/jsd/main.js`——以前只要看到
+    // `challenge-platform` 就判成验证页，于是 200 的正常页被误杀
+    // （管理员 2026-12-04：作者页明明 200/122KB/60 卡，预览却「解析失败」）。
+    // 真正的验证页特征：页面很小（<30KB）且带 `_cf_chl_opt`。
+    if html.contains("Just a moment") {
+        return true;
+    }
+    html.len() < 30_000 && html.contains("_cf_chl_opt")
 }
 
 /// 抓页面：先 curl（快），被 Cloudflare 拦住就交给**已经在这个站点的标签**做同源 fetch。
