@@ -2057,7 +2057,8 @@ fn hanime_author_items(app: &AppHandle, url: &str) -> Result<Vec<(String, String
             break;
         }
         // 页面里没有下一页链接就停。
-        if !html.contains(&format!("page={}", page + 1)) {
+        let next_marker = format!("page={}", page + 1);
+        if !html.contains(next_marker.as_str()) {
             break;
         }
     }
