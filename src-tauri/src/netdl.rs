@@ -1983,6 +1983,87 @@ fn hanime_tags(html: &str) -> Vec<(String, String)> {
     out
 }
 
+/// 1.4.29：作者上传页（`/user/<id>/uploaded`）识别。
+fn is_hanime_author_url(url: &str) -> bool {
+    url.contains("hanime1") && url.contains("/user/")
+}
+
+/// 作者页全部作品（按页面顺序，去重）。
+///
+/// 页面结构：`<div title="标题" class="video-item-container">` 紧跟
+/// `<a href="https://hanime1.me/watch?v=123">`；分页是 `?page=N`。
+/// 一直翻到「没有下一页」或「本页没有新条目」，最多 40 页防死循环。
+fn hanime_author_items(app: &AppHandle, url: &str) -> Result<Vec<(String, String)>, String> {
+    let mut items: Vec<(String, String)> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let base = url.split('?').next().unwrap_or(url).trim_end_matches('/').to_string();
+    // 不用正则 crate（项目里没这个依赖）：手工扫 `video-item-container`，
+    // 往前 300 字符找 `title="..."`，往后 600 字符找 `watch?v=<id>`。
+    let mut scan = |html: &str| -> Vec<(String, String)> {
+        let mut found: Vec<(String, String)> = Vec::new();
+        let mut from = 0usize;
+        while let Some(offset) = html[from..].find("video-item-container") {
+            let at = from + offset;
+            let back = &html[at.saturating_sub(300)..at];
+            let title = back
+                .rfind("title=\"")
+                .and_then(|index| {
+                    let rest = &back[index + 7..];
+                    rest.find('"').map(|end| rest[..end].to_string())
+                })
+                .unwrap_or_default();
+            let ahead = &html[at..(at + 600).min(html.len())];
+            if let Some(marker) = ahead.find("watch?v=") {
+                let digits: String = ahead[marker + 8..]
+                    .chars()
+                    .take_while(|ch| ch.is_ascii_digit())
+                    .collect();
+                if !digits.is_empty() {
+                    found.push((digits, title));
+                }
+            }
+            from = at + "video-item-container".len();
+        }
+        found
+    };
+    for page in 1..=40usize {
+        if task_is_canceled() {
+            return Err("已取消".to_string());
+        }
+        let page_url = if page == 1 {
+            base.clone()
+        } else {
+            format!("{base}?page={page}")
+        };
+        set_status(|s| s.stage = format!("读取作者主页第 {page} 页…"));
+        let html = hanime_fetch(app, &page_url)?;
+        let mut added = 0usize;
+        for (id, title) in scan(&html) {
+            if !seen.insert(id.clone()) {
+                continue;
+            }
+            // 标题形如 `Movie | 風呂場で2` / `Movie｜觸手7`，前缀写法不统一，
+            // 先剥 "Movie" 再把分隔符和空格一起 trim 掉。
+            let mut title = title.trim().to_string();
+            if title.starts_with("Movie") {
+                title = title["Movie".len()..]
+                    .trim_start_matches(&[' ', '|', '｜', ':', '：'][..])
+                    .to_string();
+            }
+            items.push((format!("https://hanime1.me/watch?v={id}"), title));
+            added += 1;
+        }
+        if added == 0 {
+            break;
+        }
+        // 页面里没有下一页链接就停。
+        if !html.contains(&format!("page={}", page + 1)) {
+            break;
+        }
+    }
+    Ok(items)
+}
+
 /// 视频直链：`https://vdownload.hembed.com/409593-1080p.mp4?secure=...`（token 会过期，
 /// 每次下载都重新解析，不缓存）。
 fn hanime_mp4s(html: &str) -> Vec<(u32, String)> {
@@ -2029,6 +2110,31 @@ fn hanime_mp4s(html: &str) -> Vec<(u32, String)> {
 }
 
 fn preview_hanime1(app: &AppHandle, url: &str) -> Result<NetDlStatus, String> {
+    // 1.4.29：作者上传页——先列全部作品，告诉用户有多少部。
+    if is_hanime_author_url(url) {
+        let items = hanime_author_items(app, url)?;
+        if items.is_empty() {
+            return Err("作者页没解析到作品（可能没公开投稿或被 Cloudflare 拦了）".to_string());
+        }
+        return Ok(NetDlStatus {
+            running: false,
+            finished: false,
+            error: String::new(),
+            stage: format!(
+                "作者主页：{} 部作品，将按顺序下载（默认最高画质，可断点续传）",
+                items.len()
+            ),
+            done: 0,
+            total: items.len(),
+            pack_done: 0,
+            pack_total: 0,
+            title: format!("作者主页（{} 部）", items.len()),
+            tags: Vec::new(),
+            path: String::new(),
+            cover: String::new(),
+            site: "hanime1".to_string(),
+        });
+    }
     let html = hanime_fetch(app, url)?;
     let title = hanime_title(&html).unwrap_or_else(|| "hanime1 视频".to_string());
     let tags = hanime_tags(&html);
@@ -2055,9 +2161,15 @@ fn preview_hanime1(app: &AppHandle, url: &str) -> Result<NetDlStatus, String> {
     })
 }
 
-/// 下载 hanime1 视频到「下载/画匣视频」，并写一份 .hxmeta.json 给影匣导入时用。
-/// 支持断点续传：`curl -C -`，服务器不支持 Range（退出码 33）时自动改成整文件重下。
-fn run_hanime_download(app: &AppHandle, url: &str) -> Result<String, String> {
+/// 1.4.29：下载**单部** hanime1 视频（最高画质 + 断点续传 + 已完成跳过）。
+///
+/// `progress`：作者页整页下载时传 (已完成数, 总数)，界面上就是「第 i/N 部」。
+/// 单部下载传 None。
+fn hanime_download_one(
+    app: &AppHandle,
+    url: &str,
+    progress: Option<(usize, usize)>,
+) -> Result<(String, u32, u64), String> {
     let html = hanime_fetch(app, url)?;
     let title = hanime_title(&html).unwrap_or_else(|| "hanime1 视频".to_string());
     let tags = hanime_tags(&html);
@@ -2068,26 +2180,12 @@ fn run_hanime_download(app: &AppHandle, url: &str) -> Result<String, String> {
                 .to_string(),
         );
     }
+    // 管理员 2026-12-04：默认最高画质（不再卡 1080p 上限）。
     qualities.sort_by_key(|(quality, _)| *quality);
-    // 默认 1080p 上限；没有 1080 就取最高，避免 4K 体积爆炸。
     let (quality, media_url) = qualities
-        .iter()
-        .filter(|(value, _)| *value <= 1080)
-        .max_by_key(|(value, _)| *value)
-        .or_else(|| qualities.last())
+        .last()
         .cloned()
         .ok_or_else(|| "没有可用的视频清晰度".to_string())?;
-
-    set_status(|s| {
-        s.title = title.clone();
-        s.tags = tags.clone();
-        s.total = 1;
-        s.stage = format!("下载视频 {quality}p…");
-    });
-    applog::info(
-        "netdl",
-        format!("hanime1 下载：标题={title} 清晰度={quality}p 标签数={}", tags.len()),
-    );
 
     let dir = app
         .path()
@@ -2097,62 +2195,92 @@ fn run_hanime_download(app: &AppHandle, url: &str) -> Result<String, String> {
     std::fs::create_dir_all(&dir).map_err(|e| format!("建下载目录失败：{e}"))?;
     let dest = dir.join(format!("{}-{quality}p.mp4", sanitize(&title)));
 
-    let mut command = curl_base();
-    command
-        .arg("-e")
-        .arg(url)
-        .arg("--max-time")
-        .arg("7200")
-        .arg("--retry")
-        .arg("3")
-        .arg("--retry-delay")
-        .arg("2")
-        .arg("-C")
-        .arg("-");
-    let cookie = cookie_for(app, url);
-    if !cookie.is_empty() {
-        command.arg("-H").arg(format!("Cookie: {cookie}"));
-    }
-    if let Some(proxy) = proxy_arg() {
-        command.arg("--proxy").arg(proxy);
-    }
-    command.arg("-o").arg(&dest).arg(&media_url);
-    let status = command
-        .status()
-        .map_err(|e| format!("调用 curl 失败：{e}"))?;
-    if !status.success() {
-        // 33 = 服务器不支持 Range；文件已存在时先删再整下。
-        if status.code() == Some(33) {
-            let _ = std::fs::remove_file(&dest);
-            let mut retry = curl_base();
-            retry
-                .arg("-e")
-                .arg(url)
-                .arg("--max-time")
-                .arg("7200");
-            if let Some(proxy) = proxy_arg() {
-                retry.arg("--proxy").arg(proxy);
+    // 已完成跳过：文件在且大于 1MB 就当下好了（重试整页时直接续下一部）。
+    if let Ok(meta) = std::fs::metadata(&dest) {
+        if meta.len() > 1024 * 1024 {
+            if let Some((base, total)) = progress {
+                set_status(|s| {
+                    s.done = base + 1;
+                    s.total = total;
+                    s.stage = format!("第 {}/{} 部已存在，跳过：{}", base + 1, total, title);
+                });
             }
-            retry.arg("-o").arg(&dest).arg(&media_url);
-            let second = retry
-                .status()
-                .map_err(|e| format!("调用 curl 失败：{e}"))?;
-            if !second.success() {
-                return Err(format!("视频下载失败（curl {:?}）", second.code()));
-            }
-        } else {
-            return Err(format!(
-                "视频下载失败（curl {:?}），已下载部分会保留，重试可续传",
-                status.code()
-            ));
+            return Ok((dest.to_string_lossy().to_string(), quality, meta.len()));
         }
     }
-    let size = std::fs::metadata(&dest).map(|meta| meta.len()).unwrap_or(0);
-    if size < 1024 * 1024 {
-        return Err(format!(
-            "视频文件只有 {} 字节，可能直链已过期或被拒；请在浏览器里确认能播放后重试",
-            size
-        ));
+
+    if let Some((base, total)) = progress {
+        set_status(|s| {
+            s.total = total;
+            s.done = base;
+            s.stage = format!("第 {}/{} 部：{}（{}p）", base + 1, total, title, quality);
+        });
+    } else {
+        set_status(|s| {
+            s.title = title.clone();
+            s.tags = tags.clone();
+            s.total = 1;
+            s.stage = format!("下载视频 {quality}p…");
+        });
+    }
+    applog::info(
+        "netdl",
+        format!("hanime1 下载：标题={title} 清晰度={quality}p 标签数={}", tags.len()),
+    );
+
+    // 3 轮整段重试：每轮都用 `-C -` 接着上次的字节下；33 = 服务器不支持 Range，
+    // 这时删掉残文件从头来。断网/代理抖动时这层能把整部视频救回来。
+    let mut last_error = String::new();
+    let mut size = 0u64;
+    for attempt in 0..3u32 {
+        if task_is_canceled() {
+            return Err("已取消".to_string());
+        }
+        if attempt > 0 {
+            std::thread::sleep(std::time::Duration::from_secs(2 + u64::from(attempt) * 2));
+        }
+        let mut command = curl_base();
+        command
+            .arg("-e")
+            .arg(url)
+            .arg("--max-time")
+            .arg("7200")
+            .arg("--retry")
+            .arg("5")
+            .arg("--retry-all-errors")
+            .arg("--retry-delay")
+            .arg("2")
+            .arg("-C")
+            .arg("-");
+        let cookie = cookie_for(app, url);
+        if !cookie.is_empty() {
+            command.arg("-H").arg(format!("Cookie: {cookie}"));
+        }
+        if let Some(proxy) = proxy_arg() {
+            command.arg("--proxy").arg(proxy);
+        }
+        command.arg("-o").arg(&dest).arg(&media_url);
+        let status = command
+            .status()
+            .map_err(|e| format!("调用 curl 失败：{e}"))?;
+        size = std::fs::metadata(&dest).map(|meta| meta.len()).unwrap_or(0);
+        if status.success() && size > 1024 * 1024 {
+            last_error.clear();
+            break;
+        }
+        if status.code() == Some(33) {
+            let _ = std::fs::remove_file(&dest);
+            last_error = "服务器不支持断点续传，已改整下".to_string();
+            continue;
+        }
+        last_error = format!(
+            "视频下载失败（curl {:?}，已收 {:.1} MB）",
+            status.code(),
+            size as f64 / 1024.0 / 1024.0
+        );
+    }
+    if !last_error.is_empty() {
+        return Err(format!("{last_error}；已下载部分保留，重试会续传"));
     }
 
     // 元数据 sidecar：影匣导入时可读（画匣不写影匣库，只递一张小纸条）。
@@ -2169,17 +2297,106 @@ fn run_hanime_download(app: &AppHandle, url: &str) -> Result<String, String> {
     });
     let _ = std::fs::write(&sidecar, serde_json::to_string_pretty(&meta).unwrap_or_default());
 
-    set_status(|s| {
-        s.done = 1;
-        s.path = dest.to_string_lossy().to_string();
-        s.stage = format!(
-            "已下载 {}p（{:.0} MB）：{}（到影匣导入）",
-            quality,
-            size as f64 / 1024.0 / 1024.0,
-            dest.to_string_lossy()
+    if let Some((base, total)) = progress {
+        set_status(|s| {
+            s.done = base + 1;
+            s.total = total;
+            s.stage = format!(
+                "第 {}/{} 部完成：{}（{}p，{:.0} MB）",
+                base + 1,
+                total,
+                title,
+                quality,
+                size as f64 / 1024.0 / 1024.0
+            );
+        });
+    } else {
+        set_status(|s| {
+            s.done = 1;
+            s.path = dest.to_string_lossy().to_string();
+            s.stage = format!(
+                "已下载 {}p（{:.0} MB）：{}（到影匣导入）",
+                quality,
+                size as f64 / 1024.0 / 1024.0,
+                dest.to_string_lossy()
+            );
+        });
+    }
+    Ok((dest.to_string_lossy().to_string(), quality, size))
+}
+
+/// 单部入口（兼容原调用点）。
+fn run_hanime_download(app: &AppHandle, url: &str) -> Result<String, String> {
+    if is_hanime_author_url(url) {
+        return run_hanime_author(app, url);
+    }
+    let (dest, _quality, _size) = hanime_download_one(app, url, None)?;
+    Ok(dest)
+}
+
+/// 1.4.29：作者主页整页下载——按页面顺序逐部下，默认最高画质。
+///
+/// 断链策略：
+/// - 每部 `-C -` 续传 + 3 轮重试；
+/// - 已完成（文件存在且 >1MB）直接跳过，所以**整页重试 = 从断点继续**；
+/// - 单部失败不中断整页，最后汇总「成功 N / 失败 M」，失败项再跑一次即可续。
+fn run_hanime_author(app: &AppHandle, url: &str) -> Result<String, String> {
+    set_status(|s| s.stage = "解析作者主页作品列表…".to_string());
+    let items = hanime_author_items(app, url)?;
+    if items.is_empty() {
+        return Err(
+            "作者页没解析到作品：可能页面结构变了、作者没有公开投稿，或被 Cloudflare 拦了"
+                .to_string(),
         );
+    }
+    let total = items.len();
+    applog::info("netdl", format!("hanime1 作者页：{total} 部作品 {url}"));
+    set_status(|s| {
+        s.total = total;
+        s.done = 0;
+        s.title = format!("作者主页 {total} 部作品");
+        s.stage = format!("共 {total} 部，按顺序下载（最高画质）…");
     });
-    Ok(dest.to_string_lossy().to_string())
+
+    let mut ok = 0usize;
+    let mut failures: Vec<String> = Vec::new();
+    for (index, (video_url, title)) in items.iter().enumerate() {
+        if task_is_canceled() {
+            return Err("已取消".to_string());
+        }
+        match hanime_download_one(app, video_url, Some((index, total))) {
+            Ok(_) => ok += 1,
+            Err(error) if error == "已取消" => return Err(error),
+            Err(error) => failures.push(format!(
+                "{}：{}",
+                title,
+                error.lines().next().unwrap_or("")
+            )),
+        }
+    }
+
+    let dir = app
+        .path()
+        .download_dir()
+        .unwrap_or_else(|_| std::env::temp_dir())
+        .join("画匣视频");
+    set_status(|s| {
+        s.done = ok;
+        s.total = total;
+        s.path = dir.to_string_lossy().to_string();
+        s.stage = if failures.is_empty() {
+            format!("作者页完成：{ok}/{total} 部全部下好（最高画质）")
+        } else {
+            format!(
+                "作者页完成：成功 {ok}/{total}，失败 {}（点重试会跳过已下好的继续）",
+                failures.len()
+            )
+        };
+    });
+    if ok == 0 {
+        return Err(format!("全部失败：{}", failures.join("；")));
+    }
+    Ok(dir.to_string_lossy().to_string())
 }
 
 fn run_18comic_download(app: &AppHandle, url: &str) -> Result<String, String> {

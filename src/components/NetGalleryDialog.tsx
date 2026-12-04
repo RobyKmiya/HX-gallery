@@ -566,7 +566,7 @@ export default function NetGalleryDialog({
             value={url}
             onChange={(event) => setUrl(event.target.value)}
             placeholder={
-              "一行一个作品页链接，例如：\nhttps://18comic.vip/photo/1492995\nhttps://exhentai.org/g/1234567/abcdef1234/\nhttps://nhentai.net/g/615034/"
+              "一行一个作品页链接，例如：\nhttps://18comic.vip/photo/1492995\nhttps://exhentai.org/g/1234567/abcdef1234/\nhttps://nhentai.net/g/615034/\nhttps://hanime1.me/user/293055/uploaded（作者主页：整页按顺序下载）"
             }
             spellCheck={false}
             rows={3}
@@ -580,7 +580,8 @@ export default function NetGalleryDialog({
           />
           <div className="net-dl-compose-bar">
             <p className="net-dl-tip">
-              支持 exhentai / e-hentai / nhentai / 18comic（单章 /photo/）。
+              支持 exhentai / e-hentai / nhentai / 18comic（单章 /photo/）/ hanime1（视频页或作者主页
+              <code>{"/user/<id>/uploaded"}</code>，整页按顺序下、默认最高画质、可断点续传）。
               需要登录时，在内置浏览器登录后到「设置 → 浏览器数据 → 登录态」保存站点域名。
             </p>
             <button type="button" className="btn btn-primary" onClick={() => void startAll()}>
