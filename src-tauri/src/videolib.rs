@@ -1418,14 +1418,25 @@ pub fn import_downloaded_video(
     }
 
     let (duration, width, height, codec_video, codec_audio) = probe_video(path);
-    let mut tag_text = tags.join(",");
+    // 标签去重（不区分大小写）：sidecar 里的标签本身可能已经带 1080p，
+    // 再追加画质就会出现「1080p,1080p」（2026-12-05 补录的 62 部就是这样）。
+    let mut clean_tags: Vec<String> = Vec::new();
+    for tag in tags {
+        let tag = tag.trim();
+        if tag.is_empty() {
+            continue;
+        }
+        if !clean_tags.iter().any(|value| value.eq_ignore_ascii_case(tag)) {
+            clean_tags.push(tag.to_string());
+        }
+    }
     if quality > 0 {
         let quality_tag = format!("{quality}p");
-        if !tag_text.is_empty() {
-            tag_text.push(',');
+        if !clean_tags.iter().any(|value| value.eq_ignore_ascii_case(&quality_tag)) {
+            clean_tags.push(quality_tag);
         }
-        tag_text.push_str(&quality_tag);
     }
+    let tag_text = clean_tags.join(",");
     let note = source_url.to_string();
     let tx = conn
         .transaction()
@@ -1457,7 +1468,7 @@ pub fn import_downloaded_video(
     )
     .map_err(|error| format!("写入影匣库失败：{error}"))?;
     let video_id = tx.last_insert_rowid();
-    for name in tags.iter().filter(|value| !value.trim().is_empty()) {
+    for name in clean_tags.iter() {
         let name = name.trim();
         tx.execute(
             "INSERT OR IGNORE INTO tags(name, category, weight, created_at) VALUES(?1,'tag',0,?2)",
