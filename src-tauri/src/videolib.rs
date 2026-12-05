@@ -1428,7 +1428,25 @@ fn pick_ingest_folder(
     let counts = folder_counts(conn);
     match folders.last() {
         Some((number, path)) => {
-            let used = counts.get(&(*number as i64)).copied().unwrap_or(0);
+            // 1.4.35：物理文件也计数（只算视频，sidecar 不算）。1.4.34 只看库计数，
+            // 结果 10 号夹被塞到 202 条——超出影匣「每夹 200」的规矩。
+            let db_used = counts.get(&(*number as i64)).copied().unwrap_or(0);
+            let physical = std::fs::read_dir(path)
+                .map(|entries| {
+                    entries
+                        .flatten()
+                        .filter(|entry| {
+                            let p = entry.path();
+                            p.is_file()
+                                && matches!(
+                                    p.extension().and_then(|v| v.to_str()).unwrap_or("").to_lowercase().as_str(),
+                                    "mp4" | "webm" | "mkv"
+                                )
+                        })
+                        .count() as i64
+                })
+                .unwrap_or(0);
+            let used = db_used.max(physical);
             if used < FOLDER_CAP {
                 return Ok((*number as i64, path.clone()));
             }
@@ -1473,7 +1491,25 @@ fn move_file(src: &std::path::Path, dest: &std::path::Path) -> Result<(), String
         return Ok(());
     }
     // 跨盘（D: → F:）rename 会失败，退回复制 + 删除源文件。
-    std::fs::copy(src, dest).map_err(|error| format!("复制到影匣库失败：{error}"))?;
+    //
+    // 1.4.35：先写 `.part` 再改名。1.4.34 直接 copy 到正式名，应用中途退出会留下
+    // 「看起来完整、其实半截」的 mp4（影匣扫描/播放都会中招）。
+    let part = dest.with_extension(format!(
+        "{}part",
+        dest.extension()
+            .and_then(|v| v.to_str())
+            .map(|ext| format!("{ext}."))
+            .unwrap_or_default()
+    ));
+    let _ = std::fs::remove_file(&part);
+    std::fs::copy(src, &part).map_err(|error| format!("复制到影匣库失败：{error}"))?;
+    let expected = std::fs::metadata(src).map(|m| m.len()).unwrap_or(0);
+    let written = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
+    if expected != 0 && written != expected {
+        let _ = std::fs::remove_file(&part);
+        return Err(format!("复制不完整（{written}/{expected} 字节），已清理"));
+    }
+    std::fs::rename(&part, dest).map_err(|error| format!("改名失败：{error}"))?;
     std::fs::remove_file(src).map_err(|error| format!("删除源文件失败：{error}"))?;
     Ok(())
 }
