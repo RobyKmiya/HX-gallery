@@ -2213,12 +2213,9 @@ fn hanime_download_one(
         .cloned()
         .ok_or_else(|| "没有可用的视频清晰度".to_string())?;
 
-    let dir = app
-        .path()
-        .download_dir()
-        .unwrap_or_else(|_| std::env::temp_dir())
-        .join("画匣视频");
-    std::fs::create_dir_all(&dir).map_err(|e| format!("建下载目录失败：{e}"))?;
+    // 1.4.34：不再下到「下载/画匣视频」——直接落影匣库的 .vault/incoming（同一块盘），
+    // 下完再归夹，半截文件不会被影匣扫描当成品（管理员要求：视频归入 Supervideo）。
+    let dir = crate::videolib::incoming_dir()?;
     let dest = dir.join(format!("{}-{quality}p.mp4", sanitize(&title)));
 
     // 已完成跳过：文件在且大于 1MB 就当下好了（重试整页时直接续下一部）。

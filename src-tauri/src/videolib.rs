@@ -1370,14 +1370,125 @@ fn probe_video(path: &std::path::Path) -> (f64, i64, i64, String, String) {
     (duration, width, height, codec_video, codec_audio)
 }
 
-/// 登记一条下载好的视频（幂等）。返回 true = 新增。
-pub fn import_downloaded_video(
+/// 影匣收录规矩：每夹 200 条，只往最后一号夹追加，装满才开下一号。
+const FOLDER_CAP: i64 = 200;
+
+/// 库里现有的数字夹（`1`、`2`…），按编号升序。旧的 `0-199` 区间夹也折成编号。
+fn numeric_folders(root: &std::path::Path) -> Vec<(u64, std::path::PathBuf)> {
+    let mut out: Vec<(u64, std::path::PathBuf)> = Vec::new();
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return out;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        let trimmed = name.trim();
+        let number = if let Ok(value) = trimmed.parse::<u64>() {
+            if value > 0 { Some(value) } else { None }
+        } else if let Some((start, _)) = trimmed.split_once('-') {
+            start
+                .trim()
+                .parse::<u64>()
+                .ok()
+                .map(|value| value / FOLDER_CAP as u64 + 1)
+        } else {
+            None
+        };
+        if let Some(number) = number {
+            out.push((number, path));
+        }
+    }
+    out.sort_by_key(|(number, _)| *number);
+    out
+}
+
+fn folder_counts(conn: &Connection) -> std::collections::HashMap<i64, i64> {
+    let mut out = std::collections::HashMap::new();
+    if let Ok(mut statement) = conn.prepare(
+        "SELECT folder_no, COUNT(*) FROM videos WHERE trashed = 0 AND folder_no > 0 GROUP BY folder_no",
+    ) {
+        if let Ok(rows) = statement.query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))) {
+            for (folder, count) in rows.flatten() {
+                out.insert(folder, count);
+            }
+        }
+    }
+    out
+}
+
+/// 取下一个可写入的夹：最后一号夹没满就用它，满了在库里新建 `N+1`（不是新库，只是新夹）。
+fn pick_ingest_folder(
+    conn: &Connection,
+    root: &std::path::Path,
+) -> Result<(i64, std::path::PathBuf), String> {
+    let folders = numeric_folders(root);
+    let counts = folder_counts(conn);
+    match folders.last() {
+        Some((number, path)) => {
+            let used = counts.get(&(*number as i64)).copied().unwrap_or(0);
+            if used < FOLDER_CAP {
+                return Ok((*number as i64, path.clone()));
+            }
+            let next = (*number as i64) + 1;
+            let dir = root.join(next.to_string());
+            std::fs::create_dir_all(&dir).map_err(|error| format!("建 {next} 号夹失败：{error}"))?;
+            Ok((next, dir))
+        }
+        None => {
+            let dir = root.join("1");
+            std::fs::create_dir_all(&dir).map_err(|error| format!("建 1 号夹失败：{error}"))?;
+            Ok((1, dir))
+        }
+    }
+}
+
+/// 夹内不重名的落盘名（冲突加 (2)、(3)…，与影匣 importer 同一套）。
+fn unique_target_name(dir: &std::path::Path, file_name: &str) -> std::path::PathBuf {
+    let stem = std::path::Path::new(file_name)
+        .file_stem()
+        .and_then(|v| v.to_str())
+        .unwrap_or(file_name);
+    let ext = std::path::Path::new(file_name)
+        .extension()
+        .and_then(|v| v.to_str())
+        .unwrap_or("mp4");
+    let first = dir.join(file_name);
+    if !first.exists() {
+        return first;
+    }
+    for index in 2..1000 {
+        let candidate = dir.join(format!("{stem}({index}).{ext}"));
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    dir.join(format!("{stem}-{}.{ext}", now_ms()))
+}
+
+fn move_file(src: &std::path::Path, dest: &std::path::Path) -> Result<(), String> {
+    if std::fs::rename(src, dest).is_ok() {
+        return Ok(());
+    }
+    // 跨盘（D: → F:）rename 会失败，退回复制 + 删除源文件。
+    std::fs::copy(src, dest).map_err(|error| format!("复制到影匣库失败：{error}"))?;
+    std::fs::remove_file(src).map_err(|error| format!("删除源文件失败：{error}"))?;
+    Ok(())
+}
+
+/// 插入或更新一条视频记录（按 path 幂等），返回 (video_id, 是否新增)。
+fn upsert_video_row(
+    conn: &Connection,
     path: &std::path::Path,
     title: &str,
     source_url: &str,
     tags: &[String],
     quality: u32,
-) -> Result<bool, String> {
+    folder_no: i64,
+    slot_no: i64,
+) -> Result<(i64, bool), String> {
     let path_text = path.to_string_lossy().to_string();
     let meta = std::fs::metadata(path).map_err(|error| format!("读文件信息失败：{error}"))?;
     let size = meta.len() as i64;
@@ -1398,28 +1509,7 @@ pub fn import_downloaded_video(
         .unwrap_or("mp4")
         .to_lowercase();
 
-    let (mut conn, _) = open_db_rw()?;
-    let existing: Option<i64> = conn
-        .query_row(
-            "SELECT id FROM videos WHERE path = ?1 AND entry_index = 0",
-            [&path_text],
-            |row| row.get(0),
-        )
-        .ok();
-    if let Some(id) = existing {
-        // 已登记：只补来源与标签，不重复插。
-        let _ = conn.execute(
-            "UPDATE videos SET source_url = CASE WHEN ?2 <> '' THEN ?2 ELSE source_url END,
-                source_site = 'hanime1.me', tag_text = CASE WHEN ?3 <> '' THEN ?3 ELSE tag_text END
-             WHERE id = ?1",
-            rusqlite::params![id, source_url, tags.join(",")],
-        );
-        return Ok(false);
-    }
-
-    let (duration, width, height, codec_video, codec_audio) = probe_video(path);
-    // 标签去重（不区分大小写）：sidecar 里的标签本身可能已经带 1080p，
-    // 再追加画质就会出现「1080p,1080p」（2026-12-05 补录的 62 部就是这样）。
+    // 标签去重（不区分大小写）：sidecar 里的标签可能已带 1080p。
     let mut clean_tags: Vec<String> = Vec::new();
     for tag in tags {
         let tag = tag.trim();
@@ -1437,16 +1527,34 @@ pub fn import_downloaded_video(
         }
     }
     let tag_text = clean_tags.join(",");
-    let note = source_url.to_string();
-    let tx = conn
-        .transaction()
-        .map_err(|error| format!("开启事务失败：{error}"))?;
-    tx.execute(
+
+    let existing: Option<i64> = conn
+        .query_row(
+            "SELECT id FROM videos WHERE path = ?1 AND entry_index = 0",
+            [&path_text],
+            |row| row.get(0),
+        )
+        .ok();
+    if let Some(id) = existing {
+        conn.execute(
+            "UPDATE videos SET file_name=?2, size_bytes=?3, mtime=?4, folder_no=?5, slot_no=?6,
+                source_site='hanime1.me',
+                source_url = CASE WHEN ?7 <> '' THEN ?7 ELSE source_url END,
+                tag_text = CASE WHEN ?8 <> '' THEN ?8 ELSE tag_text END
+             WHERE id=?1",
+            rusqlite::params![id, file_name, size, mtime, folder_no, slot_no, source_url, tag_text],
+        )
+        .map_err(|error| format!("更新影匣库失败：{error}"))?;
+        return Ok((id, false));
+    }
+
+    let (duration, width, height, codec_video, codec_audio) = probe_video(path);
+    conn.execute(
         "INSERT INTO videos (path, file_name, container, size_bytes, mtime, duration_sec,
             width, height, codec_video, codec_audio, entry_index, entry_count, added_at,
-            note, tag_text, import_seq, source_url, source_site)
+            note, tag_text, import_seq, folder_no, slot_no, source_url, source_site)
          VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,0,1,?11,?12,?13,
-            (SELECT COALESCE(MAX(import_seq),0)+1 FROM videos),?14,'hanime1.me')",
+            (SELECT COALESCE(MAX(import_seq),0)+1 FROM videos),?14,?15,?16,'hanime1.me')",
         rusqlite::params![
             path_text,
             file_name,
@@ -1458,116 +1566,265 @@ pub fn import_downloaded_video(
             height,
             codec_video,
             codec_audio,
-            // 1.4.32：added_at 用文件 mtime——补录 62 部时能保持下载顺序，
-            // 影匣「最近入库」按 added_at DESC 排，不会全挤在同一秒。
             if mtime > 0 { mtime } else { now_ms() / 1000 },
-            note,
+            source_url,
             tag_text,
+            folder_no,
+            slot_no,
             source_url
         ],
     )
     .map_err(|error| format!("写入影匣库失败：{error}"))?;
-    let video_id = tx.last_insert_rowid();
+    let video_id = conn.last_insert_rowid();
     for name in clean_tags.iter() {
-        let name = name.trim();
-        tx.execute(
+        conn.execute(
             "INSERT OR IGNORE INTO tags(name, category, weight, created_at) VALUES(?1,'tag',0,?2)",
             rusqlite::params![name, now_ms() / 1000],
         )
         .map_err(|error| format!("写标签失败：{error}"))?;
-        let tag_id: i64 = tx
+        let tag_id: i64 = conn
             .query_row("SELECT id FROM tags WHERE name = ?1", [name], |row| row.get(0))
             .map_err(|error| format!("读标签失败：{error}"))?;
-        tx.execute(
+        conn.execute(
             "INSERT OR IGNORE INTO video_tags(video_id, tag_id) VALUES(?1, ?2)",
             rusqlite::params![video_id, tag_id],
         )
         .map_err(|error| format!("关联标签失败：{error}"))?;
     }
-    tx.commit().map_err(|error| format!("提交失败：{error}"))?;
-    Ok(true)
+    Ok((video_id, true))
 }
 
-/// 扫「下载/画匣视频」把还没登记的 mp4 补录进影匣库（含 sidecar 元数据）。
-///
-/// 管理员已经下好 62 部但都是空白——启动后跑一次就能全部出现在「最近添加」。
-pub fn import_video_downloads(app: &AppHandle) -> usize {
-    let dir = app
-        .path()
-        .download_dir()
-        .unwrap_or_else(|_| std::env::temp_dir())
-        .join("画匣视频");
-    let Ok(entries) = std::fs::read_dir(&dir) else {
-        return 0;
-    };
-    let mut imported = 0usize;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if !path.is_file() {
-            continue;
-        }
-        let ext = path
-            .extension()
+/// 把一部视频收进影匣库：先按 200/夹 规则选目标夹并移动文件，再登记。
+/// 跨盘复制 + 入库在一把事务外顺序做；失败会返回错误，源文件尽量保留。
+pub fn ingest_to_library(
+    src: &std::path::Path,
+    title: &str,
+    source_url: &str,
+    tags: &[String],
+    quality: u32,
+) -> Result<std::path::PathBuf, String> {
+    let root = library_root()?;
+    let (conn, _) = open_db_rw()?;
+    let (folder_no, dir) = pick_ingest_folder(&conn, &root)?;
+    let source_name = src
+        .file_name()
+        .and_then(|v| v.to_str())
+        .unwrap_or("video.mp4")
+        .to_string();
+    let target = unique_target_name(&dir, &source_name);
+
+    // 1.4.34：移动前先看这条源文件是否已经登记过（1.4.32 曾按 D 盘路径入库）。
+    // 有就改它的 path/folder/slot，不能再插新行——否则库里留下指向旧路径的幽灵记录。
+    let source_text = src.to_string_lossy().to_string();
+    let existing_id: Option<i64> = conn
+        .query_row(
+            "SELECT id FROM videos WHERE path = ?1 AND entry_index = 0",
+            [&source_text],
+            |row| row.get(0),
+        )
+        .ok();
+
+    // 先落盘再登记：移动失败不写库，避免出现「库里有、盘上没有」的幽灵行。
+    move_file(src, &target)?;
+    let used: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM videos WHERE folder_no = ?1 AND trashed = 0",
+            [folder_no],
+            |row| row.get(0),
+        )
+        .unwrap_or(0);
+    let slot_no = used + 1;
+
+    // 同名 sidecar 一并搬过去（不参与扫描，只作来源存证）。
+    let sidecar_src = src.with_file_name(format!(
+        "{}.hxmeta.json",
+        src.file_stem().and_then(|v| v.to_str()).unwrap_or("video")
+    ));
+    if sidecar_src.is_file() {
+        let sidecar_dst = target.with_file_name(format!(
+            "{}.hxmeta.json",
+            target.file_stem().and_then(|v| v.to_str()).unwrap_or("video")
+        ));
+        let _ = std::fs::rename(&sidecar_src, &sidecar_dst);
+    }
+
+    if let Some(id) = existing_id {
+        let meta = std::fs::metadata(&target).map_err(|error| format!("读文件信息失败：{error}"))?;
+        let mtime = meta
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|value| value.as_secs() as i64)
+            .unwrap_or(0);
+        let file_name = target
+            .file_name()
             .and_then(|v| v.to_str())
-            .unwrap_or("")
-            .to_lowercase();
-        if !matches!(ext.as_str(), "mp4" | "webm" | "mkv") {
-            continue;
-        }
-        let stem = path
-            .file_stem()
-            .and_then(|v| v.to_str())
-            .unwrap_or("video")
+            .unwrap_or(&source_name)
             .to_string();
-        // sidecar 优先：标题/来源/标签/画质都是下载时写好的。
-        let sidecar = path.with_file_name(format!("{stem}.hxmeta.json"));
-        let mut title = stem.clone();
-        let mut source = String::new();
-        let mut tags: Vec<String> = Vec::new();
-        let mut quality = 0u32;
-        if let Ok(text) = std::fs::read_to_string(&sidecar) {
-            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
-                if let Some(value) = value.get("title").and_then(|v| v.as_str()) {
-                    if !value.trim().is_empty() {
-                        title = value.to_string();
-                    }
+        conn.execute(
+            "UPDATE videos SET path=?2, file_name=?3, size_bytes=?4, mtime=?5,
+                folder_no=?6, slot_no=?7,
+                source_url = CASE WHEN ?8 <> '' THEN ?8 ELSE source_url END
+             WHERE id=?1",
+            rusqlite::params![
+                id,
+                target.to_string_lossy().to_string(),
+                file_name,
+                meta.len() as i64,
+                mtime,
+                folder_no,
+                slot_no,
+                source_url
+            ],
+        )
+        .map_err(|error| format!("更新影匣库路径失败：{error}"))?;
+        return Ok(target);
+    }
+    upsert_video_row(&conn, &target, title, source_url, tags, quality, folder_no, slot_no)?;
+    Ok(target)
+}
+
+/// 1.4.34：下载中的临时目录（`.vault/incoming`）——不放进编号夹，
+/// 避免半截文件被影匣扫描当成品；下完再 ingest_to_library 归夹。
+pub fn incoming_dir() -> Result<std::path::PathBuf, String> {
+    let root = library_root()?;
+    let dir = root.join(".vault").join("incoming");
+    std::fs::create_dir_all(&dir).map_err(|error| format!("建 incoming 目录失败：{error}"))?;
+    Ok(dir)
+}
+
+/// 统一入口：把一部下载好的视频收进影匣库（自动归夹 / 补登记）。
+pub fn import_downloaded_video(
+    path: &std::path::Path,
+    title: &str,
+    source_url: &str,
+    tags: &[String],
+    quality: u32,
+) -> Result<bool, String> {
+    let root = library_root()?;
+    let inside = path.starts_with(&root);
+    let in_vault = inside
+        && path
+            .components()
+            .any(|part| part.as_os_str().to_string_lossy().eq_ignore_ascii_case(".vault"));
+    if inside && !in_vault {
+        // 已经躺在编号夹里：只补登记，别再移动。
+        let (conn, _) = open_db_rw()?;
+        let (folder_no, _dir) = pick_ingest_folder(&conn, &root)?;
+        let used: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM videos WHERE folder_no = ?1 AND trashed = 0",
+                [folder_no],
+                |row| row.get(0),
+            )
+            .unwrap_or(0);
+        let (_, created) =
+            upsert_video_row(&conn, path, title, source_url, tags, quality, folder_no, used + 1)?;
+        return Ok(created);
+    }
+    ingest_to_library(path, title, source_url, tags, quality).map(|_| true)
+}
+
+fn read_sidecar(path: &std::path::Path) -> (String, String, Vec<String>, u32) {
+    let stem = path
+        .file_stem()
+        .and_then(|v| v.to_str())
+        .unwrap_or("video")
+        .to_string();
+    let sidecar = path.with_file_name(format!("{stem}.hxmeta.json"));
+    let mut title = stem.clone();
+    let mut source = String::new();
+    let mut tags: Vec<String> = Vec::new();
+    let mut quality = 0u32;
+    if let Ok(text) = std::fs::read_to_string(&sidecar) {
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
+            if let Some(value) = value.get("title").and_then(|v| v.as_str()) {
+                if !value.trim().is_empty() {
+                    title = value.to_string();
                 }
-                source = value
-                    .get("source")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                quality = value
-                    .get("quality")
-                    .and_then(|v| v.as_u64())
-                    .unwrap_or(0) as u32;
-                if let Some(list) = value.get("tags").and_then(|v| v.as_array()) {
-                    for pair in list {
-                        if let Some(pair) = pair.as_array() {
-                            if let Some(name) = pair.get(1).and_then(|v| v.as_str()) {
-                                tags.push(name.to_string());
-                            }
+            }
+            source = value.get("source").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            quality = value.get("quality").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+            if let Some(list) = value.get("tags").and_then(|v| v.as_array()) {
+                for pair in list {
+                    if let Some(pair) = pair.as_array() {
+                        if let Some(name) = pair.get(1).and_then(|v| v.as_str()) {
+                            tags.push(name.to_string());
                         }
                     }
                 }
             }
         }
-        match import_downloaded_video(&path, &title, &source, &tags, quality) {
-            Ok(true) => imported += 1,
-            Ok(false) => {}
-            Err(error) => crate::applog::warn("videolib", format!("补录失败 {stem}: {error}")),
+    }
+    (title, source, tags, quality)
+}
+
+/// 1.4.34：把「下载/画匣视频」和 `.vault/incoming` 里的视频**搬进影匣库**并按规矩归夹。
+///
+/// 管理员 2026-12-05：D 盘这批打不开/改不了，必须收进 Supervideo；不允许新建视频库。
+/// 这里逐个 ingest（选夹→移动→登记），幂等：已经在库里的会被跳过。
+pub fn move_downloads_into_library(app: &AppHandle) -> (usize, usize) {
+    let mut sources: Vec<std::path::PathBuf> = Vec::new();
+    if let Ok(dir) = app.path().download_dir() {
+        sources.push(dir.join("画匣视频"));
+    }
+    if let Ok(dir) = incoming_dir() {
+        sources.push(dir);
+    }
+    let mut moved = 0usize;
+    let mut failed = 0usize;
+    for dir in sources {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let ext = path
+                .extension()
+                .and_then(|v| v.to_str())
+                .unwrap_or("")
+                .to_lowercase();
+            if !matches!(ext.as_str(), "mp4" | "webm" | "mkv") {
+                continue;
+            }
+            let (title, source, tags, quality) = read_sidecar(&path);
+            match ingest_to_library(&path, &title, &source, &tags, quality) {
+                Ok(target) => {
+                    moved += 1;
+                    crate::applog::info(
+                        "videolib",
+                        format!("已收入影匣库：{}", target.to_string_lossy()),
+                    );
+                }
+                Err(error) => {
+                    failed += 1;
+                    crate::applog::warn(
+                        "videolib",
+                        format!("收入影匣库失败 {}：{error}", path.to_string_lossy()),
+                    );
+                }
+            }
         }
     }
-    if imported > 0 {
-        crate::applog::info("videolib", format!("下载目录补录进影匣库：{imported} 部"));
+    if moved > 0 || failed > 0 {
+        crate::applog::info(
+            "videolib",
+            format!("下载目录归库：成功 {moved}，失败 {failed}"),
+        );
     }
-    imported
+    (moved, failed)
 }
 
 /// 手动触发补录（前端「导入下载」按钮 / 启动后自动跑）。
 #[tauri::command]
-pub async fn video_import_downloads(app: AppHandle) -> Result<usize, String> {
-    tauri::async_runtime::spawn_blocking(move || import_video_downloads(&app))
-        .await
-        .map_err(|error| format!("补录任务异常结束：{error}"))
+pub async fn video_import_downloads(app: AppHandle) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let (moved, failed) = move_downloads_into_library(&app);
+        format!("成功 {moved} 部，失败 {failed} 部")
+    })
+    .await
+    .map_err(|error| format!("归库任务异常结束：{error}"))
 }

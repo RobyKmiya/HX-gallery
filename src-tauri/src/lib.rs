@@ -3314,7 +3314,7 @@ pub fn run() {    // 单实例守卫必须在建窗口之前抢：抢不到说�
                 let handle = app.handle().clone();
                 std::thread::spawn(move || {
                     std::thread::sleep(std::time::Duration::from_secs(8));
-                    crate::videolib::import_video_downloads(&handle);
+                    crate::videolib::move_downloads_into_library(&handle);
                 });
             }
             // 兜底定时器必须先于一切可能阻塞的活儿启动：外接硬盘在休眠时，
