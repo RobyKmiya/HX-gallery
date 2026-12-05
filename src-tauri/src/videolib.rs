@@ -1386,17 +1386,12 @@ fn numeric_folders(root: &std::path::Path) -> Vec<(u64, std::path::PathBuf)> {
         }
         let name = entry.file_name().to_string_lossy().to_string();
         let trimmed = name.trim();
-        let number = if let Ok(value) = trimmed.parse::<u64>() {
-            if value > 0 { Some(value) } else { None }
-        } else if let Some((start, _)) = trimmed.split_once('-') {
-            start
-                .trim()
-                .parse::<u64>()
-                .ok()
-                .map(|value| value / FOLDER_CAP as u64 + 1)
-        } else {
-            None
-        };
+        // 1.4.36：只认**纯数字夹**。库里还留着历史区间夹（`1800-1999` 之类），
+        // 它们和数字夹会映射成同一个夹号，新视频再往里塞就会重演「10 号夹 202 条」。
+        let number = trimmed
+            .parse::<u64>()
+            .ok()
+            .filter(|value| *value > 0);
         if let Some(number) = number {
             out.push((number, path));
         }
