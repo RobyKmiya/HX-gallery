@@ -2323,6 +2323,16 @@ fn hanime_download_one(
     });
     let _ = std::fs::write(&sidecar, serde_json::to_string_pretty(&meta).unwrap_or_default());
 
+    // 1.4.32：登记进影匣库，否则影匣模式/最近添加看不到（管理员 2026-12-05）。
+    {
+        let tag_names: Vec<String> = tags.iter().map(|(_, value)| value.clone()).collect();
+        match crate::videolib::import_downloaded_video(&dest, &title, url, &tag_names, quality) {
+            Ok(true) => applog::info("netdl", format!("已登记进影匣库：{}", dest.to_string_lossy())),
+            Ok(false) => applog::info("netdl", format!("影匣库已存在，跳过登记：{}", dest.to_string_lossy())),
+            Err(error) => applog::warn("netdl", format!("登记影匣库失败：{error}")),
+        }
+    }
+
     if let Some((base, total)) = progress {
         set_status(|s| {
             s.done = base + 1;

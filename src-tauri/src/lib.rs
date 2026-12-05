@@ -3308,6 +3308,15 @@ pub fn run() {    // 单实例守卫必须在建窗口之前抢：抢不到说�
                 let state = AppState::new(app.handle());
                 app.manage(state);
             }
+            // 1.4.32：启动后补录「下载/画匣视频」里还没进影匣库的视频
+            // （管理员 2026-12-05：下好 62 部但影匣看不到）。幂等，重复启动无副作用。
+            {
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(8));
+                    crate::videolib::import_video_downloads(&handle);
+                });
+            }
             // 兜底定时器必须先于一切可能阻塞的活儿启动：外接硬盘在休眠时，
             // 下面 AppState::new → db::open_library 会把 setup 整个卡住几十秒。
             // 前端首帧就绪会调 splash_finish 正常交接；这条定时器防的是
@@ -3572,6 +3581,7 @@ pub fn run() {    // 单实例守卫必须在建窗口之前抢：抢不到说�
             videolib::video_add_to_collection,
             videolib::video_set_trashed,
             videolib::video_capture_cover,
+            videolib::video_import_downloads,
             applog::log_frontend,
             applog::read_app_log,
             applog::search_app_log,
