@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OpenFlags};
 use serde::Serialize;
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 
 #[derive(Serialize, Clone)]
 pub struct VideoItem {
@@ -1338,7 +1338,7 @@ fn probe_video(path: &std::path::Path) -> (f64, i64, i64, String, String) {
         .get("format")
         .and_then(|f| f.get("duration"))
         .and_then(|d| d.as_str())
-        .and_then(|d| d.parse::<f64>())
+        .and_then(|d| d.parse::<f64>().ok())
         .unwrap_or(0.0);
     let mut width = 0i64;
     let mut height = 0i64;
