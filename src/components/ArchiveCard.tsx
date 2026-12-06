@@ -75,9 +75,59 @@ function ArchiveCard({
   const [holoOn] = useState(() => holoActiveFor("archive"));
   const [holoStrength] = useState(readHoloStrength);
 
+  /* M4.1：光斑只写 CSS 变量；坐标与 DOM rect 都放在 ref，避免每帧重渲染。 */
+  const cardRef = useRef<HTMLElement>(null);
+  const coverRef = useRef<HTMLDivElement>(null);
+  const pointerFrameRef = useRef<number | null>(null);
+  const pointerResetTimerRef = useRef<number | null>(null);
+  const pointerRectsRef = useRef<{ card: DOMRect; cover: DOMRect } | null>(null);
+  const pointerPointRef = useRef({ cardX: 50, cardY: 50, coverX: 50, coverY: 50 });
+
+  /* M4.7：收藏入口与评分变化共用一套三粒子回执。 */
+  const receiptKeyRef = useRef(0);
+  const previousRatingRef = useRef(card.rating);
+  const [receipt, setReceipt] = useState<{
+    key: number;
+    target: "favorite" | "rating";
+  } | null>(null);
+
+  /* M4.9：用封面 URL 标识加载态，切封面时不会沿用上一张的 is-loaded。 */
+  const [loadedCover, setLoadedCover] = useState<string | null>(null);
+  const [settledCover, setSettledCover] = useState<string | null>(null);
+
+  const triggerReceipt = (target: "favorite" | "rating") => {
+    receiptKeyRef.current += 1;
+    setReceipt({ key: receiptKeyRef.current, target });
+  };
+
   useEffect(() => {
     setImageFailed(false);
   }, [card.coverPath]);
+
+  useEffect(() => {
+    if (previousRatingRef.current === card.rating) return;
+    previousRatingRef.current = card.rating;
+    triggerReceipt("rating");
+  }, [card.rating]);
+
+  /* 动画结束由 onAnimationEnd 清节点；定时器只做 reduced-motion 兜底。 */
+  useEffect(() => {
+    if (!receipt) return;
+    const timer = window.setTimeout(() => setReceipt(null), 520);
+    return () => window.clearTimeout(timer);
+  }, [receipt]);
+
+  useEffect(
+    () => () => {
+      if (pointerFrameRef.current !== null) {
+        window.cancelAnimationFrame(pointerFrameRef.current);
+      }
+      if (pointerResetTimerRef.current !== null) {
+        window.clearTimeout(pointerResetTimerRef.current);
+      }
+    },
+    [],
+  );
 
   const cover =
     card.coverPath && !imageFailed ? assetUrl(card.coverPath) : null;
@@ -121,6 +171,87 @@ function ArchiveCard({
     return () => window.removeEventListener("huaxia:cancel-card-click", cancel);
   }, []);
 
+  const handlePointerEnter = () => {
+    const cardElement = cardRef.current;
+    const coverElement = coverRef.current;
+    if (!cardElement || !coverElement) return;
+    if (pointerResetTimerRef.current !== null) {
+      window.clearTimeout(pointerResetTimerRef.current);
+      pointerResetTimerRef.current = null;
+    }
+    cardElement.classList.remove("is-spotlight-resetting");
+    pointerRectsRef.current = {
+      card: cardElement.getBoundingClientRect(),
+      cover: coverElement.getBoundingClientRect(),
+    };
+  };
+
+  const handlePointerMove = (event: ReactPointerEvent<HTMLElement>) => {
+    if (event.pointerType !== "mouse") return;
+    const rects = pointerRectsRef.current;
+    if (!rects) return;
+    const point = pointerPointRef.current;
+    point.cardX = Math.min(
+      100,
+      Math.max(0, ((event.clientX - rects.card.left) / rects.card.width) * 100),
+    );
+    point.cardY = Math.min(
+      100,
+      Math.max(0, ((event.clientY - rects.card.top) / rects.card.height) * 100),
+    );
+    point.coverX = Math.min(
+      100,
+      Math.max(0, ((event.clientX - rects.cover.left) / rects.cover.width) * 100),
+    );
+    point.coverY = Math.min(
+      100,
+      Math.max(0, ((event.clientY - rects.cover.top) / rects.cover.height) * 100),
+    );
+    if (pointerFrameRef.current !== null) return;
+    pointerFrameRef.current = window.requestAnimationFrame(() => {
+      pointerFrameRef.current = null;
+      const cardElement = cardRef.current;
+      if (!cardElement) return;
+      const next = pointerPointRef.current;
+      cardElement.style.setProperty("--mx", `${next.coverX}%`);
+      cardElement.style.setProperty("--my", `${next.coverY}%`);
+      if (holoOn) {
+        cardElement.style.setProperty("--holo-x", `${next.cardX}%`);
+        cardElement.style.setProperty("--holo-y", `${next.cardY}%`);
+      }
+    });
+  };
+
+  const handlePointerDown = (event: ReactPointerEvent<HTMLElement>) => {
+    const target = event.target as HTMLElement;
+    if (!target.closest("button")) {
+      cardRef.current?.classList.add("is-pressing");
+    }
+    onDragStart?.(card, event);
+  };
+
+  const handlePointerUp = () => {
+    cardRef.current?.classList.remove("is-pressing");
+  };
+
+  const handlePointerLeave = () => {
+    handlePointerUp();
+    const cardElement = cardRef.current;
+    pointerRectsRef.current = null;
+    if (pointerFrameRef.current !== null) {
+      window.cancelAnimationFrame(pointerFrameRef.current);
+      pointerFrameRef.current = null;
+    }
+    if (!cardElement) return;
+    cardElement.classList.add("is-spotlight-resetting");
+    cardElement.style.setProperty("--mx", "50%");
+    cardElement.style.setProperty("--my", "50%");
+    pointerResetTimerRef.current = window.setTimeout(() => {
+      cardElement.classList.remove("is-spotlight-resetting");
+      pointerResetTimerRef.current = null;
+    }, 320);
+  };
+
   const activate = (event?: ReactMouseEvent) => {
     // M4：Ctrl/Cmd/Shift 点选一律走宿主的选择状态机，不开详情。
     const wantsSelection =
@@ -142,6 +273,7 @@ function ArchiveCard({
 
   return (
     <article
+      ref={cardRef}
       data-card-id={card.id}
       /*
         1.4.11（管理员点名「拖到对应位置不能实现功能分离，拖放之后默认都是
@@ -155,26 +287,20 @@ function ArchiveCard({
         selectionMode ? " is-selecting" : ""
       }${selected ? " is-selected" : ""}${holoOn ? " holo-host" : ""}`}
       style={
-        holoOn
-          ? ({ ["--holo-strength" as string]: holoStrength / 100 } as React.CSSProperties)
-          : undefined
+        {
+          // 封面清晰化延迟封顶 80ms；不依赖父组件传 index，卡片仍可独立 memo。
+          ["--i" as string]: Math.abs(card.id) % 11,
+          ...(holoOn
+            ? { ["--holo-strength" as string]: holoStrength / 100 }
+            : {}),
+        } as React.CSSProperties
       }
-      onPointerMove={
-        holoOn
-          ? (event) => {
-              // 1.4.6：镭射反光跟随指针。直接写 CSS 变量，不 setState——
-              // 每帧重渲染整张卡片会掉帧（拖拽卡顿的教训）。
-              const rect = event.currentTarget.getBoundingClientRect();
-              const x = ((event.clientX - rect.left) / rect.width) * 100;
-              const y = ((event.clientY - rect.top) / rect.height) * 100;
-              event.currentTarget.style.setProperty("--holo-x", `${x}%`);
-              event.currentTarget.style.setProperty("--holo-y", `${y}%`);
-            }
-          : undefined
-      }
-      onPointerDown={
-        onDragStart ? (event) => onDragStart(card, event) : undefined
-      }
+      onPointerEnter={handlePointerEnter}
+      onPointerMove={handlePointerMove}
+      onPointerLeave={handlePointerLeave}
+      onPointerDown={handlePointerDown}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerUp}
       role="button"
       tabIndex={0}
       aria-label={
@@ -208,20 +334,32 @@ function ArchiveCard({
       onKeyDown={(event) => {
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();
+          cardRef.current?.classList.add("is-pressing");
           activate();
         }
       }}
+      onKeyUp={handlePointerUp}
     >
       {/* 1.4.6：镭射反光层。纯 CSS 变量驱动，不参与 React 重渲染。 */}
       {holoOn && <span className="holo-layer" aria-hidden="true" />}
-      <div className="archive-cover">
+      <div className="archive-cover" ref={coverRef}>
         {cover ? (
           <img
+            key={cover}
+            className={`${loadedCover === cover ? "is-loaded" : ""}${
+              settledCover === cover ? " is-settled" : ""
+            }`.trim()}
             src={cover}
             alt=""
             loading={eager ? "eager" : "lazy"}
             decoding={eager ? "sync" : "async"}
             draggable={false}
+            onLoad={() => setLoadedCover(cover)}
+            onTransitionEnd={(event) => {
+              if (event.propertyName === "opacity" && loadedCover === cover) {
+                setSettledCover(cover);
+              }
+            }}
             onError={() => setImageFailed(true)}
           />
         ) : (
@@ -229,6 +367,16 @@ function ArchiveCard({
             <LogoIcon width={28} height={28} />
             <span>{card.title.slice(0, 1).toUpperCase()}</span>
           </div>
+        )}
+
+        <span className="archive-spotlight" aria-hidden="true" />
+        {receipt && (
+          <span
+            key={`flash-${receipt.key}`}
+            className="archive-receipt-flash"
+            aria-hidden="true"
+            onAnimationEnd={() => setReceipt(null)}
+          />
         )}
 
         {/*
@@ -239,9 +387,17 @@ function ArchiveCard({
         */}
         <span className="format-badge">{card.ext.toUpperCase()}</span>
 
-        <span className="rating-badge" title={`评分 ${card.rating}`}>
+        <span
+          className={`rating-badge${
+            receipt?.target === "rating" ? " is-receipting" : ""
+          }`}
+          title={`评分 ${card.rating}`}
+        >
           <StarIcon width={10} height={10} />
           {card.rating}
+          {receipt?.target === "rating" && (
+            <ReceiptParticles key={`rating-${receipt.key}`} />
+          )}
         </span>
 
         {/*
@@ -322,12 +478,28 @@ function ArchiveCard({
           </span>
         )}
 
-        {!selectionMode && <div className="archive-hover-hint">查看详情</div>}
+        {!selectionMode && (
+          <button
+            type="button"
+            className="archive-quick is-details archive-hover-hint"
+            style={{ ["--i" as string]: 2 } as React.CSSProperties}
+            title="查看详情"
+            aria-label={`查看 ${card.title} 的详情`}
+            onClick={(event) => {
+              event.stopPropagation();
+              onOpen(card);
+            }}
+            onKeyDown={(event) => event.stopPropagation()}
+          >
+            查看详情
+          </button>
+        )}
 
         {!selectionMode && onRead && (
           <button
             type="button"
             className="archive-quick is-read"
+            style={{ ["--i" as string]: 0 } as React.CSSProperties}
             title={readLabel}
             aria-label={`${readLabel} ${card.title}`}
             onClick={(event) => {
@@ -343,16 +515,23 @@ function ArchiveCard({
         {!selectionMode && onQuickEdit && (
           <button
             type="button"
-            className="archive-quick"
+            className={`archive-quick is-favorite${
+              receipt?.target === "favorite" ? " is-receipting" : ""
+            }`}
+            style={{ ["--i" as string]: 1 } as React.CSSProperties}
             title="收藏到…"
             aria-label={`把 ${card.title} 收藏到收藏夹`}
             onClick={(event) => {
               event.stopPropagation();
+              triggerReceipt("favorite");
               onQuickEdit(card);
             }}
             onKeyDown={(event) => event.stopPropagation()}
           >
             <HeartIcon width={14} height={14} />
+            {receipt?.target === "favorite" && (
+              <ReceiptParticles key={`favorite-${receipt.key}`} />
+            )}
           </button>
         )}
       </div>
@@ -383,6 +562,31 @@ function ArchiveCard({
         )}
       </div>
     </article>
+  );
+}
+
+function ReceiptParticles() {
+  return (
+    <span className="archive-receipt" aria-hidden="true">
+      <span
+        className="archive-receipt-particle"
+        style={
+          { ["--sx" as string]: "-6px", ["--sy" as string]: "-6px" } as React.CSSProperties
+        }
+      />
+      <span
+        className="archive-receipt-particle"
+        style={
+          { ["--sx" as string]: "0px", ["--sy" as string]: "-8px" } as React.CSSProperties
+        }
+      />
+      <span
+        className="archive-receipt-particle"
+        style={
+          { ["--sx" as string]: "6px", ["--sy" as string]: "-6px" } as React.CSSProperties
+        }
+      />
+    </span>
   );
 }
 

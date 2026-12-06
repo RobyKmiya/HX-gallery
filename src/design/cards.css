@@ -21,7 +21,23 @@
 
 /* ---------- 卡片本体 ---------- */
 
+@property --mx {
+  syntax: "<percentage>";
+  inherits: true;
+  initial-value: 50%;
+}
+
+@property --my {
+  syntax: "<percentage>";
+  inherits: true;
+  initial-value: 50%;
+}
+
 .archive-card {
+  --card-lift: 0px;
+  --card-press: 1;
+  --mx: 50%;
+  --my: 50%;
   border-radius: var(--rd-lg);
   border: none;
   /* 原来的 1px 实边改成一圈 1px 内高光 + 外部阴影。
@@ -30,7 +46,9 @@
   background: var(--surface-2);
   /* 之前 transition 里写了 transform/border-color/box-shadow 三项，
    * 但 border 已经不用了，换成 transform/box-shadow。 */
-  transition: transform var(--dur-base) var(--ease-out),
+  transform: translateY(var(--card-lift)) scale(var(--card-press));
+  /* 松手回到 1 时用 spring；按下态在下方把时长压到 instant。 */
+  transition: transform var(--dur-base) var(--ease-spring),
     box-shadow var(--dur-base) var(--ease-out);
   /* 之前 translateY(-3px) 配 0.18s ease：3px 位移太小，缓动是线性的，
    * 看起来像「抖了一下」而不是「浮起来」。改成 -5px + ease-out 曲线，
@@ -39,7 +57,8 @@
 
 .archive-card:hover,
 .archive-card:focus-visible {
-  transform: translateY(-5px);
+  --card-lift: -5px;
+  transform: translateY(var(--card-lift)) scale(var(--card-press));
   box-shadow: var(--sh-hover);
   /* 去掉原来的橙色描边：hover 时用颜色描边会把封面边缘染成橙色，
    * 喧宾夺主。层次交给阴影，主题色留给「真正被选中」的态。 */
@@ -51,12 +70,30 @@
 .archive-card.is-selected {
   box-shadow: 0 0 0 2px var(--accent),
     0 12px 28px -10px rgba(0, 0, 0, 0.7);
-  transform: translateY(-3px);
+  --card-lift: -3px;
+  transform: translateY(var(--card-lift)) scale(var(--card-press));
 }
 
 .archive-card.is-selected:hover {
   box-shadow: 0 0 0 2px var(--accent),
     0 18px 36px -12px rgba(0, 0, 0, 0.8);
+}
+
+/* M4.6：按下只改 scale；按钮自身按下时不带动整张卡。 */
+.archive-card.is-pressing,
+.archive-card:active:not(:has(button:active)) {
+  --card-press: 0.985;
+  transform: translateY(var(--card-lift)) scale(var(--card-press));
+  transition-duration: var(--dur-instant);
+  transition-timing-function: var(--ease-out);
+}
+
+/* M4.1：离开后把光斑送回中心；移动中不挂 transition，保证跟手。 */
+.archive-card.is-spotlight-resetting {
+  transition: --mx var(--dur-slower) var(--ease-out),
+    --my var(--dur-slower) var(--ease-out),
+    transform var(--dur-base) var(--ease-spring),
+    box-shadow var(--dur-base) var(--ease-out);
 }
 
 /* ---------- 封面 ---------- */
@@ -73,14 +110,51 @@
 }
 
 .archive-cover img {
+  --cover-scale: 1.03;
+  opacity: 0;
+  filter: blur(10px);
+  transform: scale(var(--cover-scale));
+  transition: filter 200ms var(--ease-out), transform 200ms var(--ease-out),
+    opacity 200ms var(--ease-out);
+  /* 延迟封顶 80ms，避免 96 张封面同一帧启动 filter。 */
+  transition-delay: calc(min(var(--i, 0), 10) * 8ms);
+}
+
+/* M4.9：真封面加载完成后模糊 → 清晰；settled 后移除延迟，hover 不再滞后。 */
+.archive-cover img.is-loaded {
+  --cover-scale: 1;
+  opacity: 1;
+  filter: blur(0);
+}
+
+.archive-cover img.is-settled {
   transition: transform var(--dur-slow) var(--ease-out);
-  will-change: transform;
+  transition-delay: 0s;
 }
 
 /* hover 缩放从 1.035 提到 1.05 —— 1.035 在 200px 宽的卡上只有 3.5px 位移，
  * 几乎看不出。1.05 才有「凑近看」的暗示。 */
-.archive-card:hover .archive-cover img {
-  transform: scale(1.05);
+.archive-card:hover .archive-cover img.is-loaded {
+  --cover-scale: 1.05;
+}
+
+/* M4.1：光源层独立于既有暗化伪元素，避免互相覆盖 background。 */
+.archive-cover > .archive-spotlight {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: radial-gradient(
+    220px circle at var(--mx) var(--my),
+    var(--accent-18),
+    transparent 60%
+  );
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-std);
+  pointer-events: none;
+}
+
+.archive-card:hover .archive-spotlight {
+  opacity: 1;
 }
 
 /* 封面暗角：四角各压一层渐变，保证角标在亮色封面上也读得清。
@@ -257,17 +331,131 @@
   color: #fff;
   backdrop-filter: var(--scrim-blur);
   -webkit-backdrop-filter: var(--scrim-blur);
-  transition: opacity var(--dur-base) var(--ease-std),
-    transform var(--dur-base) var(--ease-out),
-    background var(--dur-fast) var(--ease-std),
-    border-color var(--dur-fast) var(--ease-std),
-    color var(--dur-fast) var(--ease-std);
+}
+
+/* M4.5：阅读 / 收藏 / 详情三个按钮按 --i 依次升起；队列按钮沿用旧行为。 */
+.archive-quick:not(.is-queue) {
+  opacity: 0;
+  transform: translateY(8px) scale(0.9);
+  transition: opacity var(--dur-quick) var(--ease-std),
+    transform var(--dur-base) var(--ease-out);
+  transition-delay: calc(var(--i, 0) * 50ms);
+}
+
+.archive-card:hover .archive-quick:not(.is-queue),
+.archive-card:focus-within .archive-quick:not(.is-queue),
+.archive-quick:not(.is-queue):focus-visible {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+.archive-quick:not(.is-queue):active {
+  transform: translateY(0) scale(0.94);
+  transition-duration: var(--dur-instant);
+  transition-timing-function: var(--ease-spring);
+  transition-delay: 0s;
+}
+
+/* 「查看详情」保留居中定位，但现在是第三个可聚焦快捷按钮。 */
+.archive-quick.is-details {
+  right: auto;
+  left: 50%;
+  bottom: 34%;
+  width: auto;
+  height: auto;
+  padding: 6px 14px;
+  border-radius: var(--rd-pill);
+  transform: translate(-50%, 8px) scale(0.9);
+}
+
+.archive-card:hover .archive-quick.is-details,
+.archive-card:focus-within .archive-quick.is-details,
+.archive-quick.is-details:focus-visible {
+  transform: translate(-50%, 0) scale(1);
+}
+
+.archive-quick.is-details:active {
+  transform: translate(-50%, 0) scale(0.94);
 }
 
 .archive-quick:hover {
   background: var(--accent);
   border-color: var(--accent-strong);
   color: var(--text-on-accent);
+}
+
+/* ---------- M4.7 收藏 / 评分落点 ---------- */
+
+@keyframes hx-heartbeat {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  45% {
+    transform: scale(1.18);
+  }
+}
+
+@keyframes hx-spark {
+  0% {
+    transform: translate(0, 0) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translate(var(--sx), var(--sy)) scale(0);
+    opacity: 0;
+  }
+}
+
+@keyframes hx-receipt-flash {
+  0% {
+    opacity: 0;
+  }
+  30% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.archive-quick.is-receipting > svg,
+.rating-badge.is-receipting > svg {
+  transform-origin: center;
+  animation: hx-heartbeat 300ms var(--ease-spring);
+}
+
+.archive-receipt {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+.archive-receipt-particle {
+  position: absolute;
+  left: -2px;
+  top: -2px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--accent-strong);
+  animation: hx-spark 420ms var(--ease-out) both;
+}
+
+.archive-receipt-flash {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 3;
+  width: 96px;
+  height: 96px;
+  background: radial-gradient(circle at 100% 0%, var(--accent-40), transparent 68%);
+  opacity: 0;
+  animation: hx-receipt-flash 420ms var(--ease-out) both;
+  pointer-events: none;
 }
 
 /* ---------- 文字区 ---------- */
@@ -389,4 +577,66 @@
 .series-grid > .series-grid-card {
   animation-duration: var(--dur-slow);
   animation-timing-function: var(--ease-out);
+}
+
+/* ---------- M4 reduced-motion：保留状态，去掉位移 / 缩放 / 模糊 ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .archive-card.is-pressing,
+  .archive-card:active:not(:has(button:active)) {
+    --card-press: 1;
+  }
+
+  .archive-card.is-spotlight-resetting {
+    transition: none;
+  }
+
+  .archive-cover > .archive-spotlight {
+    background: radial-gradient(
+      220px circle at 50% 50%,
+      var(--accent-18),
+      transparent 60%
+    );
+    transition: none;
+  }
+
+  .archive-cover img {
+    filter: none;
+    transform: none;
+    transition: opacity 1ms linear;
+    transition-delay: 0s;
+  }
+
+  .archive-cover img.is-loaded,
+  .archive-card:hover .archive-cover img.is-loaded {
+    filter: none;
+    transform: none;
+  }
+
+  .archive-quick:not(.is-queue),
+  .archive-card:hover .archive-quick:not(.is-queue),
+  .archive-card:focus-within .archive-quick:not(.is-queue),
+  .archive-quick:not(.is-queue):focus-visible {
+    transform: none;
+    transition: opacity 1ms linear;
+    transition-delay: 0s;
+  }
+
+  .archive-quick.is-details,
+  .archive-card:hover .archive-quick.is-details,
+  .archive-card:focus-within .archive-quick.is-details,
+  .archive-quick.is-details:focus-visible {
+    transform: translate(-50%, 0);
+  }
+
+  .archive-quick.is-receipting > svg,
+  .rating-badge.is-receipting > svg,
+  .archive-receipt-particle,
+  .archive-receipt-flash {
+    animation: none;
+  }
+
+  .archive-receipt,
+  .archive-receipt-flash {
+    display: none;
+  }
 }
