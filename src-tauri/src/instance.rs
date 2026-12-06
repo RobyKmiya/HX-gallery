@@ -29,16 +29,31 @@ mod platform {
     /// 唤醒已有窗口用的自定义消息（WM_APP + 1 起是安全的自定义区间）。
     const WM_SHOW_INSTANCE: u32 = 0x8000 + 1;
 
-    /// 主窗口标题前缀，取自 `tauri.conf.json` 的 `title`。
-    const WINDOW_TITLE_PREFIX: &str = "画匣";
+    /// 兜底匹配用的标题前缀。
+    ///
+    /// 主窗是 `影画匣 · 本地画廊`（以「影」开头），拆出去的独立窗是
+    /// `画匣 · 独立标签` / `画匣 · 内建浏览器` / `画匣 · 下载`（以「画」开头）。
+    /// 两个前缀都要认，否则主窗在精确匹配失效时连兜底都捞不回来。
+    const WINDOW_TITLE_PREFIXES: [&str; 2] = ["影画匣", "画匣"];
 
-    /// 主窗的完整标题（`tauri.conf.json` → `app.windows[0].title`）。
+    /// 主窗的完整标题（`tauri.conf.json` → `app.windows[label="main"].title`）。
     ///
     /// 光按前缀「画匣」匹配会误伤拆出的独立窗（`画匣 · 独立标签`）：
     /// 两个窗都以「画匣」开头，EnumWindows 先撞上哪个就把哪个提到前面，
     /// 用户点桌面图标想回主窗主页，结果弹的是拆出去的标签窗
     /// （2026-11-28 实机反馈）。所以优先精确匹配主窗标题。
-    const MAIN_WINDOW_TITLE: &str = "画匣 · 本地画廊";
+    ///
+    /// ## 1.5.6：改成构建期从配置注入
+    ///
+    /// 这里原本手写 `"画匣 · 本地画廊"`，而配置里早就是
+    /// `"影画匣 · 本地画廊"` —— 两处漂移导致精确匹配失效，
+    /// 且 `"影画匣 · 本地画廊".starts_with("画匣")` 也是 false，
+    /// 连兜底都匹配不上主窗，`wake_existing()` 恒返回 false，
+    /// 表现是「应用已在运行，再点桌面图标没反应」。
+    ///
+    /// 现在由 `build.rs` 从 `tauri.conf.json` 读出后经环境变量注入，
+    /// 配置是唯一真源 —— 以后改标题只改 `tauri.conf.json` 一处。
+    const MAIN_WINDOW_TITLE: &str = env!("HX_MAIN_WINDOW_TITLE");
 
     /// 持有就代表本进程是唯一实例；Drop 时释放。
     pub struct InstanceGuard {
@@ -109,7 +124,7 @@ mod platform {
             search.exact = hwnd;
             return 0;
         }
-        if title.starts_with(WINDOW_TITLE_PREFIX) {
+        if WINDOW_TITLE_PREFIXES.iter().any(|p| title.starts_with(p)) {
             if unsafe { IsWindowVisible(hwnd) } != 0 {
                 if search.visible.is_null() {
                     search.visible = hwnd; // 记下可见的，但继续找主窗
