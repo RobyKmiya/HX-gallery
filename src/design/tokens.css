@@ -87,9 +87,24 @@
    * 和 ease / ease-out 混用，同一个 hover 动作在不同控件上快慢不一。 */
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-std: cubic-bezier(0.4, 0, 0.2, 1);
-  --dur-fast: 120ms;   /* 颜色、透明度 */
-  --dur-base: 180ms;   /* 位置、尺寸 */
-  --dur-slow: 320ms;   /* 封面缩放、浮层进场 */
+  /* M0.1：真弹簧与共享元素落位。产物按任务书第四节的阻尼/刚度曲线固定。 */
+  --ease-spring-soft: linear(
+    0, 0.009, 0.035 2.1%, 0.141 4.4%, 0.281 6.7%, 0.723 12.9%,
+    0.938 17.5%, 1.017 21.8%, 1.052 25.3%, 1.049 28.3%, 1.011 33.5%,
+    0.995 36.8%, 0.988 40.3%, 0.993 47.2%, 1
+  );
+  --ease-land: linear(
+    0, 0.013, 0.052 2.4%, 0.196 4.9%, 0.649 11.3%, 0.884 15.6%,
+    1.016 20.7%, 1.029 24%, 1.014 28.7%, 1.002 34.6%, 1
+  );
+  --dur-instant: 80ms;  /* 按下、勾选等即时反馈 */
+  --dur-fast: 120ms;    /* 颜色、透明度 */
+  --dur-quick: 160ms;   /* 同层切换、交叉淡入 */
+  --dur-base: 180ms;    /* 位置、尺寸 */
+  --dur-slow: 320ms;    /* 既有值保持不变；迁移由后续专项处理 */
+  --dur-slower: 320ms;  /* 共享元素转场 */
+  --dur-cinematic: 640ms;
+  --dur-cinematic-long: 900ms;
 
   /* ---------- 层级 ----------
    * 之前 z-index 是散着手写的 30 / 60 / 200 / 999 / 1200 / 9999，
@@ -166,8 +181,13 @@
 /* 尊重系统「减少动态效果」：动效一律降到接近 0，但保留状态变化本身。 */
 @media (prefers-reduced-motion: reduce) {
   :root {
+    --dur-instant: 1ms;
     --dur-fast: 1ms;
+    --dur-quick: 1ms;
     --dur-base: 1ms;
     --dur-slow: 1ms;
+    --dur-slower: 1ms;
+    --dur-cinematic: 1ms;
+    --dur-cinematic-long: 1ms;
   }
 }
