@@ -185,6 +185,38 @@
   animation: shimmer 1.6s var(--ease-std) infinite;
 }
 
+/* ---------- M0.2：通用 stagger 工具 ----------
+ * 子项只需在 JSX 里给 `--i`；超过 8 项后封顶，避免长列表尾部等待过久。 */
+.stagger > *,
+.stagger-tight > *,
+.stagger-slow > * {
+  animation: hx-rise-in var(--dur-quick) var(--ease-out) both;
+}
+
+.stagger > * {
+  animation-delay: calc(var(--i, 0) * 32ms);
+}
+
+.stagger > *:nth-child(n + 9) {
+  animation-delay: 220ms;
+}
+
+.stagger-tight > * {
+  animation-delay: calc(var(--i, 0) * 16ms);
+}
+
+.stagger-tight > *:nth-child(n + 9) {
+  animation-delay: 112ms;
+}
+
+.stagger-slow > * {
+  animation-delay: calc(var(--i, 0) * 48ms);
+}
+
+.stagger-slow > *:nth-child(n + 9) {
+  animation-delay: 336ms;
+}
+
 /* ---------- 减少动态效果：全部降级 ----------
  * 之前只有 token 层做了降级，App.css 里手写的 animation 不受影响。
  * 这里把「会位移/缩放」的动效全部关掉，只保留透明度变化
@@ -200,6 +232,9 @@
   }
 
   /* 位移/缩放类动效直接关掉（1ms 内完成位移等于瞬移，观感上是「没有动画」）。 */
+  .stagger > *,
+  .stagger-tight > *,
+  .stagger-slow > *,
   .nav-row.is-removing,
   .nav-row.is-entering,
   .collection-item.is-entering,
