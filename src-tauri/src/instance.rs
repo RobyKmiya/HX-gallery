@@ -196,3 +196,100 @@ mod platform {
 }
 
 pub use platform::{acquire, wake_existing, InstanceGuard};
+
+use crate::startup::PrevState;
+
+/// 抢单实例；抢不到就判断对方到底是「正在启动」「已卡死」还是「正常运行」。
+///
+/// ## 为什么要分这三种
+///
+/// 1.5.6 之前这里只有一条路：`acquire()` 失败 → `wake_existing()` 失败 → 静默
+/// `return`。GUI 子系统下 `eprintln!` 没有落点，于是「上一个实例卡在 WebView2
+/// 初始化、窗口还没建出来」这种情况，用户看到的就是**双击图标毫无反应**，
+/// 而且会一直没反应（互斥体被那个僵着的进程捏着），只能去任务管理器结束它。
+///
+/// 现在：
+/// - 对方刚起来不到 90 秒且没到 ready → 正在启动，先多次尝试唤回，仍然不行就
+///   明确告诉用户「正在启动中」并退出（不抢、不误杀）；
+/// - 对方超过 90 秒还没 ready（或进程已经没了）→ 判定卡死，结束它，接管启动；
+/// - 对方已经 ready 却找不到窗口 → 大概率被老板键藏了/窗口没挂标题，提示用户
+///   用 Ctrl+Shift+H 或再点一次，绝不杀。
+pub fn acquire_or_takeover() -> Option<InstanceGuard> {
+    if let Some(guard) = acquire() {
+        return Some(guard);
+    }
+
+    // 已有实例。先给几秒钟的耐心：对方可能刚好在建窗，标题还没挂上。
+    for attempt in 0..10 {
+        if wake_existing() {
+            crate::startup::note(format!(
+                "已有实例在运行，第 {} 次尝试唤回窗口成功，本次启动退出",
+                attempt + 1
+            ));
+            return None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    }
+
+    match crate::startup::read_previous() {
+        PrevState::Starting(prev) => {
+            crate::startup::note(format!(
+                "已有实例正在启动（pid={}，阶段={}，{:.1} 秒前），本次启动退出",
+                prev.pid,
+                prev.phase,
+                prev.age_ms as f64 / 1000.0
+            ));
+            // 启动超过 8 秒还唤不回窗口，用户会以为点坏了，给一句人话。
+            if prev.age_ms > 8_000 {
+                crate::startup::alert(
+                    "影画匣正在启动",
+                    "上一次启动还在进行，窗口马上就会出来。\n请稍等几秒，不要重复点击。",
+                );
+            }
+            None
+        }
+        PrevState::Running(prev) => {
+            crate::startup::note(format!(
+                "已有实例在正常运行（pid={}），但没能把窗口提到前面",
+                prev.pid
+            ));
+            crate::startup::alert(
+                "影画匣已经在运行",
+                "窗口没能显示出来。\n可以试按 Ctrl+Shift+H 唤回，或在任务栏找一下影画匣。",
+            );
+            None
+        }
+        PrevState::Stuck(prev) => {
+            crate::startup::note(format!(
+                "上一次启动卡死（pid={}，阶段={}，{:.0} 秒前），结束它并接管启动",
+                prev.pid,
+                prev.phase,
+                prev.age_ms as f64 / 1000.0
+            ));
+            if crate::startup::pid_alive(prev.pid) {
+                let _ = crate::startup::kill_pid(prev.pid);
+            }
+            // 进程退出到句柄释放之间有几十毫秒的空窗，重试几次把它等回来。
+            for _ in 0..30 {
+                if let Some(guard) = acquire() {
+                    crate::startup::note("已接管上次卡死的实例，继续启动");
+                    return Some(guard);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            crate::startup::alert(
+                "影画匣启动失败",
+                "上一次启动卡住了，自动清理没有成功。\n请打开任务管理器结束 archive-gallery.exe 后再启动。",
+            );
+            None
+        }
+        PrevState::None => {
+            crate::startup::note("互斥体被占用，但读不到上一次的启动现场（startup.json 缺失）");
+            crate::startup::alert(
+                "影画匣已经在运行",
+                "没能找到它的窗口。\n可以试按 Ctrl+Shift+H 唤回，或在任务管理器结束 archive-gallery.exe 后重新启动。",
+            );
+            None
+        }
+    }
+}

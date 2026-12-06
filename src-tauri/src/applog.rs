@@ -142,7 +142,7 @@ fn flush(path: &PathBuf, buffer: &mut String) {
 }
 
 /// 时间戳：`MM-DD HH:MM:SS.mmm`。比 Unix 秒好读，排查时不用换算。
-fn stamp() -> String {
+pub(crate) fn stamp() -> String {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default();

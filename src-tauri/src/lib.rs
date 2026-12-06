@@ -33,6 +33,7 @@ mod dl_intent;
 mod vcover;
 mod videolib;
 pub mod applog;
+pub mod startup;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -2569,6 +2570,9 @@ fn splash_finish(app: tauri::AppHandle) {
         let _ = main.unminimize();
         let _ = main.set_focus();
     }
+    // 1.5.7：主窗真正交到用户眼前才算「启动完成」，startup.json 记 ready。
+    // 下次再点图标时靠这个值区分「对方在正常运行」和「对方卡在启动中途」。
+    crate::startup::mark(crate::startup::PHASE_READY, "主窗已交接，启动屏关闭");
 }
 
 /// M5③：把一个工作台标签拆到独立窗口。
@@ -3202,7 +3206,12 @@ async fn collections_overview(state: State<'_, AppState>) -> Result<CollectionsO
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() {    // 单实例守卫必须在建窗口之前抢：抢不到说明已有实例在跑，
+pub fn run() {
+    // 1.5.7：启动探针必须抢在最前面，包括 panic hook 与单实例守卫。
+    // 原因是 Tauri 的窗口创建发生在 setup 闭包**之前**，那段黑区里卡住的话
+    // 一行日志都不会留下（2026-12-06 装完 1.5.6 双击图标毫无反应就是这么来的）。
+    crate::startup::mark(crate::startup::PHASE_BEGIN, "进程启动，准备抢单实例");
+    // 单实例守卫必须在建窗口之前抢：抢不到说明已有实例在跑，
     // 这时去唤醒它并直接退出，避免第二个进程占住 WebView2 用户数据目录、
     // 也避免关不干净导致 exe 被锁、装完新版还是旧界面。
     // 闪退黑匣子：release 是 panic=abort，任何 Rust panic 都会让进程秒死，
@@ -3239,17 +3248,23 @@ pub fn run() {    // 单实例守卫必须在建窗口之前抢：抢不到说�
         }
     }));
 
-    let guard = match instance::acquire() {
+    // 1.5.7：抢锁失败不再静默退出。区分「正在启动 / 卡死 / 正常运行」三种现场：
+    // 卡死就结束它并接管，其余情况弹一句人话（GUI 子系统下 eprintln 没人看得到）。
+    let guard = match instance::acquire_or_takeover() {
         Some(guard) => guard,
-        None => {
-            if instance::wake_existing() {
-                eprintln!("已有实例在运行，已请求它显示窗口，本次启动退出");
-            } else {
-                eprintln!("已有实例在运行（未能定位窗口），本次启动退出");
-            }
-            return;
-        }
+        None => return,
     };
+    crate::startup::mark(
+        crate::startup::PHASE_MUTEX,
+        "单实例锁已拿到，准备创建窗口",
+    );
+    // 从这里到 setup 之间是唯一没有日志的黑区（Tauri 建窗 + WebView2 初始化）。
+    // 看门狗在这里兜底：卡死就主动退出，把互斥体让给下一次点击。
+    crate::startup::spawn_watchdog();
+    crate::startup::mark(
+        crate::startup::PHASE_BUILDING,
+        "开始构建 Tauri 应用与主窗/splash 两个 webview",
+    );
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -3294,6 +3309,10 @@ pub fn run() {    // 单实例守卫必须在建窗口之前抢：抢不到说�
             crate::videolib::serve_stream(request)
         })
         .setup(move |app| {
+            crate::startup::mark(
+                crate::startup::PHASE_SETUP,
+                "setup 已进入（窗口已建成，开始初始化状态与日志）",
+            );
             // 1.4.12：统一日志最先初始化——后面任何一步卡住/失败都要有记录。
             // 放在 manage 之前，是因为 AppState::new 里就要开库（外接盘可能卡几十秒），
             // 那段时间正是最需要日志的时候。
