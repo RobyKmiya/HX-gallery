@@ -8,6 +8,24 @@
 
 ---
 
+## 零、最新一轮：1.5.7（2026-12-06）
+
+- **1.5.0–1.5.5**：UI 设计系统改造（设计 token、卡片/顶栏/侧栏、详情抽屉层级、
+  对话框与空状态统一、动效系统）。规划见 `docs/UI-REDESIGN-2026-12-06.md`。
+- **1.5.6**：修单实例唤回失效。主窗标题改为构建期从 `tauri.conf.json` 注入
+  （`build.rs` → `HX_MAIN_WINDOW_TITLE`），配置成为唯一真源，不再手写常量漂移。
+- **1.5.7**：修「装完双击图标没反应」。现象是没窗口、没日志、没 AppCrash 记录，
+  只能去任务管理器结束进程才恢复。根因三段：
+  ① `applog::init` 在 `setup` 里，而 Tauri 先建窗口后跑 setup —— 卡在 WebView2
+  初始化时一行日志都不会留；② 卡住的进程仍握着单实例互斥体；③ 再点图标
+  `acquire` 失败 → `wake_existing` 找不到窗口 → 静默 `return`（GUI 下 `eprintln`
+  没有落点）。现在有：五阶段探针（begin/mutex/building/setup/ready，落 app.log +
+  `startup.json`）、75 秒看门狗自退让锁、单实例接管（正在启动=等；已 ready=提示
+  Ctrl+Shift+H 绝不杀；卡在 setup 之前且超时=结束并接管），细节见
+  `src-tauri/src/startup.rs` 头注释。
+- **排查入口（下次卡启动先看这两处）**：`%APPDATA%\com.archivegallery.desktop\app.log`
+  搜 `[startup]`；同目录 `startup.json` 是上一次启动的 pid / 时间 / 停在哪个阶段。
+
 ## 一、一句话现状
 
 画匣已装 **1.1.95**（FileVersion 1.1.95 / exe mtime 见下）
