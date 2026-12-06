@@ -783,6 +783,48 @@ export default function DetailDrawer({
           )}
         </div>
 
+        {/* 1.5.1：关键数字条。
+            之前「页数 / 大小 / 阅读进度」和「修改时间」「路径」一起平铺在
+            9 行字段表里，等重视觉权重 —— 用户真正决定「要不要读」只看前三个。
+            提出来做成三格数据条，剩下 6 个字段降级为次要区。 */}
+        <div className="detail-stats">
+          <div className="detail-stat">
+            <span className="detail-stat-label">页数</span>
+            <span className="detail-stat-value">
+              {card.pageCount > 0 ? card.pageCount : "—"}
+            </span>
+            <span className="detail-stat-sub">
+              {card.pageCount > 0 ? "页" : "未扫描"}
+            </span>
+          </div>
+          <div className="detail-stat">
+            <span className="detail-stat-label">大小</span>
+            <span className="detail-stat-value">{formatBytes(card.fileSize)}</span>
+            <span className="detail-stat-sub">{card.ext.toUpperCase()}</span>
+          </div>
+          <div
+            className={`detail-stat${hasProgress ? " is-progress" : ""}${
+              finished ? " is-finished" : ""
+            }`}
+          >
+            <span className="detail-stat-label">进度</span>
+            <span className="detail-stat-value">
+              {hasProgress
+                ? finished
+                  ? "读完"
+                  : `${Math.round((card.lastPage / card.pageCount) * 100)}%`
+                : "—"}
+            </span>
+            <span className="detail-stat-sub">
+              {hasProgress
+                ? finished
+                  ? `共 ${card.pageCount} 页`
+                  : `${card.lastPage} / ${card.pageCount} 页`
+                : "未开始"}
+            </span>
+          </div>
+        </div>
+
         {card.missing && (
           <div className="detail-alert is-error">
             <AlertIcon />
@@ -797,6 +839,7 @@ export default function DetailDrawer({
           </div>
         )}
 
+        <div className="detail-section-title">评分</div>
         <div className="rating-panel">
           <div className="rating-panel-head">
             <span>
@@ -1372,6 +1415,7 @@ export default function DetailDrawer({
           </section>
         )}
 
+        <div className="detail-section-title">文件信息</div>
         <dl className="detail-list">
           <div>
             <dt>文件</dt>
@@ -1380,14 +1424,6 @@ export default function DetailDrawer({
           <div>
             <dt>格式</dt>
             <dd>{card.ext.toUpperCase()}</dd>
-          </div>
-          <div>
-            <dt>大小</dt>
-            <dd>{formatBytes(card.fileSize)}</dd>
-          </div>
-          <div>
-            <dt>页数</dt>
-            <dd>{card.pageCount > 0 ? `${card.pageCount} 页` : "—"}</dd>
           </div>
           <div title={mediaKind.reason}>
             <dt>类别</dt>

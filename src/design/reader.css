@@ -1,0 +1,235 @@
+/* ==========================================================================
+ * 阅读器 · Reader（1.5.1）
+ *
+ * 诊断（对照 1.4.36 实机）：
+ * 1. **字号散成六档**。eyebrow 9px、page-name 11px、page-jump / zoom-label
+ *    11.5px、page-counter 12px、h2 14px、zoom-step 16px —— 9px 的 eyebrow
+ *    在 150% 缩放下已经糊成一团，11.5px 中文同样发虚。
+ * 2. **圆角三档近似值**。reader-icon 9px、zoom-step 8px、page-jump input 7px
+ *    —— 7/8/9 肉眼分不出差别，但就是「不齐」。
+ * 3. **背景断层**。阅读器底色 #06070a 与主窗 #0b0c0f 之间没有任何过渡，
+ *    从画廊点进阅读器像「换了个应用」而不是「进去了」。
+ * 4. **进度条太弱**。2px 高 + 6% 白底，正常态几乎看不见；沉浸态又压到
+ *    35% 透明度，等于没有。
+ * 5. **主题色硬编码**。reader-icon 的 rgba(232,163,92,.25)/(.12)、
+ *    zoom-step hover 的 rgba(232,163,92,.45)、wheel-hint-dot 的
+ *    rgba(232,163,92,.7) —— 换主题色时这三处不跟随。
+ *
+ * 改造：全部接 token，背景加过渡，进度条给出可读的高度与对比。
+ * ========================================================================== */
+
+/* ---------- 容器：背景与主窗之间加过渡 ---------- */
+
+.reader {
+  background: var(--bg);
+  animation: fade-in var(--dur-base) var(--ease-std);
+}
+
+/* 画面区比 UI 层再暗一档：让「看图」和「操作」在视觉上分开。
+ * 之前整块 #06070a，工具条也是深色，两者糊在一起分不清边界。 */
+.reader-stage,
+.reader-viewport {
+  background: #050608;
+}
+
+/* ---------- 顶栏 ---------- */
+
+.reader-head {
+  gap: var(--sp-4);
+  padding: var(--sp-2) var(--sp-4);
+  border-bottom: 1px solid var(--border);
+  background: linear-gradient(180deg, var(--surface-3), var(--surface-1));
+  box-shadow: var(--glass-edge);
+}
+
+.reader-head-title {
+  gap: var(--sp-3);
+}
+
+.reader-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--rd-md);
+  /* 硬编码 rgba(232,163,92,·) → token，换主题色自动跟随 */
+  border: 1px solid var(--accent-28);
+  background: var(--accent-12);
+  color: var(--accent-strong);
+}
+
+.reader-head-title h2 {
+  max-width: 30vw;
+  font-size: var(--fs-md);
+  font-weight: var(--fw-bold);
+  letter-spacing: 0.005em;
+}
+
+.reader-head-title .eyebrow {
+  /* 9px → --fs-micro(10px)。9px 中文/小写英文在 150% 缩放下已经不可读。 */
+  font-size: var(--fs-micro);
+  font-weight: var(--fw-bold);
+  letter-spacing: 0.16em;
+  color: var(--muted);
+}
+
+.reader-head-meta {
+  gap: var(--sp-3);
+}
+
+.reader-page-counter {
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-bold);
+  color: var(--accent-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 页码计数做成胶囊：数字是阅读器里最高频被扫视的元素，
+ * 给它一个底比单纯变色更容易定位。 */
+.reader-page-counter {
+  padding: 3px var(--sp-2);
+  border-radius: var(--rd-pill);
+  background: var(--accent-12);
+  border: 1px solid var(--accent-18);
+}
+
+/* ---------- 底部工具条 ---------- */
+
+.reader-bar {
+  gap: var(--sp-4);
+  padding: var(--sp-2) var(--sp-4);
+  border-top: 1px solid var(--border);
+  background: linear-gradient(0deg, var(--surface-1), var(--surface-3));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.reader-nav {
+  gap: var(--sp-2);
+}
+
+.reader-page-jump {
+  gap: var(--sp-2);
+  font-size: var(--fs-sm);
+  /* --faint → --muted：「跳到第 N 页」是操作标签，必须达 WCAG AA */
+  color: var(--muted);
+}
+
+.reader-page-jump input {
+  width: 56px;
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--rd-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-0);
+  color: var(--text);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+  transition: border-color var(--dur-fast) var(--ease-std),
+    box-shadow var(--dur-fast) var(--ease-std);
+}
+
+.reader-page-jump input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
+}
+
+/* ---------- 缩放控件 ---------- */
+
+.reader-zoom {
+  gap: var(--sp-2);
+}
+
+.reader-zoom-step {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--rd-sm);
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-soft);
+  transition: color var(--dur-fast) var(--ease-std),
+    border-color var(--dur-fast) var(--ease-std),
+    background var(--dur-fast) var(--ease-std);
+}
+
+.reader-zoom-step:hover {
+  color: var(--accent-strong);
+  /* 硬编码 rgba(232,163,92,.45) → token */
+  border-color: var(--accent-40);
+  background: var(--accent-08);
+}
+
+.reader-zoom-label {
+  min-width: 58px;
+  text-align: center;
+  font-size: var(--fs-sm);
+  color: var(--text-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.reader-zoom-presets {
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--rd-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-0);
+}
+
+/* ---------- 进度条：给出可读的高度与对比 ---------- */
+
+.reader-progress {
+  /* 2px → 3px。2px 在 150% 缩放下实际只有 1.33 物理像素，渲染会发虚。 */
+  height: 3px;
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.reader-progress span {
+  background: linear-gradient(90deg, var(--accent-deep), var(--accent-strong));
+  /* 进度变化用 --dur-base + --ease-std，和其它控件的节奏一致 */
+  transition: width var(--dur-base) var(--ease-std);
+}
+
+/* 沉浸态：之前压到 35% 透明度等于看不见。改成 55% —— 仍不抢画面，
+ * 但余光能扫到「读到哪了」。 */
+.reader.is-immersive .reader-progress {
+  opacity: 0.55;
+}
+
+/* ---------- 页名与滚轮提示 ---------- */
+
+.reader-page-name {
+  max-width: 16vw;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+
+.reader-wheel-hint-dot {
+  background: var(--accent);
+  /* 硬编码 rgba(232,163,92,.7) → token */
+  box-shadow: 0 0 6px var(--accent-70);
+  transition: top 60ms linear;
+}
+
+/* ---------- 沉浸态：工具条折叠动效统一 ---------- */
+
+.reader.is-immersive .reader-head,
+.reader.is-immersive .reader-bar {
+  z-index: var(--z-drawer);
+  transition: opacity var(--dur-base) var(--ease-std),
+    transform var(--dur-base) var(--ease-out);
+}
+
+/* ---------- 窄宽度 ---------- */
+
+@media (max-width: 900px) {
+  .reader-head,
+  .reader-bar {
+    padding: var(--sp-2) var(--sp-3);
+    gap: var(--sp-2);
+  }
+
+  .reader-head-title h2 {
+    max-width: 42vw;
+  }
+
+  .reader-zoom-presets {
+    display: none;
+  }
+}

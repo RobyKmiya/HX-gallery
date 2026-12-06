@@ -1,0 +1,314 @@
+/* ==========================================================================
+ * 详情抽屉 · DetailDrawer（1.5.1）
+ *
+ * 诊断（对照 1.4.36 实机截图）：
+ * 1. **信息没有主次**。9 个字段（文件/格式/大小/页数/类别/阅读进度/添加时间/
+ *    修改时间/路径）等重平铺，dt 全部 --faint、dd 全部 --text-soft，
+ *    读起来像一张数据库表的打印稿 —— 用户真正想看的只有「几页 / 读到哪 /
+ *    什么时候加的」，其余都是噪音。
+ * 2. **封面是裸图**。只有 1px 边框，没有光晕、没有暗角，和卡片上那张
+ *    精心处理过的封面比像两个产品。
+ * 3. **标题层级缺失**。eyebrow + h2(17px/650) 之后直接跳到 12.5px 的字段，
+ *    中间没有「章节」这一层，评分面板和字段列表糊成一片。
+ * 4. **操作区挤在底部**。四个按钮 flex 1 1 96px 自动换行，主操作（阅读）
+ *    混在次要操作里没有视觉权重差。
+ *
+ * 改造原则：三层结构 —— 主信息（封面 + 标题 + 关键数字）/ 元信息（可折叠的
+ * 字段表）/ 操作（主次分明）。关键数字提到封面上方做「数据条」，
+ * 其余字段降级为次要区。
+ * ========================================================================== */
+
+/* ---------- 抽屉容器 ---------- */
+
+.detail-drawer {
+  /* 之前 padding 是 22px 24px 24px 三个非标值；统一到标度。 */
+  padding: var(--sp-5) var(--sp-6) var(--sp-6);
+  gap: var(--sp-4);
+  background: linear-gradient(180deg, var(--surface-3), var(--surface-1));
+  border-left: 1px solid var(--border-strong);
+  box-shadow: var(--sh-pop);
+  animation: slide-in var(--dur-slow) var(--ease-out);
+}
+
+@keyframes slide-in {
+  from {
+    transform: translateX(40px);
+    opacity: 0.4;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+.drawer-backdrop {
+  background: rgba(5, 6, 8, 0.6);
+  backdrop-filter: saturate(120%) blur(4px);
+  -webkit-backdrop-filter: saturate(120%) blur(4px);
+}
+
+/* ---------- 头部：建立字号层级 ---------- */
+
+.drawer-header {
+  gap: var(--sp-3);
+}
+
+.drawer-title-block .eyebrow {
+  font-size: var(--fs-micro);
+  font-weight: var(--fw-bold);
+  letter-spacing: 0.16em;
+  color: var(--accent-strong);
+  opacity: 0.85;
+}
+
+.drawer-header h2 {
+  /* 17px/650 → 标度里的 --fs-lg(18px)/--fw-bold。标题是抽屉里最该被
+   * 先看到的东西，字号不该比卡片标题（--fs-base）只大一点点。 */
+  font-size: var(--fs-lg);
+  font-weight: var(--fw-bold);
+  line-height: var(--lh-tight);
+  letter-spacing: 0.005em;
+  margin-top: var(--sp-1);
+  color: var(--text);
+}
+
+/* ---------- 封面：加光晕与暗角，和卡片视觉对齐 ---------- */
+
+.detail-cover {
+  position: relative;
+  max-height: 320px;
+  aspect-ratio: var(--card-cover-ratio);
+  border-radius: var(--rd-lg);
+  border: 1px solid var(--border);
+  background: linear-gradient(160deg, #1d2027, #101216);
+  box-shadow: var(--sh-raised);
+  overflow: hidden;
+}
+
+/* 顶部/底部暗角：让压在封面上的关键数字在任何亮度的封面上都可读。
+ * 与卡片共用 --cover-vignette，保证两处封面观感一致。 */
+.detail-cover::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--cover-vignette);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.detail-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+/* ---------- 关键数字条（新增）----------
+ * 把用户最关心的三个数字从字段表里提出来，放在封面下方做一排等宽数据格。
+ * 「几页 / 多大 / 读到哪」是决定「要不要读」的依据，不该和「修改时间」
+ * 排在同一个视觉权重里。 */
+.detail-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--sp-2);
+  margin-top: calc(var(--sp-4) * -1 + var(--sp-2));
+}
+
+.detail-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--rd-md);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  min-width: 0;
+}
+
+.detail-stat-label {
+  font-size: var(--fs-micro);
+  font-weight: var(--fw-bold);
+  letter-spacing: 0.08em;
+  color: var(--faint);
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.detail-stat-value {
+  font-size: var(--fs-md);
+  font-weight: var(--fw-bold);
+  line-height: var(--lh-tight);
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 「读到哪」是三个数字里最有行动意义的一个，用主题色点出来。 */
+.detail-stat.is-progress .detail-stat-value {
+  color: var(--accent-strong);
+}
+
+.detail-stat.is-progress.is-finished .detail-stat-value {
+  color: #7fd19a;
+}
+
+.detail-stat-sub {
+  font-size: var(--fs-micro);
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---------- 章节标题（新增）----------
+ * 之前评分面板、标签区、字段表之间没有任何标题，靠间距区分，
+ * 于是「一块一块的」但说不清哪块是什么。 */
+.detail-section-title {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: var(--sp-2) 0 calc(var(--sp-2) * -1);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-bold);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+.detail-section-title::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, var(--border-strong), transparent);
+}
+
+/* ---------- 评分面板 ---------- */
+
+.rating-panel {
+  padding: var(--sp-3) var(--sp-4) var(--sp-3);
+  border-radius: var(--rd-lg);
+  border: 1px solid var(--border);
+  background: var(--accent-04);
+}
+
+.rating-panel-head {
+  font-size: var(--fs-sm);
+}
+
+.rating-panel-head strong {
+  font-size: var(--fs-md);
+  font-weight: var(--fw-bold);
+  color: var(--accent-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.rating-panel-head small {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  font-weight: var(--fw-regular);
+}
+
+/* ---------- 字段表：降级为次要区 ---------- */
+
+.detail-list {
+  border-top: 1px solid var(--border);
+}
+
+.detail-list > div {
+  /* 88px → 96px：中文标签在 88px 下「阅读进度」四个字会贴着 dd，
+   * 两者之间的呼吸感不足。 */
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: var(--sp-3);
+  padding: var(--sp-2) 0;
+  font-size: var(--fs-sm);
+}
+
+.detail-list dt {
+  /* --faint → --muted：--faint 在深底上约 3.1:1，低于 WCAG AA 的 4.5:1，
+   * 标签本身就是需要读的文字，不该是「装饰色」。 */
+  color: var(--muted);
+}
+
+.detail-list dd {
+  color: var(--text-soft);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.detail-path-row code {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  background: var(--surface-0);
+  border: 1px solid var(--border);
+  border-radius: var(--rd-xs);
+  padding: var(--sp-1) var(--sp-2);
+  word-break: break-all;
+  text-align: left;
+  display: block;
+}
+
+/* ---------- 操作区：主次分明 ---------- */
+
+.drawer-actions {
+  gap: var(--sp-2);
+  margin-top: auto;
+  padding-top: var(--sp-4);
+  border-top: 1px solid var(--border);
+}
+
+.drawer-actions .btn {
+  flex: 1 1 96px;
+}
+
+/* 主操作（阅读）独占一行：它是这个抽屉存在的理由，
+ * 不该和「显示文件」「删除」挤在同一行靠颜色区分。 */
+.drawer-actions .btn-primary {
+  flex: 1 1 100%;
+  min-height: 38px;
+  font-size: var(--fs-base);
+  font-weight: var(--fw-bold);
+  box-shadow: var(--sh-rest);
+}
+
+/* 次要操作压到一行两列，视觉权重降一级。 */
+.drawer-actions .btn-ghost,
+.drawer-actions .btn-compact {
+  min-height: 32px;
+  font-size: var(--fs-sm);
+}
+
+/* ---------- 提示条 ---------- */
+
+.detail-alert {
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--rd-md);
+  border: 1px solid rgba(217, 160, 106, 0.3);
+  background: rgba(217, 160, 106, 0.08);
+  color: #d9a06a;
+  font-size: var(--fs-sm);
+  line-height: var(--lh-normal);
+}
+
+.detail-alert.is-error {
+  border-color: rgba(224, 114, 99, 0.32);
+  background: rgba(224, 114, 99, 0.09);
+  color: #eaa89f;
+}
+
+/* ---------- 窄宽度：数据条从三列降两列 ---------- */
+
+@media (max-width: 520px) {
+  .detail-drawer {
+    padding: var(--sp-4) var(--sp-4) var(--sp-5);
+  }
+
+  .detail-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .detail-stat:last-child {
+    grid-column: 1 / -1;
+  }
+}

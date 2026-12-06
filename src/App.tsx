@@ -17,6 +17,10 @@ import "./design/cards.css";
 import "./design/topbar.css";
 // 1.5.0：侧栏重做（图标风格统一、选中态改指示条、收藏夹色点）。
 import "./design/sidebar.css";
+// 1.5.1：详情抽屉重做（关键数字条、章节标题、封面光晕、操作主次分明）。
+import "./design/drawer.css";
+// 1.5.1：阅读器重做（字号/圆角接 token、背景过渡、进度条可读性、主题色跟随）。
+import "./design/reader.css";
 
 type BootPhase = "booting" | "welcome" | "library";
 
