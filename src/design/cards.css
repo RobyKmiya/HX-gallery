@@ -358,6 +358,9 @@
 
 /* 「查看详情」保留居中定位，但现在是第三个可聚焦快捷按钮。 */
 .archive-quick.is-details {
+  /* App.css 的旧 .archive-hover-hint 带 pointer-events:none；升级成真实按钮后
+   * 必须恢复命中，否则按钮可见却点不到。 */
+  pointer-events: auto;
   right: auto;
   left: 50%;
   bottom: 34%;
