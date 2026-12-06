@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>画匣 · 动效实验台（dev only）</title>
+  </head>
+  <body>
+    <!--
+      动效实验台：只在 `vite` 开发服务器下可用。
+      它不在 vite.config 的 build 输入里，所以 `vite build` / `tauri build` 不会打包它，
+      生产 exe 里不存在这个页面。
+      截帧：node scripts/motion-capture.mjs --url http://localhost:5199/motion-lab.html
+    -->
+    <div id="lab"></div>
+    <script type="module" src="/src/dev/motion-lab.tsx"></script>
+  </body>
+</html>

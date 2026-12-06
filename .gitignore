@@ -49,3 +49,6 @@ library.db
 
 # 本地调试启动脚本（开 WebView2 远程调试端口，供 CDP 检查 DOM）
 scripts/debug-start.bat
+
+# 动效实验台截帧产物（node scripts/motion-capture.mjs）
+out/

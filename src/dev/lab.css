@@ -1,0 +1,201 @@
+/* 动效实验台专用样式，只给 motion-lab.html 用，不进生产构建。
+   token 与任务书第四节一致，用来验证 M0 的 token 落地。 */
+
+:root {
+  --dur-instant: 80ms;
+  --dur-fast: 120ms;
+  --dur-quick: 160ms;
+  --dur-base: 180ms;
+  --dur-slow: 240ms;
+  --dur-slower: 320ms;
+  --dur-cinematic: 640ms;
+  --dur-cinematic-long: 900ms;
+
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-std: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease-spring-soft: linear(
+    0, 0.009, 0.035 2.1%, 0.141 4.4%, 0.281 6.7%, 0.723 12.9%,
+    0.938 17.5%, 1.017 21.8%, 1.052 25.3%, 1.049 28.3%, 1.011 33.5%,
+    0.995 36.8%, 0.988 40.3%, 0.993 47.2%, 1
+  );
+  --ease-land: linear(
+    0, 0.013, 0.052 2.4%, 0.196 4.9%, 0.649 11.3%, 0.884 15.6%,
+    1.016 20.7%, 1.029 24%, 1.014 28.7%, 1.002 34.6%, 1
+  );
+}
+
+body {
+  margin: 0;
+  background: #0b0d12;
+  color: #e6e9ef;
+  font: 13px/1.5 "Microsoft YaHei", system-ui, sans-serif;
+}
+
+.lab-head {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 10px 16px;
+  background: rgba(11, 13, 18, 0.92);
+  border-bottom: 1px solid #1d222c;
+}
+.lab-head h1 { font-size: 14px; margin: 0 12px 0 0; }
+.lab-head button {
+  background: #171b24;
+  color: #e6e9ef;
+  border: 1px solid #262c38;
+  border-radius: 6px;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+.lab-head button.is-on { border-color: #5b8def; color: #9db8ff; }
+
+.lab-main { padding: 16px; display: grid; gap: 20px; max-width: 1180px; }
+
+.lab-sec {
+  border: 1px solid #1d222c;
+  border-radius: 10px;
+  padding: 14px;
+  background: #0f1218;
+}
+.lab-sec > header { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+.lab-sec > header h2 { font-size: 13px; margin: 0; color: #9aa3b2; font-weight: 600; }
+.lab-sec > header code { color: #6b7484; font-size: 11px; }
+.lab-replay {
+  margin-left: auto;
+  background: #171b24;
+  color: #cfd6e4;
+  border: 1px solid #262c38;
+  border-radius: 6px;
+  padding: 3px 9px;
+  cursor: pointer;
+}
+
+.stage {
+  position: relative;
+  min-height: 120px;
+  padding: 12px;
+  background: #0b0d12;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+/* 1 token 样条 */
+.tok-row { display: flex; align-items: center; gap: 10px; margin: 6px 0; }
+.tok-row b { width: 150px; font-weight: 500; color: #9aa3b2; font-size: 11px; }
+.tok-track { position: relative; flex: 1; height: 10px; background: #151922; border-radius: 5px; }
+.tok-dot { position: absolute; left: 0; top: 0; width: 10px; height: 10px; border-radius: 50%; background: #5b8def; }
+.tok-row.is-run .tok-dot { animation: lab-slide 640ms var(--lab-ease, var(--ease-out)) both; }
+
+/* 2 stagger */
+.grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; }
+.cell {
+  aspect-ratio: 3 / 4;
+  border-radius: 6px;
+  background: linear-gradient(160deg, #1c2330, #121722);
+  border: 1px solid #222a37;
+}
+.stagger.is-run > * { animation: lab-rise var(--dur-quick) var(--ease-out) both; }
+.stagger.is-run > * { animation-delay: calc(var(--i, 0) * 32ms); }
+.stagger.is-run > *:nth-child(n + 9) { animation-delay: 220ms; }
+
+/* 3 共享元素 */
+.shared-wrap { display: flex; gap: 16px; align-items: flex-start; }
+.shared-card { width: 120px; cursor: pointer; }
+.shared-card .cover,
+.shared-detail .cover {
+  aspect-ratio: 3 / 4;
+  border-radius: 6px;
+  background: linear-gradient(160deg, #35466b, #1b2438);
+  border: 1px solid #2c3853;
+}
+.shared-card .cover { width: 120px; }
+.shared-card p { margin: 6px 0 0; font-size: 11px; color: #9aa3b2; }
+.shared-detail { flex: 1; min-height: 150px; }
+.shared-detail .cover { width: 220px; border-radius: 8px; }
+.shared-detail h3 { margin: 10px 0 4px; font-size: 14px; }
+.shared-detail p { margin: 0; color: #9aa3b2; font-size: 12px; }
+::view-transition-old(lab-cover) { animation: lab-fade-out 120ms both; }
+::view-transition-new(lab-cover) { animation: lab-rise var(--dur-slower) var(--ease-land) both; }
+
+/* 4 抽屉 */
+.drawer {
+  position: absolute; top: 0; right: 0; bottom: 0; width: 240px;
+  background: #161b25; border-left: 1px solid #262c38; padding: 14px;
+  transform: translateX(100%); opacity: 0;
+}
+.drawer.is-run { animation: lab-drawer var(--dur-slow) var(--ease-out) both; }
+.scrim { position: absolute; inset: 0; background: rgba(4, 6, 10, 0.55); opacity: 0; }
+.scrim.is-run { animation: lab-fade-in var(--dur-slow) var(--ease-std) both; }
+
+/* 5 对话框：从触发点生长 */
+.dlg {
+  position: absolute; left: 50%; top: 50%; width: 260px; margin: -70px 0 0 -130px;
+  background: #161b25; border: 1px solid #262c38; border-radius: 12px; padding: 16px;
+  transform-origin: var(--origin-x, 50%) var(--origin-y, 50%);
+  opacity: 0;
+}
+.dlg.is-run { animation: lab-grow var(--dur-slower) var(--ease-out) both; }
+
+/* 6 Toast */
+.toast {
+  position: absolute; right: 16px; bottom: 16px; padding: 9px 14px;
+  background: #1a2030; border: 1px solid #2c3853; border-radius: 8px; font-size: 12px;
+  opacity: 0;
+}
+.toast.is-run { animation: lab-toast var(--dur-slow) var(--ease-out) both; }
+
+/* 7 标签 */
+.tabs { display: flex; gap: 6px; align-items: flex-end; height: 34px; }
+.tab {
+  width: 120px; height: 30px; border-radius: 8px 8px 0 0; background: #161b25;
+  border: 1px solid #262c38; border-bottom: none; padding: 0 10px;
+  display: flex; align-items: center; font-size: 12px; overflow: hidden; white-space: nowrap;
+}
+.tab.is-new { animation: lab-tab-grow var(--dur-quick) var(--ease-out) both; }
+.tab.is-closing { animation: lab-tab-collapse var(--dur-quick) var(--ease-in) both; }
+
+/* 8 骨架 → 卡片 */
+.sk {
+  aspect-ratio: 3 / 4; border-radius: 6px;
+  background: linear-gradient(90deg, #161b25 25%, #1f2532 37%, #161b25 63%);
+  background-size: 400% 100%;
+  animation: lab-shimmer 1.6s linear infinite;
+}
+.sk.is-done {
+  animation: lab-fade-in var(--dur-base) var(--ease-std) both;
+  background: linear-gradient(160deg, #1c2330, #121722);
+}
+
+/* 9 按下 */
+.press {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 96px; height: 34px; border-radius: 8px; background: #24304a;
+  border: 1px solid #34456b; cursor: pointer; user-select: none;
+}
+.press.is-run { animation: lab-press var(--dur-instant) var(--ease-spring) both; }
+
+@keyframes lab-slide { from { transform: translateX(0); } to { transform: translateX(calc(100% - 10px)); } }
+@keyframes lab-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes lab-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes lab-fade-out { from { opacity: 1; } to { opacity: 0; } }
+@keyframes lab-drawer { from { transform: translateX(100%); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes lab-grow { from { opacity: 0; transform: scale(0.94); } to { opacity: 1; transform: none; } }
+@keyframes lab-toast { from { opacity: 0; transform: translateY(-14px) scale(0.98); } to { opacity: 1; transform: none; } }
+@keyframes lab-tab-grow { from { width: 0; opacity: 0; } to { width: 120px; opacity: 1; } }
+@keyframes lab-tab-collapse { from { width: 120px; opacity: 1; } to { width: 0; opacity: 0; } }
+@keyframes lab-shimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
+@keyframes lab-press { from { transform: scale(0.985); } to { transform: none; } }
+
+/* 三档降级（任务书 0.4）：reduced 只留淡入，off 全关 */
+[data-motion="reduced"] *,
+[data-motion="reduced"] *::before,
+[data-motion="reduced"] *::after { animation-name: lab-fade-in !important; }
+[data-motion="off"] *,
+[data-motion="off"] *::before,
+[data-motion="off"] *::after { animation: none !important; transition: none !important; }
