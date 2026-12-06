@@ -1,0 +1,160 @@
+/* ==========================================================================
+ * 观赏性专项 · Polish（1.5.5）
+ *
+ * 这一层不改任何功能，只补「值得多看一眼」的东西。
+ *
+ * 诊断：
+ * 1. **封面占位是静态斜纹**（repeating-linear-gradient -45deg）。
+ *    封面没加载完时，网格里一片灰斜纹 —— 斜纹本身是「工程占位符」的
+ *    视觉语言，不是产品的一部分。
+ * 2. **镭射反光只在卡片上**。详情页的封面是用户「认真看」的那一张，
+ *    反而没有交互反馈。
+ * 3. **镭射是固定的 4 色径向渐变**，强度固定 0.55，
+ *    主题色换了它不跟着变，且没有「扫过」的运动感。
+ * 4. **卡片 hover 只放大封面**，没有光晕外溢 —— 暗色界面上
+ *    卡片和背景之间只靠 1px 描边区分，缺少「被选中」的氛围。
+ * ========================================================================== */
+
+/* ---------- 封面占位：主题色微光呼吸 ---------- */
+
+.cover-placeholder {
+  position: relative;
+  overflow: hidden;
+  /* 斜纹保留但降到极淡：它能表达「这是占位」，只是不该是主角。 */
+  background: repeating-linear-gradient(
+      -45deg,
+      rgba(255, 255, 255, 0.012) 0 12px,
+      transparent 12px 24px
+    ),
+    linear-gradient(160deg, var(--surface-3), var(--surface-1));
+  color: rgba(255, 255, 255, 0.22);
+}
+
+/* 微光呼吸：一道主题色光带缓慢斜向扫过。
+ * 比静态斜纹多了「正在加载」的信号，也比整块闪动更克制 ——
+ * 几十张占位同时呼吸也不会晃眼。 */
+.cover-placeholder::after {
+  content: "";
+  position: absolute;
+  inset: -40% -60%;
+  background: linear-gradient(
+    105deg,
+    transparent 38%,
+    var(--accent-08) 46%,
+    var(--accent-18) 50%,
+    var(--accent-08) 54%,
+    transparent 62%
+  );
+  animation: cover-placeholder-sweep 2.4s var(--ease-std) infinite;
+  pointer-events: none;
+}
+
+@keyframes cover-placeholder-sweep {
+  from {
+    transform: translateX(-55%);
+  }
+  to {
+    transform: translateX(55%);
+  }
+}
+
+/* 同一行里的占位错开相位：全部同步扫光会像一整块在闪，
+ * 错开后是「此起彼伏」，观感上更像各自在加载。 */
+.archive-grid > .archive-card:nth-child(3n + 2) .cover-placeholder::after {
+  animation-delay: -0.8s;
+}
+
+.archive-grid > .archive-card:nth-child(3n + 3) .cover-placeholder::after {
+  animation-delay: -1.6s;
+}
+
+.cover-placeholder span {
+  position: relative;
+  z-index: 1;
+  font-size: var(--fs-xl);
+  font-weight: var(--fw-bold);
+  letter-spacing: 0.02em;
+}
+
+/* ---------- 镭射反光：加运动感 + 跟随主题 ---------- */
+
+.holo-layer {
+  opacity: 0;
+  transition: opacity var(--dur-base) var(--ease-std);
+  mix-blend-mode: screen;
+  /* 4 色径向渐变 + 一层缓慢旋转的色带：
+   * 原来只有静态径向渐变，鼠标停住时反光就「冻住」了；
+   * 加上旋转色带后，即使鼠标不动也有细微流动。 */
+  background: radial-gradient(
+      circle at var(--holo-x, 50%) var(--holo-y, 50%),
+      rgba(255, 120, 200, 0.5),
+      rgba(120, 200, 255, 0.42) 28%,
+      rgba(255, 230, 120, 0.32) 48%,
+      transparent 68%
+    ),
+    conic-gradient(
+      from var(--holo-angle, 0deg) at var(--holo-x, 50%) var(--holo-y, 50%),
+      transparent 0deg,
+      var(--accent-18) 60deg,
+      transparent 120deg,
+      rgba(120, 200, 255, 0.16) 180deg,
+      transparent 240deg,
+      var(--accent-18) 300deg,
+      transparent 360deg
+    );
+  animation: holo-drift 6s linear infinite;
+  animation-play-state: paused;
+}
+
+@keyframes holo-drift {
+  to {
+    --holo-angle: 360deg;
+  }
+}
+
+/* 注册自定义属性才能对角度做动画（Chromium 111+ 支持 @property） */
+@property --holo-angle {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+
+.holo-host:hover .holo-layer {
+  opacity: var(--holo-strength, 0.55);
+  /* 只有 hover 时才转：平时不耗 GPU。 */
+  animation-play-state: running;
+}
+
+/* ---------- 详情页封面：镭射 + 光晕 ----------
+ * 详情页封面是用户「认真看」的那一张，比网格里的卡片更值得反馈。 */
+.detail-cover {
+  transition: box-shadow var(--dur-slow) var(--ease-out),
+    border-color var(--dur-base) var(--ease-std);
+}
+
+.detail-cover:hover {
+  border-color: var(--accent-28);
+  box-shadow: var(--sh-pop), 0 0 40px -8px var(--accent-18);
+}
+
+.detail-cover .holo-layer {
+  z-index: 2;
+  border-radius: var(--rd-lg);
+}
+
+/* ---------- 卡片 hover：光晕外溢 ----------
+ * 暗色界面上卡片和背景只靠 1px 描边区分，hover 时给一圈主题色光晕，
+ * 「被指向」的信号比单纯位移强得多。 */
+.archive-card:hover,
+.archive-card:focus-visible {
+  box-shadow: var(--sh-hover), 0 0 28px -10px var(--accent-28);
+}
+
+/* ---------- 减少动态效果 ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .cover-placeholder::after,
+  .holo-layer {
+    animation: none;
+  }
+}

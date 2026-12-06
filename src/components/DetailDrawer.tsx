@@ -10,6 +10,7 @@ import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { api, assetUrl } from "../api";
 import CopyTitleButton from "./CopyTitleButton";
 import PageOpsPanel from "./PageOpsPanel";
+import { holoActiveFor, readHoloStrength } from "./PersonalizeSettings";
 import { formatBytes, formatDateTime } from "../format";
 import { inferMediaKind } from "../media-kind";
 import {
@@ -150,6 +151,10 @@ export default function DetailDrawer({
 }: DetailDrawerProps) {
   const [deleteConfirm, setDeleteConfirm] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  /* 1.5.5：详情页封面的镭射反光。复用「画廊卡片」开关 —— 详情页看的就是
+   * 画集本身，不另开一个设置项免得设置页越来越长。 */
+  const [holoOn] = useState(() => holoActiveFor("archive"));
+  const [holoStrength] = useState(readHoloStrength);
   const [ratingDraft, setRatingDraft] = useState(card.rating);
   const [saveState, setSaveState] = useState<RatingSaveState>("idle");
   const [tags, setTags] = useState<Tag[]>([]);
@@ -773,7 +778,28 @@ export default function DetailDrawer({
           </div>
         </div>
 
-        <div className="detail-cover">
+        <div
+          className={`detail-cover${holoOn ? " holo-host" : ""}`}
+          style={
+            holoOn
+              ? ({ ["--holo-strength" as string]: holoStrength / 100 } as React.CSSProperties)
+              : undefined
+          }
+          onPointerMove={
+            holoOn
+              ? (event) => {
+                  // 1.5.5：详情页封面也跟指针走镭射。直接写 CSS 变量不 setState，
+                  // 每帧重渲染整个抽屉会掉帧（卡片上的老教训）。
+                  const rect = event.currentTarget.getBoundingClientRect();
+                  const x = ((event.clientX - rect.left) / rect.width) * 100;
+                  const y = ((event.clientY - rect.top) / rect.height) * 100;
+                  event.currentTarget.style.setProperty("--holo-x", `${x}%`);
+                  event.currentTarget.style.setProperty("--holo-y", `${y}%`);
+                }
+              : undefined
+          }
+        >
+          {holoOn && <span className="holo-layer" aria-hidden="true" />}
           {card.coverPath ? (
             <img src={assetUrl(card.coverPath)} alt="" draggable={false} />
           ) : (

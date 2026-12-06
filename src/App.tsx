@@ -25,6 +25,10 @@ import "./design/reader.css";
 import "./design/overlay.css";
 // 1.5.3：空状态统一（图标位统一尺寸、文案三层、呼吸光晕、下一步指引）。
 import "./design/empty.css";
+// 1.5.4：动效系统（--hx-ease 桥接到 token、进场退场对称、列表增删、减少动态效果降级）。
+import "./design/motion.css";
+// 1.5.5：观赏性专项（封面占位微光扫过、镭射加流动感、详情页封面镭射、卡片光晕）。
+import "./design/polish.css";
 
 type BootPhase = "booting" | "welcome" | "library";
 

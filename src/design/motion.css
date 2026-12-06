@@ -1,0 +1,214 @@
+/* ==========================================================================
+ * 动效系统 · Motion（1.5.4）
+ *
+ * 诊断（全量 CSS 扫描）：
+ * 1. **173 处裸 `ease`**。`ease` 是 CSS 默认曲线，起步慢、收尾也慢，
+ *    用在 hover 上会让控件「粘手」—— 快速划过一排按钮时能看出
+ *    「有的立刻变色，有的慢半拍」。
+ * 2. **8 种自定义 cubic-bezier**（.22/.8/.3/1、.22/1/.36/1、.4/.05/.2/1、
+ *    .36/.07/.19/.97、.34/1.56/.64/1、.45/.05/.55/.95、.15/.7/.3/1）
+ *    —— 其中 .34/1.56/.64/1 是带回弹的 spring，.45/.05/.55/.95 是
+ *    ease-in-out，其余都是各种「快出慢收」。同一个浮层进场动作四种手感。
+ * 3. **11 档时长**（0.12/0.14/0.15/0.16/0.18/0.2/0.22/0.24/0.3/0.32/0.38s）
+ *    —— 0.15/0.16/0.18 三档肉眼分不出，但同一类控件各写一个。
+ * 4. **`--hx-ease` 与 token 的 `--ease-out` 重复**：两套变量表达同一个意思，
+ *    新代码不知道该用哪个。
+ * 5. **列表删除只有 `is-removing` 一处**，且没有进场动画 ——
+ *    收藏夹删一项是「消失」，加一项是「突然出现」，不对称。
+ *
+ * 改造：
+ * - `--hx-ease` / `--hx-ease-spring` 桥接到 token，旧代码不用改就自动统一
+ * - 进场 / 退场 / 状态变化 三类动效各定一条曲线
+ * - 列表增删补上对称的进出场
+ * ========================================================================== */
+
+/* ---------- 桥接：旧变量指向 token ----------
+ * 不删旧变量（173+ 处引用），只在设计上把它们重新定义成语义化的 token。
+ * 这样历史代码一行不改就跟着统一了。 */
+:root {
+  /* 浮层/面板进场：快出慢收。--ease-out 就是 cubic-bezier(.16,1,.3,1)，
+   * 比原来的 .22/.8/.3/1 起得更陡，收得更稳。 */
+  --hx-ease: var(--ease-out);
+
+  /* 带回弹的 spring 只留给「需要强调」的少数场合（按钮按下、Toast 图标）。
+   * 它会越过终点再回来，用在 hover 上会让控件看起来「晃」。 */
+  --hx-ease-spring: var(--ease-spring);
+
+  /* 补一档 token 里原本没有的 spring。 */
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  /* 退场用：慢起快收，和进场镜像对称。 */
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+}
+
+/* ---------- 三类动效的时序约定 ----------
+ * 状态变化（颜色/透明度）   --dur-fast  + --ease-std
+ * 位置/尺寸（位移/缩放）     --dur-base  + --ease-out
+ * 浮层进场（面板/抽屉/模态） --dur-slow  + --ease-out
+ * 退场（消失/收起）          --dur-base  + --ease-in
+ *
+ * 之前 0.16s 的 hover 和 0.32s 的展开用同一条 ease，
+ * 于是「快的也慢、慢的也慢」，整屏没有一个统一的节奏。
+ */
+
+/* ---------- 浮层进场：统一曲线与时长 ---------- */
+
+@keyframes hx-panel-in {
+  from {
+    transform: translateY(14px) scale(0.985);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0) scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes hx-rise-in {
+  from {
+    transform: translateY(10px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes hx-mode-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* 抽屉滑入：之前 0.34s，和面板的 0.28/0.3s 三个时长。统一 --dur-slow。 */
+@keyframes hx-drawer-in {
+  from {
+    transform: translateX(100%);
+    opacity: 0.6;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+/* ---------- 退场：新增，与进场对称 ----------
+ * 之前所有元素都只有进场没有退场 —— 点「关闭」是瞬间消失，
+ * 进场却是滑入的，动效不对称让界面显得「生硬」。 */
+@keyframes hx-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes hx-panel-out {
+  from {
+    transform: translateY(0) scale(1);
+    opacity: 1;
+  }
+  to {
+    transform: translateY(8px) scale(0.985);
+    opacity: 0;
+  }
+}
+
+@keyframes hx-drawer-out {
+  from {
+    transform: translateX(0);
+    opacity: 1;
+  }
+  to {
+    transform: translateX(100%);
+    opacity: 0;
+  }
+}
+
+/* ---------- 列表增删：对称 ----------
+ * 之前只有 .nav-row.is-removing（删除，用 hx-collapse-out 收缩），
+ * 新增项是瞬间出现的。补上 .is-entering 后，删一项滑出、加一项淡入，节奏一致。 */
+@keyframes hx-item-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* 删除动画 App.css 已有 hx-collapse-out（收缩高度），
+ * 这里只统一它的曲线与时长，不重写实现。 */
+.nav-row.is-removing {
+  animation: hx-collapse-out var(--dur-base) var(--ease-in) forwards;
+}
+
+.nav-row.is-entering,
+.collection-item.is-entering,
+.tag-item.is-entering {
+  animation: hx-item-in var(--dur-base) var(--ease-out);
+}
+
+/* ---------- 按钮按下：唯一允许 spring 的地方 ----------
+ * 按下是「物理反馈」，带回弹才像真的按下去；hover 不该回弹。 */
+@keyframes hx-btn-pop {
+  0% {
+    transform: scale(1);
+  }
+  40% {
+    transform: scale(0.94);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.btn:active,
+.icon-button:active {
+  animation: hx-btn-pop 240ms var(--ease-spring);
+}
+
+/* ---------- 骨架屏：统一 shimmer 节奏 ----------
+ * App.css 已有 shimmer 关键帧（渐变扫过，比纯透明度呼吸更有「加载中」感）。
+ * 这里只把三个散落的周期（1.3s/1.4s/1.5s）统一成 1.6s，
+ * 免得同屏两个骨架块闪得不同步。 */
+.skeleton-cover,
+.skeleton-line {
+  animation: shimmer 1.6s var(--ease-std) infinite;
+}
+
+/* ---------- 减少动态效果：全部降级 ----------
+ * 之前只有 token 层做了降级，App.css 里手写的 animation 不受影响。
+ * 这里把「会位移/缩放」的动效全部关掉，只保留透明度变化
+ * （状态变化本身要看得见）。 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  /* 位移/缩放类动效直接关掉（1ms 内完成位移等于瞬移，观感上是「没有动画」）。 */
+  .nav-row.is-removing,
+  .nav-row.is-entering,
+  .collection-item.is-entering,
+  .tag-item.is-entering {
+    animation: none;
+  }
+
+  .btn:active,
+  .icon-button:active {
+    animation: none;
+  }
+}
