@@ -4656,6 +4656,13 @@ export default function LibraryView({
               <p>
                 搜索会匹配标题、文件名和备注。三个字以上走全文索引，一两个字自动退化为模糊匹配。
               </p>
+              <div className="empty-next">
+                <SearchIcon width={14} height={14} />
+                <span>
+                  试试只输入标题里的连续两个字，或者按{" "}
+                  <kbd>Esc</kbd> 直接退出搜索。
+                </span>
+              </div>
               <div className="empty-actions">
                 <button
                   className="btn btn-primary btn-large"
@@ -4744,6 +4751,12 @@ export default function LibraryView({
                 打开任意画集详情，在「收藏夹」里勾选「{activeCollection.name}
                 」，画集就会出现在这里。
               </p>
+              <div className="empty-next">
+                <HeartIcon width={14} height={14} />
+                <span>
+                  批量加更省事：顶栏点「多选」，勾几本后一次性加入这个收藏夹。
+                </span>
+              </div>
               <div className="empty-actions">
                 <button
                   className="btn btn-primary btn-large"
@@ -4763,6 +4776,12 @@ export default function LibraryView({
               <p>
                 把 ZIP / CBZ 压缩包导入进来。画集会复制到库目录，源文件保持不动。
               </p>
+              <div className="empty-next">
+                <ImportIcon width={14} height={14} />
+                <span>
+                  导入后会自动扫描封面、页数和标签；也可以直接把文件拖进这个窗口。
+                </span>
+              </div>
               <div className="empty-actions">
                 <button
                   className="btn btn-primary btn-large"

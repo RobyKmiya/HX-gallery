@@ -1,0 +1,144 @@
+/* ==========================================================================
+ * 空状态与引导 · Empty State（1.5.3）
+ *
+ * 诊断（对照 1.4.36 实机 + 源码扫描）：
+ * 1. **图标尺寸五种**。五个空状态分别用 28/30/30/30/34px 的图标 ——
+ *    同一套插画位，图标大小差 6px，肉眼看不出「差在哪」但就是不齐。
+ * 2. **图标框 74px / 圆角 22px** 都不在标度里（标度最大圆角是 --rd-xl 20px）。
+ * 3. **文案层级扁平**。h2(18px) 之后直接是 p(13px/1.7)，中间没有「提示」
+ *    这一层 —— 但五个空状态里有三个其实需要给「下一步该点哪」的具体指引，
+ *    全部塞进 p 里和解释性文字混在一起。
+ * 4. **图标框只有 3.5% 白底**，在深色页面上几乎看不见边界，
+ *    像是「图标浮在空处」而不是「一个被设计过的位置」。
+ * 5. **首次使用（Welcome）** 直接扔一个「选择库目录」按钮，
+ *    没有告诉用户「选完之后会发生什么」。
+ *
+ * 改造：图标位统一尺寸与圆角，加主题色微光让空状态有「呼吸」，
+ * 文案分「标题 / 原因 / 下一步」三层。
+ * ========================================================================== */
+
+/* ---------- 容器 ---------- */
+
+.empty-state {
+  min-height: 52vh;
+  padding: var(--sp-10) var(--sp-5);
+  gap: 0;
+}
+
+/* ---------- 图标位：全应用唯一一套 ---------- */
+
+.empty-icon {
+  /* 74px → 72px（8 的倍数，与间距标度同源） */
+  width: 72px;
+  height: 72px;
+  margin-bottom: var(--sp-5);
+  /* 22px 不在标度 → --rd-xl(20px) */
+  border-radius: var(--rd-xl);
+  border: 1px solid var(--border-strong);
+  background: var(--accent-04);
+  color: var(--accent-strong);
+  box-shadow: var(--sh-rest), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  /* 呼吸：空状态是页面里唯一「什么都没发生」的区域，
+   * 给图标位一个极慢的主题色光晕呼吸，避免页面看起来像卡死。 */
+  animation: empty-breathe 4s var(--ease-std) infinite;
+}
+
+@keyframes empty-breathe {
+  0%,
+  100% {
+    box-shadow: var(--sh-rest), inset 0 1px 0 rgba(255, 255, 255, 0.07),
+      0 0 0 0 var(--accent-08);
+  }
+  50% {
+    box-shadow: var(--sh-rest), inset 0 1px 0 rgba(255, 255, 255, 0.07),
+      0 0 24px 2px var(--accent-12);
+  }
+}
+
+/* 图标本身统一 32px（之前 28/30/30/30/34 五种）。
+ * 32px 在 72px 的框里留 20px 呼吸，四边相等。 */
+.empty-icon svg {
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+}
+
+/* ---------- 文案三层 ---------- */
+
+.empty-state h2 {
+  font-size: var(--fs-xl);
+  font-weight: var(--fw-bold);
+  line-height: var(--lh-tight);
+  letter-spacing: 0.005em;
+  color: var(--text);
+  margin-bottom: var(--sp-2);
+}
+
+/* 原因层：解释「为什么这里是空的」 */
+.empty-state p {
+  max-width: 400px;
+  font-size: var(--fs-base);
+  line-height: var(--lh-normal);
+  color: var(--muted);
+  margin-bottom: var(--sp-3);
+}
+
+/* 下一步层（新增）：具体告诉用户点哪里。
+ * 之前这类指引混在 p 里和解释文字同权重，用户扫一眼抓不到重点。 */
+.empty-next {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  max-width: 440px;
+  margin-bottom: var(--sp-5);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--rd-md);
+  border: 1px solid var(--accent-18);
+  background: var(--accent-04);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-snug);
+  color: var(--text-soft);
+  text-align: left;
+}
+
+.empty-next svg {
+  flex-shrink: 0;
+  color: var(--accent-strong);
+}
+
+.empty-next kbd {
+  padding: 1px var(--sp-1);
+  border-radius: var(--rd-xs);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-0);
+  font-family: inherit;
+  font-size: var(--fs-xs);
+  color: var(--text);
+}
+
+/* ---------- 操作区 ---------- */
+
+.empty-actions {
+  gap: var(--sp-3);
+}
+
+/* 空状态里的主操作是页面上唯一的按钮，给它更大的视觉权重。 */
+.empty-actions .btn-large {
+  min-height: 40px;
+  padding: 0 var(--sp-5);
+  font-size: var(--fs-base);
+  font-weight: var(--fw-bold);
+  border-radius: var(--rd-md);
+}
+
+.empty-actions .btn-primary {
+  box-shadow: var(--sh-rest);
+}
+
+/* ---------- 减少动态效果 ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .empty-icon {
+    animation: none;
+  }
+}

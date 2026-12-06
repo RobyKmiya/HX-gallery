@@ -21,6 +21,10 @@ import "./design/sidebar.css";
 import "./design/drawer.css";
 // 1.5.1：阅读器重做（字号/圆角接 token、背景过渡、进度条可读性、主题色跟随）。
 import "./design/reader.css";
+// 1.5.2：对话框与浮层统一（遮罩/阴影/圆角/层级/动效接 token，Toast 分级色条）。
+import "./design/overlay.css";
+// 1.5.3：空状态统一（图标位统一尺寸、文案三层、呼吸光晕、下一步指引）。
+import "./design/empty.css";
 
 type BootPhase = "booting" | "welcome" | "library";
 

@@ -1,0 +1,226 @@
+/* ==========================================================================
+ * 对话框与浮层 · Modal / Toast / Popover（1.5.2）
+ *
+ * 诊断（对照 1.4.36 实机 + 全量 CSS 扫描）：
+ * 1. **遮罩模糊两种**。drawer-backdrop blur(3px)、modal-backdrop blur(4px)、
+ *    Toast blur(10px) —— 同一个「盖一层」的动作有三种强度，
+ *    叠在一起时能看出「这次糊得比上次重」。
+ * 2. **z-index 两种量级**。modal-backdrop 50、toast 3000，
+ *    3000 是手写时的「保险值」，和 token 体系里的八档对不上。
+ * 3. **阴影六种近似值**。`0 40px 90px -35px`、`0 30px 80px -30px`、
+ *    `0 28px 80px`、`0 24px 70px -30px`、`0 24px 60px -20px`、
+ *    `0 20px 50px -20px` —— 全是「很大的黑影」，互相只差几个 px，
+ *    但每个浮层各写一个，于是浮层之间没有「谁在上」的层次。
+ * 4. **圆角 18px / 12px / 20px** 都不在标度里（标度是 5/8/10/14/20）。
+ * 5. **Toast 底色 rgba(24,27,33,.96) 硬编码**，不随主题走。
+ * 6. **动效曲线三套**：cubic-bezier(.22,.8,.3,1) / var(--hx-ease) /
+ *    var(--hx-ease-spring) / ease —— 同一个浮层进场动作四种手感。
+ *
+ * 改造：遮罩/阴影/圆角/层级/动效全部接 token。
+ * ========================================================================== */
+
+/* ---------- 遮罩：全应用唯一一套 ---------- */
+
+.modal-backdrop,
+.drawer-backdrop {
+  z-index: var(--z-modal);
+  /* 统一模糊强度与饱和度提升：遮罩不只是「变暗」，要同时「退后」。
+   * saturate 让底下的颜色不因为叠了半透明黑而发灰。 */
+  background: rgba(5, 6, 8, 0.68);
+  backdrop-filter: saturate(120%) blur(5px);
+  -webkit-backdrop-filter: saturate(120%) blur(5px);
+  animation: fade-in var(--dur-base) var(--ease-std);
+}
+
+/* 抽屉的遮罩比对话框轻一档：抽屉是「侧边辅助」，不该把主内容压得那么暗。 */
+.drawer-backdrop {
+  background: rgba(5, 6, 8, 0.58);
+  backdrop-filter: saturate(115%) blur(4px);
+  -webkit-backdrop-filter: saturate(115%) blur(4px);
+}
+
+/* ---------- 对话框容器 ---------- */
+
+.modal {
+  /* 18px 不在标度里 → --rd-xl(20px)。对话框是全应用最上层的容器，
+   * 圆角该是最大那一档。 */
+  border-radius: var(--rd-xl);
+  border: 1px solid var(--border-strong);
+  background: linear-gradient(180deg, var(--surface-3), var(--surface-2));
+  /* 六种近似阴影 → --sh-pop（最大那档）。对话框之间不再各写各的。 */
+  box-shadow: var(--sh-pop);
+  animation: pop-in var(--dur-base) var(--ease-out);
+}
+
+/* 顶部 1px 内高光：没有它，深色浮层在深色背景上像一块「脏灰块」，
+ * 边缘分不清。 */
+.modal {
+  box-shadow: var(--sh-pop), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+@keyframes pop-in {
+  from {
+    transform: translateY(10px) scale(0.985);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0) scale(1);
+    opacity: 1;
+  }
+}
+
+.modal-title-row h2 {
+  font-size: var(--fs-lg);
+  font-weight: var(--fw-bold);
+  letter-spacing: 0.005em;
+}
+
+.modal-actions {
+  margin-top: var(--sp-5);
+  gap: var(--sp-2);
+}
+
+/* ---------- 大面板（设置 / 队列 / 标签 / 散图） ---------- */
+
+.modal-backdrop .queue-panel,
+.modal-backdrop .loose-panel,
+.modal-backdrop .tag-center,
+.modal-backdrop .settings-dialog {
+  border-radius: var(--rd-xl);
+  /* 三套曲线 → 一条 --ease-out */
+  animation: hx-panel-in var(--dur-slow) var(--ease-out);
+}
+
+.modal-backdrop .settings-dialog .modal-title-row {
+  padding: var(--sp-5) var(--sp-6) var(--sp-4);
+  border-bottom: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.modal-backdrop .settings-dialog .modal-title-row h2 {
+  font-size: var(--fs-lg);
+  font-weight: var(--fw-bold);
+}
+
+.modal-backdrop .settings-dialog .settings-body {
+  padding: var(--sp-4) var(--sp-5) var(--sp-5);
+  gap: var(--sp-4);
+}
+
+/* 设置左侧导航：圆角 12px 不在标度 → --rd-lg */
+.settings-nav {
+  width: 172px;
+  padding: var(--sp-2);
+  gap: 3px;
+  border-radius: var(--rd-lg);
+  border: 1px solid var(--border);
+}
+
+/* ---------- Toast：分级样式接 token ---------- */
+
+.toast {
+  top: 46px;
+  z-index: var(--z-toast);
+  gap: var(--sp-2);
+  max-width: min(420px, calc(100vw - 44px));
+  padding: var(--sp-3);
+  /* 12px 不在标度 → --rd-lg(14px) */
+  border-radius: var(--rd-lg);
+  border: 1px solid var(--border-strong);
+  /* 硬编码 rgba(24,27,33,.96) → 玻璃态 token，主题切换时跟随 */
+  background: var(--glass-bg);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  /* 0 20px 50px -20px → --sh-pop，与对话框同档（Toast 浮在最上层） */
+  box-shadow: var(--sh-pop), var(--glass-edge);
+  animation: toast-in var(--dur-base) var(--ease-out);
+}
+
+@keyframes toast-in {
+  from {
+    transform: translate(-50%, -12px);
+    opacity: 0;
+  }
+  to {
+    transform: translate(-50%, 0);
+    opacity: 1;
+  }
+}
+
+.toast-message {
+  font-size: var(--fs-base);
+  line-height: var(--lh-normal);
+  color: var(--text);
+}
+
+.toast-close {
+  padding: 2px;
+  border-radius: var(--rd-xs);
+  color: var(--muted);
+  transition: color var(--dur-fast) var(--ease-std),
+    background var(--dur-fast) var(--ease-std);
+}
+
+.toast-close:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+/* 分级：成功 / 错误 / 警告 靠左侧色条 + 图标色区分。
+ * 之前只有图标变色，扫视时不够快。 */
+.toast-success,
+.toast-error,
+.toast-warn {
+  position: relative;
+  padding-left: calc(var(--sp-3) + 3px);
+}
+
+.toast-success::before,
+.toast-error::before,
+.toast-warn::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: var(--sp-2);
+  bottom: var(--sp-2);
+  width: 3px;
+  border-radius: 0 var(--rd-xs) var(--rd-xs) 0;
+}
+
+.toast-success::before {
+  background: var(--success);
+}
+
+.toast-error::before {
+  background: var(--danger);
+}
+
+.toast-warn::before {
+  background: #d9a06a;
+}
+
+/* info 级不挂色条：中性提示不该抢注意力，只把图标降成一个圆点。 */
+.toast-info .toast-icon {
+  align-items: center;
+  margin-top: 0;
+}
+
+.toast-info-dot {
+  display: block;
+  width: 6px;
+  height: 6px;
+  margin: 6px 5px 0 5px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+/* ---------- 减少动态效果 ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .modal,
+  .toast,
+  .modal-backdrop,
+  .drawer-backdrop {
+    animation: none;
+  }
+}
