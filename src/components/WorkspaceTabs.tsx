@@ -505,6 +505,14 @@ export default function WorkspaceTabs({
   const reactKind = activeTab && activeTab.kind !== "browser" ? activeTab.kind : "home";
   const browserCount = tabs.filter((tab) => tab.kind === "browser").length;
 
+  // 切标签后要通知阅读器重算「沉浸态是否还该藏标签条」。
+  // 隐藏的 gallery 标签里 Reader 仍在挂载，它的可见性随 activeId 变化，
+  // 而阅读器自己感知不到（visibility 变化不触发任何 effect）——2026-12-06
+  // 管理员「返回主页黑屏 / 顶部标签条消失」就是这个顺序问题。
+  useEffect(() => {
+    window.dispatchEvent(new Event("huaxia:active-tab-change"));
+  }, [activeId]);
+
   // 设置面板改完 → 壳重读（新开标签行为 / 启动页立即对后续生效）。
   useEffect(() => {
     const onSettings = () => setSettings(readTabSettings());
@@ -874,17 +882,26 @@ export default function WorkspaceTabs({
 
   /** 1.3.3：最近关闭的标签栈（Ctrl+Shift+T 恢复，Edge 语义）。 */
   const closedTabsRef = useRef<WorkTab[]>([]);
-  const closeTab = (id: string) => {
+  /**
+   * 关标签。
+   *
+   * `fallbackId` 是「关掉之后落到哪个标签」，默认落到最后一个。
+   * 2026-12-06 之前这里在 `setTabs` 的 updater 里顺手 `setActiveId`，
+   * 而侧键返回的调用方外层又写了一次 `setActiveId("home")` —— 两个更新抢先后，
+   * 实测落点变成相邻的合集标签而不是主页（管理员说的「返回主页界面不对」）。
+   * 现在只有一个落点，由调用方明确指定。
+   */
+  const closeTab = (id: string, fallbackId?: string) => {
     if (id === "home") return;
     const closed = tabs.find((tab) => tab.id === id);
     if (closed) {
       closedTabsRef.current = [closed, ...closedTabsRef.current].slice(0, 20);
     }
-    setTabs((prev) => {
-      const next = prev.filter((tab) => tab.id !== id);
-      if (activeId === id) setActiveId(next[next.length - 1]?.id ?? "home");
-      return next;
-    });
+    const next = tabs.filter((tab) => tab.id !== id);
+    setTabs(next);
+    if (activeId === id) {
+      setActiveId(fallbackId ?? next[next.length - 1]?.id ?? "home");
+    }
   };
 
   const restoreClosedTab = () => {
@@ -1602,8 +1619,9 @@ export default function WorkspaceTabs({
                 onClose={() => closeTab(tab.id)}
                 onBack={() => {
                   const archiveId = tab.archiveId ?? 0;
-                  closeTab(tab.id);
-                  setActiveId("home");
+                  // 落点明确指定为主页：以前先 closeTab（内部会切到相邻标签）
+                  // 再 setActiveId("home")，两个更新抢先后实测停在合集标签上。
+                  closeTab(tab.id, "home");
                   // 等主页可见后再弹详情，避免 LibraryView 还没切回来就丢事件。
                   window.setTimeout(() => {
                     window.dispatchEvent(

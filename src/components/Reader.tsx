@@ -293,6 +293,32 @@ function ReaderThumbView({
  */
 const ReaderThumb = memo(ReaderThumbView);
 
+/** 阅读器此刻是不是真的在屏幕上（标签被切走时它的容器是 visibility:hidden）。 */
+function isReaderVisible(el: Element | null): boolean {
+  if (!el) return false;
+  return el.checkVisibility({ visibilityProperty: true, contentVisibilityAuto: true });
+}
+
+/**
+ * 沉浸态藏标签条：只由「当前真正看得见的沉浸阅读器」决定。
+ *
+ * 2026-12-06 实机（管理员：「从阅读页返回主页会黑屏」）：原来 body 类由每个
+ * Reader 自己的 effect 开关，有两个坑 ——
+ * 1. gallery 标签被切走时 Reader 仍然挂载着，标签条却继续被
+ *    `body.reader-immersive .workspace-tabs{display:none!important}` 藏着，
+ *    回到主页时顶上标签条整条不见了，看着像界面被切掉一截；
+ * 2. 多个阅读标签同时挂载时，任何一家的 cleanup 都会把类删掉，哪怕另一个
+ *    正全屏沉浸，标签条于是又回来了。
+ *
+ * 改成扫全文档算一次：只要存在可见的沉浸阅读器就加类。谁可见谁说了算。
+ */
+function syncImmersiveBodyClass() {
+  const visible = Array.from(document.querySelectorAll(".reader")).some(
+    (el) => el.classList.contains("is-immersive") && isReaderVisible(el),
+  );
+  document.body.classList.toggle("reader-immersive", visible);
+}
+
 export default function Reader({
   card,
   onClose,
@@ -309,6 +335,8 @@ export default function Reader({
   enterMode = null,
 }: ReaderProps) {
   const [info, setInfo] = useState<ReaderInfo | null>(null);
+  /** 根节点。判断「我是不是当前可见的那个 Reader」要用它（多标签会同时挂载）。 */
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const [page, setPage] = useState(0);
   const [pageData, setPageData] = useState<ReaderPage | null>(null);
   const [loading, setLoading] = useState(true);
@@ -467,11 +495,17 @@ export default function Reader({
   }, []);
 
   // 沉浸态把顶部标签栏整个藏掉（管理员 2026-11-27「不需要顶部栏框」）：
-  // 在 body 上切 class 交给 App.css 显隐；清理函数保证卸载 / 切态不留残留。
+  // 在 body 上切 class 交给 App.css 显隐。这里只负责「触发重算」，真正的开关
+  // 交给 syncImmersiveBodyClass —— 多标签同时挂载时才不会互相拆台。
   useEffect(() => {
-    document.body.classList.toggle("reader-immersive", immersive);
+    syncImmersiveBodyClass();
+    const resync = () => syncImmersiveBodyClass();
+    // 切标签时容器的 visibility 变了，重新算一次（否则标签条会一直藏着）
+    window.addEventListener("huaxia:active-tab-change", resync);
     return () => {
-      document.body.classList.remove("reader-immersive");
+      window.removeEventListener("huaxia:active-tab-change", resync);
+      // 卸载这一帧 DOM 还没移除，延后一帧再算，否则仍会把「可见」算进来
+      requestAnimationFrame(syncImmersiveBodyClass);
     };
   }, [immersive]);
   const [bookmarkBusy, setBookmarkBusy] = useState(false);
@@ -605,9 +639,19 @@ export default function Reader({
 
   // 鼠标后退侧键：沉浸态先退出沉浸，再按一次才退出阅读（管理员 11-22）。
   // 事件由 LibraryView 的侧键处理器派发，避免两边抢同一个 mouseup。
+  //
+  // 2026-12-06：多个 gallery 标签会同时挂着各自的 Reader，而这两个事件是
+  // window 级的 —— 不加判断的话一次侧键会让**所有**阅读标签一起退出
+  // （管理员反馈「侧键返回后回到主页，界面黑着」）。只有看得见的那个才响应。
   useEffect(() => {
-    const exitImmersive = () => setImmersive(false);
-    const closeReader = () => (onSideBack ?? onClose)();
+    const exitImmersive = () => {
+      if (!isReaderVisible(rootRef.current)) return;
+      setImmersive(false);
+    };
+    const closeReader = () => {
+      if (!isReaderVisible(rootRef.current)) return;
+      (onSideBack ?? onClose)();
+    };
     window.addEventListener("huaxia:exit-immersive", exitImmersive);
     window.addEventListener("huaxia:close-reader", closeReader);
     return () => {
@@ -1562,6 +1606,9 @@ const archiveEpochRef = useRef(0);
 
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {
+      // 隐藏标签里的实例不许抢按键 —— keydown 挂在 window 上，多开几个阅读
+      // 标签时一次 Esc 会把它们全关掉（2026-12-06 实机）。
+      if (!isReaderVisible(rootRef.current)) return;
       // 详情浮层开着时按键全部让给浮层（它自己处理 Esc 关闭）。
       if (detailOpen) return;
 
@@ -2184,6 +2231,7 @@ const archiveEpochRef = useRef(0);
 
   return (
     <div
+      ref={rootRef}
       className={`reader${immersive ? " is-immersive" : ""}${
         immersive && barMode === "auto" ? " is-bar-auto" : ""
       }${immersive && barVisible ? " is-bar-visible" : ""}`}

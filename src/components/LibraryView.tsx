@@ -1124,7 +1124,12 @@ export default function LibraryView({
 
       // 阅读器开着时侧键归阅读器：沉浸态先退出沉浸，非沉浸才退出阅读。
       // 用自定义事件派发，避免 LibraryView 与 Reader 争抢同一个 mouseup。
-      const readerEl = document.querySelector(".reader");
+      // 注意要取**看得见的那个** reader：标签切走后 gallery 标签里的 Reader
+      // 仍然挂载着，直接 querySelector 会拿到隐藏实例，判断错的沉浸态
+      // （2026-12-06 侧键返回黑屏）。
+      const readerEl = Array.from(document.querySelectorAll(".reader")).find((el) =>
+        el.checkVisibility({ visibilityProperty: true, contentVisibilityAuto: true }),
+      );
       if (readerEl) {
         window.dispatchEvent(
           new CustomEvent(
