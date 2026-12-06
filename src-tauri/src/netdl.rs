@@ -520,8 +520,29 @@ fn resume_key(url: &str) -> u64 {
     hash
 }
 
-fn resume_dir(key_src: &str) -> std::path::PathBuf {
-    std::env::temp_dir().join(format!("xk-netdl-{:016x}", resume_key(key_src)))
+/// 续传目录：放 `%LOCALAPPDATA%` 的缓存目录，不放临时目录。
+///
+/// 1.5.9：原来用 `std::env::temp_dir()`，而 Windows 的 Temp 会被磁盘清理、
+/// 重启、安全软件清空 —— 用户隔天点「重试」，断点目录已经没了，只能从头下。
+/// 断网续传要真的"明天还能续"，就必须落在不会被顺手清掉的位置。
+/// 旧版本的目录在 temp 里，存在时直接沿用，避免升级当次就把已下内容丢掉。
+fn resume_dir(app: &AppHandle, key_src: &str) -> std::path::PathBuf {
+    let name = format!("xk-netdl-{:016x}", resume_key(key_src));
+    let legacy = std::env::temp_dir().join(&name);
+    if let Ok(cache) = app.path().app_cache_dir() {
+        let dir = cache.join("netdl-resume").join(&name);
+        if dir.exists() {
+            return dir;
+        }
+        if legacy.exists() {
+            return legacy;
+        }
+        if let Some(parent) = dir.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        return dir;
+    }
+    legacy
 }
 
 /// 目录里这个序号已下好的图片（扩展名可能不同，按前缀找 + 校验文件头）。
@@ -538,11 +559,101 @@ fn existing_page(dir: &std::path::Path, index: usize) -> Option<std::path::PathB
     None
 }
 
+/// 这个错误是不是"网络不可达"类（断网、DNS 挂、SSL 抖、超时）。
+///
+/// 1.5.9：这类错误不该消耗"重试次数" —— 断网时 5 次退避加起来只有十几秒，
+/// 网络回来之前就把整本判死了。识别出来交给 `wait_for_network` 等网。
+fn is_network_error(message: &str) -> bool {
+    if message.contains("已取消") {
+        return false;
+    }
+    if message.contains("Could not resolve")
+        || message.contains("Connection refused")
+        || message.contains("SSL connect")
+        || message.contains("Operation timed out")
+        || message.contains("empty reply")
+        || message.contains("Recv failure")
+    {
+        return true;
+    }
+    // curl 退出码：6=域名解析失败 7=连不上 28=超时 35=SSL 握手失败
+    // 52=服务端空回复 56=收数据失败。这几个都属"网络层没通"。
+    if let Some(pos) = message.find("退出码 Some(") {
+        let rest = &message[pos + "退出码 Some(".len()..];
+        if let Some(end) = rest.find(')') {
+            if let Ok(code) = rest[..end].trim().parse::<u32>() {
+                return matches!(code, 6 | 7 | 28 | 35 | 52 | 56);
+            }
+        }
+    }
+    false
+}
+
+/// 探一次网络是否恢复。拿到任意 HTTP 状态码（哪怕是 403 / 509）就算通 ——
+/// 我们要判断的是"线路有没有通"，不是"站点让不让下"。
+fn network_ready(app: &AppHandle) -> bool {
+    let mut command = curl_base();
+    command
+        .arg("--max-time")
+        .arg("8")
+        .arg("-o")
+        .arg(if cfg!(windows) { "NUL" } else { "/dev/null" })
+        .arg("-w")
+        .arg("%{http_code}");
+    if let Some(proxy) = proxy_arg() {
+        command.arg("--proxy").arg(proxy);
+    }
+    // 带登录态探：未登录时 exhentai 会 302 到登录页，但仍然是"线路通"，
+    // 这里带 cookie 只是让结果更接近真实下载时的可用性。
+    let cookie = cookie_for(app, "https://exhentai.org/");
+    if !cookie.is_empty() {
+        command.arg("-H").arg(format!("Cookie: {cookie}"));
+    }
+    command.arg("https://exhentai.org/");
+    match command.output() {
+        Ok(output) => {
+            let code = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            !code.is_empty() && code != "000"
+        }
+        Err(_) => false,
+    }
+}
+
+/// 断网等待：每 5 秒探一次，最多等 `max_secs` 秒。
+///
+/// 期间状态栏写清"正在等网、已下内容保留、不用重新点开始"，让用户知道
+/// 这不是卡死。取消/暂停照常立即生效。
+fn wait_for_network(app: &AppHandle, max_secs: u64) -> bool {
+    let started = std::time::Instant::now();
+    loop {
+        if task_is_canceled() {
+            return false;
+        }
+        let waited = started.elapsed().as_secs();
+        if waited >= max_secs {
+            return false;
+        }
+        set_status(|s| {
+            s.stage = format!("网络中断，等待恢复…（已等 {waited} 秒 · 已下内容保留）")
+        });
+        std::thread::sleep(std::time::Duration::from_secs(5));
+        if network_ready(app) {
+            applog::info("netdl", format!("网络已恢复（等了 {} 秒），继续下载", started.elapsed().as_secs()));
+            return true;
+        }
+    }
+}
+
 fn fetch_file(app: &AppHandle, url: &str, referer: &str, dest: &Path) -> Result<(), String> {
     let mut last = String::new();
+    let mut attempt = 0u32;
+    let mut net_waits = 0u32;
     // 1.4.26 断链重连：3 次 → 5 次，退避 0.5/1/2/4s（上限 4s）。
     // 图床 SSL 抖动（curl 35）基本能在第 2~3 次自愈；避免一张图毁掉整本。
-    for attempt in 0..5u32 {
+    //
+    // 1.5.9：断网类错误不消耗次数 —— 先等网络（最多 10 分钟，最多等 3 轮），
+    // 网回来就地续下。这样"拔网线 / 路由器重启 / 代理掉线"不会再让整本失败。
+    while attempt < 5 {
         if attempt > 0 {
             wait_check()?;
             let backoff = 500u64.saturating_mul(1 << (attempt - 1).min(3));
@@ -554,6 +665,18 @@ fn fetch_file(app: &AppHandle, url: &str, referer: &str, dest: &Path) -> Result<
             Ok(()) => return Ok(()),
             Err(error) if error == "已取消" => return Err(error),
             Err(error) => {
+                if is_network_error(&error) && net_waits < 3 {
+                    net_waits += 1;
+                    applog::warn(
+                        "netdl",
+                        format!("网络中断（第 {net_waits} 次），暂停下载等待恢复：{error}"),
+                    );
+                    if wait_for_network(app, 600) {
+                        continue; // 不增加 attempt：等网不算图本身的失败
+                    }
+                    last = format!("{}；网络等待超时", error);
+                    break;
+                }
                 // SSL / 连接类错误换个握手姿势再试：部分代理对 HTTP/2 或 TLS1.3 不稳。
                 if attempt >= 2 {
                     let _ = relaxed_retry(app, url, referer, dest);
@@ -561,8 +684,51 @@ fn fetch_file(app: &AppHandle, url: &str, referer: &str, dest: &Path) -> Result<
                 last = error;
             }
         }
+        attempt += 1;
     }
     Err(last)
+}
+
+/// 下一次第 `index` 页：解析图片页 → 抓原图落到续传目录。
+///
+/// 1.5.9：图片页解析失败时用**站内标签同源**再取一次。
+/// exhentai 对高频请求会间歇返回 Cloudflare 挑战页/限流页，curl 拿到的是 HTML
+/// 但里面没有原图链接；以前直接判「图片页里没找到原图」，重试 5 次拿到的还是
+/// 同一张挑战页（2026-12-06 实机：103 页里第 6、20 页就是这么死的，101 张成功
+/// 却整本报失败，且日志里一个字都没有）。兜底走 webview 同源请求，能带过验证。
+fn download_page(
+    app: &AppHandle,
+    entry: &str,
+    index: usize,
+    temp: &Path,
+) -> Result<PathBuf, String> {
+    // 全局闸门：多本并行时总并发不超 GLOBAL_CONCURRENCY。
+    let _gate = if let Some(task) = current_task() {
+        Some(acquire_gate(&task)?)
+    } else {
+        None
+    };
+    wait_check()?;
+    let page = fetch_text(app, entry)?;
+    let image = match parse_image_url(&page) {
+        Some(url) => url,
+        None => {
+            applog::warn(
+                "netdl",
+                format!("第 {} 页解析不到原图，改用浏览器同源兜底", index + 1),
+            );
+            let html = fetch_html_smart(app, entry)?;
+            parse_image_url(&html).ok_or_else(|| {
+                format!(
+                    "第 {} 页里没找到原图（可能被限流或需要过验证）：{entry}",
+                    index + 1
+                )
+            })?
+        }
+    };
+    let dest = temp.join(format!("{index:04}.{}", extension_of(&image)));
+    fetch_file(app, &image, entry, &dest)?;
+    Ok(dest)
 }
 
 /// 重试兜底：强制 HTTP/1.1 + TLS1.2 再抓一次（同一个 dest）。
@@ -1575,8 +1741,8 @@ fn run_download(app: &AppHandle, url: &str) -> Result<String, String> {
         links.len(),
         links.first().cloned().unwrap_or_default()
     );
-    let temp = resume_dir(&resume_src);
-    std::fs::create_dir_all(&temp).map_err(|e| format!("建临时目录失败：{e}"))?;
+    let temp = resume_dir(app, &resume_src);
+    std::fs::create_dir_all(&temp).map_err(|e| format!("建续传目录失败：{e}"))?;
     let resumed: usize = (0..count).filter(|index| existing_page(&temp, *index).is_some()).count();
     if resumed > 0 {
         applog::info("netdl", format!("断链续下：已有 {resumed}/{count} 张，跳过重下"));
@@ -1588,12 +1754,14 @@ fn run_download(app: &AppHandle, url: &str) -> Result<String, String> {
     let seeded: Vec<Option<PathBuf>> = (0..count).map(|index| existing_page(&temp, index)).collect();
     let files: Mutex<Vec<Option<PathBuf>>> = Mutex::new(seeded);
     let first_error: Mutex<Option<String>> = Mutex::new(None);
+    // 1.5.9：失败页清单。首轮记下来，扫尾轮专门补；也是"哪几页没下来"的唯一证据。
+    let failed_pages: Mutex<Vec<(usize, String)>> = Mutex::new(Vec::new());
 
     let worker_task = current_task();
     // 共享变量取引用：move 闭包只搬引用 + task Arc，不搬所有权，
     // 否则 scope 外后续代码（打包/入库）就拿不到 files/temp 了。
     let (cursor, done) = (&cursor, &done);
-    let (files, first_error) = (&files, &first_error);
+    let (files, first_error, failed_pages) = (&files, &first_error, &failed_pages);
     let (links, temp, app) = (&links, &temp, &app);
     std::thread::scope(|scope| {
         for _ in 0..CONCURRENCY.min(count) {
@@ -1609,28 +1777,13 @@ fn run_download(app: &AppHandle, url: &str) -> Result<String, String> {
                 if index >= count {
                     return;
                 }
-                let entry = &links[index];
+                let entry = links[index].clone();
                 // 续传：这个序号已在初始化时计入 done/seeded，这里只需跳过，
                 // 不能再 fetch_add（否则进度会超过总张数）。
                 if files.lock().map(|guard| guard[index].is_some()).unwrap_or(false) {
                     continue;
                 }
-                let result = (|| -> Result<PathBuf, String> {
-                    // 全局闸门：多本并行时总并发不超 GLOBAL_CONCURRENCY。
-                    let _gate = if let Some(task) = current_task() {
-                        Some(acquire_gate(&task)?)
-                    } else {
-                        None
-                    };
-                    wait_check()?;
-                    let page = fetch_text(app, entry)?;
-                    let image = parse_image_url(&page)
-                        .ok_or_else(|| format!("图片页里没找到原图：{entry}"))?;
-                    let dest = temp.join(format!("{index:04}.{}", extension_of(&image)));
-                    fetch_file(app, &image, entry, &dest)?;
-                    Ok(dest)
-                })();
-                match result {
+                match download_page(app, &entry, index, temp) {
                     Ok(path) => {
                         if let Ok(mut guard) = files.lock() {
                             guard[index] = Some(path);
@@ -1644,6 +1797,15 @@ fn run_download(app: &AppHandle, url: &str) -> Result<String, String> {
                     Err(error) => {
                         // 取消 / 暂停退出不算真失败，别记进 first_error。
                         if error != "已取消" {
+                            // 1.5.9：失败必须留痕 —— 以前只塞进 first_error，
+                            // 日志里没有任何记录，排查只能靠猜。
+                            applog::warn(
+                                "netdl",
+                                format!("第 {}/{count} 页首轮失败：{error}", index + 1),
+                            );
+                            if let Ok(mut guard) = failed_pages.lock() {
+                                guard.push((index, error.clone()));
+                            }
                             if let Ok(mut guard) = first_error.lock() {
                                 if guard.is_none() {
                                     *guard = Some(error);
@@ -1657,6 +1819,60 @@ fn run_download(app: &AppHandle, url: &str) -> Result<String, String> {
         }
     });
 
+    // 1.5.9：扫尾轮。首轮 8 路并发跑完仍有失败页时，串行补一遍 ——
+    // 失败多半是限流页/验证页或某一瞬间的网络抖，隔几秒重新解析图片页通常就过了。
+    // 串行是为了不再压站点（并发正是触发限流的原因）。
+    if !task_is_canceled() {
+        let pending: Vec<usize> = failed_pages
+            .lock()
+            .map(|guard| guard.iter().map(|(index, _)| *index).collect())
+            .unwrap_or_default();
+        let need: Vec<usize> = pending
+            .into_iter()
+            .filter(|index| {
+                files
+                    .lock()
+                    .map(|guard| guard.get(*index).map(|v| v.is_none()).unwrap_or(false))
+                    .unwrap_or(false)
+            })
+            .collect();
+        if !need.is_empty() {
+            applog::warn("netdl", format!("首轮有 {} 页失败，开始扫尾补下", need.len()));
+            set_status(|s| s.stage = format!("补下 {} 页失败页…", need.len()));
+            for index in need {
+                if task_is_canceled() {
+                    break;
+                }
+                let entry = links[index].clone();
+                match download_page(app, &entry, index, temp) {
+                    Ok(path) => {
+                        if let Ok(mut guard) = files.lock() {
+                            guard[index] = Some(path);
+                        }
+                        let n = done.fetch_add(1, Ordering::SeqCst) + 1;
+                        applog::info("netdl", format!("第 {} 页扫尾补下成功", index + 1));
+                        set_status(|s| {
+                            s.done = n;
+                            s.stage = format!("补下完成 {n}/{count}");
+                        });
+                    }
+                    Err(error) if error == "已取消" => break,
+                    Err(error) => {
+                        applog::warn(
+                            "netdl",
+                            format!("第 {}/{count} 页扫尾仍失败：{error}", index + 1),
+                        );
+                        if let Ok(mut guard) = first_error.lock() {
+                            if guard.is_none() {
+                                *guard = Some(error);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     if task_is_canceled() {
         // 保留目录：取消/断链后重试能接着下，不用从头再来。
         set_status(|s| s.stage = "已取消（已下内容保留，可重试续下）".to_string());
@@ -1664,10 +1880,39 @@ fn run_download(app: &AppHandle, url: &str) -> Result<String, String> {
     }
     if let Ok(guard) = first_error.lock() {
         if let Some(error) = guard.as_ref() {
-            // 同样保留目录；错误文案里提示可续下。
+            // 1.5.9：把"哪几页没下来"明明白白写进错误文案与日志。
+            // 以前只说"失败"，用户不知道是 1 页还是 100 页，也不知道重试有没有用。
+            let missing: Vec<usize> = files
+                .lock()
+                .map(|state| {
+                    state
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, value)| value.is_none())
+                        .map(|(index, _)| index + 1)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let done_n = done.load(std::sync::atomic::Ordering::SeqCst);
+            let list = missing
+                .iter()
+                .take(8)
+                .map(|n| n.to_string())
+                .collect::<Vec<_>>()
+                .join("、");
+            let more = if missing.len() > 8 {
+                format!(" 等 {} 页", missing.len())
+            } else {
+                String::new()
+            };
+            applog::error(
+                "netdl",
+                format!(
+                    "下载中断：成功 {done_n}/{count}，失败页 {list}{more}；首个错误：{error}"
+                ),
+            );
             return Err(format!(
-                "{error}\n已保留 {} 张，点「重试」会从断点续下",
-                done.load(std::sync::atomic::Ordering::SeqCst)
+                "{error}\n已下好 {done_n}/{count} 张，失败页 {list}{more}。\n点「重试」会从断点续下，已下好的不会重下",
             ));
         }
     }
@@ -2742,8 +2987,8 @@ pub(crate) fn download_and_package(
         urls.len(),
         urls.first().cloned().unwrap_or_default()
     );
-    let temp = resume_dir(&resume_src);
-    std::fs::create_dir_all(&temp).map_err(|e| format!("建临时目录失败：{e}"))?;
+    let temp = resume_dir(app, &resume_src);
+    std::fs::create_dir_all(&temp).map_err(|e| format!("建续传目录失败：{e}"))?;
     let resumed: usize = (0..count).filter(|index| existing_page(&temp, *index).is_some()).count();
     if resumed > 0 {
         applog::info("netdl", format!("断链续下：已有 {resumed}/{count} 张，跳过重下"));
