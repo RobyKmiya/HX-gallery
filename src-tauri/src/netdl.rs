@@ -569,24 +569,53 @@ fn is_network_error(message: &str) -> bool {
     }
     if message.contains("Could not resolve")
         || message.contains("Connection refused")
-        || message.contains("SSL connect")
         || message.contains("Operation timed out")
         || message.contains("empty reply")
         || message.contains("Recv failure")
     {
         return true;
     }
-    // curl 退出码：6=域名解析失败 7=连不上 28=超时 35=SSL 握手失败
-    // 52=服务端空回复 56=收数据失败。这几个都属"网络层没通"。
+    // curl 退出码：6=域名解析失败 7=连不上 28=超时 52=服务端空回复 56=收数据失败。
+    // 35（SSL 握手失败）**不算**断网 —— 2026-12-06 实机：hath 图床某个节点证书链
+    // 有问题时 curl 报 35，而线路是通的，等网十分钟一分钱用没有，照样 35。
     if let Some(pos) = message.find("退出码 Some(") {
         let rest = &message[pos + "退出码 Some(".len()..];
         if let Some(end) = rest.find(')') {
             if let Ok(code) = rest[..end].trim().parse::<u32>() {
-                return matches!(code, 6 | 7 | 28 | 35 | 52 | 56);
+                return matches!(code, 6 | 7 | 28 | 52 | 56);
             }
         }
     }
     false
+}
+
+/// SSL 握手类错误（curl 35）。这类要换握手姿势，而不是等网。
+fn is_ssl_error(message: &str) -> bool {
+    if message.contains("已取消") {
+        return false;
+    }
+    if message.contains("SSL connect") || message.contains("SSL:") {
+        return true;
+    }
+    if let Some(pos) = message.find("退出码 Some(") {
+        let rest = &message[pos + "退出码 Some(".len()..];
+        if let Some(end) = rest.find(')') {
+            return rest[..end].trim() == "35";
+        }
+    }
+    false
+}
+
+/// 允许跳过证书校验的域名白名单：只有图床 CDN。
+///
+/// 2026-12-06 实机：`uegrnje.zguftvjzhnsg.hath.network:8888` 与
+/// `gesqcui.aohjviujkwvq.hath.network:7777` 这两个节点的 TLS 握手连续 35，
+/// 别的节点全好。这类节点证书链常年有问题（既有代码早就为此加过
+/// `--ssl-no-revoke`），严格校验的结果就是**这本永远下不全**。
+/// 折中：只对 hath 图床放开，站点主域（exhentai/e-hentai/18comic）继续严格校验。
+fn insecure_allowed(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    lower.contains(".hath.network") || lower.contains("hath.network:")
 }
 
 /// 探一次网络是否恢复。拿到任意 HTTP 状态码（哪怕是 403 / 509）就算通 ——
@@ -661,10 +690,30 @@ fn fetch_file(app: &AppHandle, url: &str, referer: &str, dest: &Path) -> Result<
             // 上次可能留下半截文件，先删掉再重下，避免把残缺图当成功。
             let _ = std::fs::remove_file(dest);
         }
-        match fetch_file_once(app, url, referer, dest, attempt) {
+        match fetch_file_once(app, url, referer, dest, attempt, false) {
             Ok(()) => return Ok(()),
             Err(error) if error == "已取消" => return Err(error),
             Err(error) => {
+                // SSL 握手失败：先换握手姿势（HTTP/1.1 + TLS1.2），再退到跳过校验。
+                // 这类错误等网没用 —— 线路是通的，是那个图床节点的证书链有问题。
+                if is_ssl_error(&error) {
+                    applog::warn("netdl", format!("SSL 握手失败，换姿势重试：{url}"));
+                    if relaxed_retry(app, url, referer, dest).is_ok() {
+                        return Ok(());
+                    }
+                    if insecure_allowed(url)
+                        && fetch_file_once(app, url, referer, dest, attempt, true).is_ok()
+                    {
+                        applog::warn(
+                            "netdl",
+                            format!("图床节点证书校验不通过，已跳过校验下载（仅限 hath 图床）：{url}"),
+                        );
+                        return Ok(());
+                    }
+                    last = error;
+                    attempt += 1;
+                    continue;
+                }
                 if is_network_error(&error) && net_waits < 3 {
                     net_waits += 1;
                     applog::warn(
@@ -727,8 +776,37 @@ fn download_page(
         }
     };
     let dest = temp.join(format!("{index:04}.{}", extension_of(&image)));
-    fetch_file(app, &image, entry, &dest)?;
-    Ok(dest)
+    match fetch_file(app, &image, entry, &dest) {
+        Ok(()) => Ok(dest),
+        Err(error) if error != "已取消" && (is_ssl_error(&error) || is_network_error(&error)) => {
+            // 1.5.10：图床节点连不上（SSL 35 / 超时）时，**重新解析图片页换节点**。
+            // exhentai 的原图按 `nl` 参数分布在一批 hath 节点上，个别节点会整段
+            // 连不通（2026-12-06 实机：`:8888` 与 `:7777` 两个节点 schannel 握手
+            // 直接被断，跳过证书校验也一样）。重新取一次图片页通常能换到别的节点。
+            applog::warn(
+                "netdl",
+                format!("第 {} 页原图下不动（{error}），重新解析换节点", index + 1),
+            );
+            let html = fetch_html_smart(app, entry)?;
+            if let Some(alt) = parse_image_url(&html) {
+                if alt != image {
+                    applog::info(
+                        "netdl",
+                        format!("第 {} 页换到新节点重下：{}", index + 1, alt.chars().take(110).collect::<String>()),
+                    );
+                    let alt_dest = temp.join(format!("{index:04}.{}", extension_of(&alt)));
+                    fetch_file(app, &alt, entry, &alt_dest)?;
+                    return Ok(alt_dest);
+                }
+                applog::warn(
+                    "netdl",
+                    format!("第 {} 页换节点拿到同一个地址，节点本身不可达", index + 1),
+                );
+            }
+            Err(error)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 /// 重试兜底：强制 HTTP/1.1 + TLS1.2 再抓一次（同一个 dest）。
@@ -767,6 +845,7 @@ fn fetch_file_once(
     referer: &str,
     dest: &Path,
     _attempt: u32,
+    insecure: bool,
 ) -> Result<(), String> {
     wait_check()?;
     let mut command = curl_base();
@@ -776,6 +855,10 @@ fn fetch_file_once(
         .arg("90")
         .arg("--retry")
         .arg("1");
+    // 仅对 hath 图床放开证书校验（见 insecure_allowed 的来由）。
+    if insecure {
+        command.arg("-k");
+    }
     let cookie = cookie_for(app, url);
     if !cookie.is_empty() {
         command.arg("-H").arg(format!("Cookie: {cookie}"));
