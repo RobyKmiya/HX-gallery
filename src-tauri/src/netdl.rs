@@ -677,6 +677,7 @@ fn fetch_file(app: &AppHandle, url: &str, referer: &str, dest: &Path) -> Result<
     let mut last = String::new();
     let mut attempt = 0u32;
     let mut net_waits = 0u32;
+    let mut ssl_rounds = 0u32;
     // 1.4.26 断链重连：3 次 → 5 次，退避 0.5/1/2/4s（上限 4s）。
     // 图床 SSL 抖动（curl 35）基本能在第 2~3 次自愈；避免一张图毁掉整本。
     //
@@ -697,6 +698,12 @@ fn fetch_file(app: &AppHandle, url: &str, referer: &str, dest: &Path) -> Result<
                 // SSL 握手失败：先换握手姿势（HTTP/1.1 + TLS1.2），再退到跳过校验。
                 // 这类错误等网没用 —— 线路是通的，是那个图床节点的证书链有问题。
                 if is_ssl_error(&error) {
+                    ssl_rounds += 1;
+                    if ssl_rounds > 2 {
+                        // 35 基本是确定性的（节点握手没人应）：磨到 5 轮只是让用户干等。
+                        last = error;
+                        break;
+                    }
                     applog::warn("netdl", format!("SSL 握手失败，换姿势重试：{url}"));
                     if relaxed_retry(app, url, referer, dest).is_ok() {
                         return Ok(());
@@ -792,7 +799,7 @@ fn download_page(
                 if alt != image {
                     applog::info(
                         "netdl",
-                        format!("第 {} 页换到新节点重下：{}", index + 1, alt.chars().take(110).collect::<String>()),
+                        format!("第 {} 页换新签名重下：{}", index + 1, alt.chars().take(110).collect::<String>()),
                     );
                     let alt_dest = temp.join(format!("{index:04}.{}", extension_of(&alt)));
                     fetch_file(app, &alt, entry, &alt_dest)?;
@@ -800,7 +807,7 @@ fn download_page(
                 }
                 applog::warn(
                     "netdl",
-                    format!("第 {} 页换节点拿到同一个地址，节点本身不可达", index + 1),
+                    format!("第 {} 页重新解析拿到同一节点，该 hath 节点本身不可达", index + 1),
                 );
             }
             Err(error)
@@ -1988,15 +1995,33 @@ fn run_download(app: &AppHandle, url: &str) -> Result<String, String> {
             } else {
                 String::new()
             };
-            applog::error(
-                "netdl",
-                format!(
-                    "下载中断：成功 {done_n}/{count}，失败页 {list}{more}；首个错误：{error}"
-                ),
-            );
-            return Err(format!(
-                "{error}\n已下好 {done_n}/{count} 张，失败页 {list}{more}。\n点「重试」会从断点续下，已下好的不会重下",
-            ));
+            // 1.5.11：少量缺页不再把整本判死。
+            // 2026-12-06 实机：103 页里 101 张好好的，只有 2 页所在的两个 hath
+            // 节点整段不可达（SSL 35，跳过校验也一样）。为 2 页丢掉 101 页不划算。
+            // 容忍上限 5%（至少 2 页），超了就还是报错——大面积失败必须让用户知道。
+            let tolerance = (count / 20).max(2);
+            if missing.len() <= tolerance {
+                applog::warn(
+                    "netdl",
+                    format!(
+                        "缺 {n} 页（{list}{more}）在容忍范围（≤{tolerance}），按已下的 {done_n} 页打包；首个错误：{error}",
+                        n = missing.len()
+                    ),
+                );
+                set_status(|s| {
+                    s.stage = format!("缺 {n} 页（第 {list}{more}），按 {done_n} 页打包…", n = missing.len())
+                });
+            } else {
+                applog::error(
+                    "netdl",
+                    format!(
+                        "下载中断：成功 {done_n}/{count}，失败页 {list}{more}；首个错误：{error}"
+                    ),
+                );
+                return Err(format!(
+                    "{error}\n已下好 {done_n}/{count} 张，失败页 {list}{more}。\n点「重试」会从断点续下，已下好的不会重下",
+                ));
+            }
         }
     }
 
