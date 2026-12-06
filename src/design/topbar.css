@@ -1,0 +1,227 @@
+/* ==========================================================================
+ * 画匣顶栏 / 工具条重做（1.5.0）
+ *
+ * 叠在 App.css 之后加载，只覆盖 .topbar 一族。
+ *
+ * 诊断（截图实测，2560×1440 最大化）：
+ *   1. 10 个控件一字排开，无分组、无分隔 —— 眼睛必须逐个辨认才能定位。
+ *   2. 所有控件被压到 26px 高 / 11.5px 字 —— 为「少占高度」把可读性也压没了，
+ *      11.5px 的中文在 1440p 下笔画发糊。
+ *   3. 标题 14.5px、meta 11px，两者只差 3.5px，层级几乎不存在。
+ *   4. 顶栏底色 rgba(11,12,15,.6) + blur(10px)，没有顶部高光，
+ *      和下方内容区之间只有一条 1px border —— 顶栏像「贴」在内容上。
+ *   5. 搜索框 min 150 / max 240，在 2560 宽下只占 240px，
+ *      旁边却塞了 9 个按钮 —— 主次完全颠倒：最高频的搜索被挤成配角。
+ * ========================================================================== */
+
+/* ---------- 顶栏容器 ---------- */
+
+.topbar,
+.topbar.is-dense {
+  /* 高度从 7+6+26=39px 提到 48px。给控件 30px 高 + 上下各 9px。
+   * 换来的是 12px 字号（而不是 11.5px 发糊）+ 控件之间有呼吸。 */
+  padding: 9px var(--sp-4);
+  gap: var(--sp-4);
+  align-items: center;
+  flex-wrap: nowrap;
+  min-height: 48px;
+
+  /* 玻璃态三件套：底色 + 模糊 + 顶部内高光。
+   * 高光（inset 0 1px 0）是「材质」的来源 —— 没有它就是一块脏灰。 */
+  background: var(--glass-bg);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-edge), 0 1px 0 rgba(0, 0, 0, 0.5);
+  border-bottom: none;
+}
+
+/* ---------- 标题区：建立字号层级 ---------- */
+
+.topbar.is-dense .topbar-title {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+/* 主标题 15px/650，meta 11px/400 —— 差 4px + 差 250 字重 + 差亮度。
+ * 三重差异才构成层级（只靠字号差在暗色 UI 上不够）。 */
+.topbar.is-dense .topbar-title h1,
+.topbar-title h1 {
+  font-size: var(--fs-md);
+  font-weight: var(--fw-bold);
+  letter-spacing: 0.01em;
+  line-height: 1.2;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 30ch;
+}
+
+.topbar.is-dense .title-meta,
+.title-meta {
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-regular);
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 标题区右侧到工具条之间留一条弹性空隙，把「标题簇」和「工具簇」推开。 */
+.topbar.is-dense .topbar-tools {
+  flex: 1 1 auto;
+  flex-wrap: nowrap;
+  gap: 6px;
+  min-width: 0;
+  justify-content: flex-end;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.topbar.is-dense .topbar-tools::-webkit-scrollbar {
+  display: none;
+}
+
+/* 搜索框是工具条里唯一「可输入」的控件，应该明显比其他按钮宽。
+ * 之前 min 150 / max 240 —— 240px 配 9 个按钮，主次颠倒。
+ * 现在 min 220 / max 320，且 flex 优先吃掉剩余空间。 */
+.topbar.is-dense .search-field {
+  height: 30px;
+  min-width: 220px;
+  max-width: 320px;
+  flex: 1 1 220px;
+  border-radius: var(--rd-sm);
+}
+
+.topbar.is-dense .search-field input {
+  font-size: var(--fs-sm);
+}
+
+.search-field:focus-within {
+  border-color: var(--accent-40);
+  box-shadow: 0 0 0 3px var(--accent-08);
+}
+
+/* ---------- 控件统一尺寸 ---------- */
+
+/* 全部 30px 高、12px 字。之前 26px/11.5px 是「为省高度牺牲可读性」。 */
+.topbar.is-dense .btn-compact,
+.topbar.is-dense .select-field,
+.topbar.is-dense .segmented {
+  height: 30px;
+  border-radius: var(--rd-sm);
+}
+
+.topbar.is-dense .btn-compact {
+  padding: 0 10px;
+  gap: 6px;
+  font-size: var(--fs-sm);
+}
+
+.topbar.is-dense .segmented button {
+  padding: 0 9px;
+  gap: 5px;
+  font-size: var(--fs-sm);
+}
+
+.topbar.is-dense .select-field {
+  padding: 0 8px;
+  gap: 0;
+}
+
+.topbar.is-dense .select-field select {
+  font-size: var(--fs-sm);
+  max-width: 12ch;
+}
+
+.topbar.is-dense .history-nav .icon-button {
+  width: 30px;
+  height: 30px;
+  border-radius: var(--rd-sm);
+}
+
+.topbar.is-dense .status-chip {
+  height: 30px;
+  padding: 0 10px;
+  font-size: var(--fs-xs);
+}
+
+/* ---------- 分隔线 ---------- */
+
+/* 1.5.0 新增：把工具条切成 导航 | 搜索 | 选择 | 筛选 | 排序 | 视图 六簇。
+ * 高度 18px（低于控件的 30px），所以它读起来是「分隔」而不是「一个控件」。 */
+.toolbar-sep {
+  flex: 0 0 auto;
+  width: 1px;
+  height: 18px;
+  margin: 0 4px;
+  background: var(--border-strong);
+  opacity: 0.6;
+}
+
+/* 工具条放不下时（窄窗口）分隔线跟着滚，不折行 —— 顶栏高度恒定。 */
+.topbar.is-dense .topbar-tools > * {
+  flex: 0 0 auto;
+}
+
+.topbar.is-dense .topbar-tools > .search-field {
+  flex: 1 1 220px;
+}
+
+/* ---------- 激活态 ---------- */
+
+/* 「正在生效」的筛选/多选按钮：主题色实底 + 深字。
+ * 之前 .is-filtering 是半透明主题色底 + 主题色字，在 26px 高的小按钮上
+ * 不够跳，用户看不出「当前正处在筛选态」。 */
+.btn-ghost.is-filtering {
+  background: var(--accent);
+  border-color: var(--accent-strong);
+  color: var(--text-on-accent);
+  font-weight: var(--fw-bold);
+}
+
+.btn-ghost.is-filtering:hover:not(:disabled) {
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
+  color: var(--text-on-accent);
+}
+
+.filter-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: var(--rd-pill);
+  background: rgba(0, 0, 0, 0.28);
+  color: inherit;
+  font-size: var(--fs-micro);
+  font-weight: var(--fw-bold);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- 焦点 ---------- */
+
+.topbar .icon-button:focus-visible,
+.topbar .btn:focus-visible,
+.topbar .segmented button:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* ---------- 窄窗口：收掉分隔线，把宽度还给搜索框 ---------- */
+
+@media (max-width: 1100px) {
+  .toolbar-sep {
+    display: none;
+  }
+  .topbar.is-dense .search-field {
+    min-width: 160px;
+  }
+}

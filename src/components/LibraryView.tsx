@@ -3674,6 +3674,7 @@ export default function LibraryView({
                     icon={collection.icon ?? "heart"}
                     color={collection.color}
                     size={18}
+                    dot
                   />
                   <span className="nav-label">{displayName}</span>
                   <span className="nav-count">
@@ -4102,6 +4103,15 @@ export default function LibraryView({
               </button>
             </div>
 
+            {/*
+              1.5.0：工具条原来 10 个控件一字排开，没有分组，
+              眼睛要在「后退/前进/搜索/多选/标签/筛选/分组/排序/升降/视图/每页」
+              之间逐个辨认才能找到想要的那个。
+              插入分隔线后分成 5 簇：导航 | 搜索 | 选择 | 筛选 | 视图。
+              纯视觉元素，对读屏隐藏。
+            */}
+            <span className="toolbar-sep" aria-hidden="true" />
+
             <div className="search-field">
               <SearchIcon width={14} height={14} />
               <input
@@ -4123,6 +4133,8 @@ export default function LibraryView({
               )}
             </div>
 
+            <span className="toolbar-sep" aria-hidden="true" />
+
             <button
               type="button"
               className={`btn btn-ghost btn-compact${
@@ -4136,6 +4148,8 @@ export default function LibraryView({
               <CheckIcon width={14} height={14} />
               {selectionMode ? `已选 ${selectedIds.length}` : "多选"}
             </button>
+
+            <span className="toolbar-sep" aria-hidden="true" />
 
             <div className="tag-filter-wrap" ref={tagFilterRef}>
               <button
@@ -4391,6 +4405,12 @@ export default function LibraryView({
               )}
             </div>
 
+            {/*
+              1.5.0：分组/排序/升降序是一簇（都是「怎么排」），视图/每页/自动翻页
+              是另一簇（都是「怎么看」）。中间插分隔线。
+            */}
+            <span className="toolbar-sep" aria-hidden="true" />
+
             {/* 1.4.11：分组/排序/每页的「标签文字」收进 select 的 title，
                 不再各占一个 span——三个 label 省下约 90px 宽度。 */}
             <label className="select-field is-bare" title="分组方式">
@@ -4447,6 +4467,8 @@ export default function LibraryView({
                   ? "升序"
                   : "降序"}
             </button>
+
+            <span className="toolbar-sep" aria-hidden="true" />
 
             <div className="segmented" aria-label="浏览模式">
               <button

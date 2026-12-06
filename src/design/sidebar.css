@@ -1,0 +1,254 @@
+/* ==========================================================================
+ * 画匣侧栏导航重做（1.5.0）
+ *
+ * 叠在 App.css 之后加载，只覆盖 .sidebar / .nav-item 一族。
+ *
+ * 诊断（截图实测，收窄成图标条时最明显）：
+ *   1. 图标风格不统一 —— 主按钮是「橙色实心方块 + 白色线框图标」，
+ *      收藏夹是「彩色 2.2 描边空心图形」（蓝星/黄心/绿心/蓝心/灰方框），
+ *      系统项是「1.8 描边灰色线性图标」。三套风格混在一条 40px 宽的条里，
+ *      看起来像三个不同产品拼的。
+ *   2. 彩色收藏夹图标在收窄模式下完全没有文字说明，一排彩色几何图形
+ *      只能靠记忆辨认是哪个收藏夹。
+ *   3. 选中态是「橙色描边方框 + 10% 橙底」—— 橙色圆角方框和主按钮的
+ *      橙色实心方块撞在一起，两个「橙色方块」互相抢，谁是当前项反而不清楚。
+ *   4. nav-item 是 9px 11px 内边距 + 13px 字，行高靠内容撑，
+ *      列表项之间没有明确的节奏（相邻两项的间距 4px 太小）。
+ * ========================================================================== */
+
+/* ---------- 侧栏容器 ---------- */
+
+.sidebar {
+  background: var(--surface-0);
+  /* 右侧不要实边：靠背景色差分界。实边 + 玻璃顶栏的边会形成「双线」。 */
+  border-right: none;
+}
+
+/* ---------- 导航列表 ---------- */
+
+.sidebar-nav {
+  gap: 2px;
+  padding: 0 6px;
+}
+
+/* 分组之间用「间距 + 一条极淡的线」，而不是只靠线。
+ * 之前线是 1px var(--border)，和卡片描边同色，分组感很弱。 */
+.nav-divider {
+  height: 1px;
+  margin: 10px 8px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--border-strong) 18%,
+    var(--border-strong) 82%,
+    transparent
+  );
+  opacity: 0.55;
+}
+
+/* ---------- 导航项 ---------- */
+
+.nav-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  /* 之前 9px 11px。改成 8px 10px —— 配合 34px 的固定行高，
+   * 相邻项的视觉间距从 4px 变成 6px（项高 34 + gap 2）。 */
+  padding: 0 10px;
+  height: 34px;
+  border-radius: var(--rd-md);
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-base);
+  font-weight: var(--fw-medium);
+  cursor: pointer;
+  text-align: left;
+  transition: background var(--dur-fast) var(--ease-std),
+    color var(--dur-fast) var(--ease-std);
+}
+
+/* 图标统一：18px、固定 1.7 描边、颜色跟随文字色。
+ * 这一条是「三套风格混排」的根治点 —— 无论哪个组件传什么图标，
+ * 在侧栏里都长成同一个样子。 */
+.nav-item > svg {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  stroke-width: 1.7;
+  /* 收藏夹的自定义彩色图标在这里被中和成跟随文字色，
+   * 彩色信息改由「色点」承载（见下），图标本身只表达形状。 */
+  color: currentColor;
+  opacity: 0.9;
+  transition: color var(--dur-fast) var(--ease-std),
+    transform var(--dur-base) var(--ease-out);
+}
+
+.nav-item:hover {
+  background: rgba(255, 255, 255, 0.055);
+  color: var(--text);
+}
+
+.nav-item:hover > svg {
+  opacity: 1;
+}
+
+/* 选中态：去掉橙色描边方框，改成「左侧胶囊指示条 + 柔和主题色底」。
+ * 之前橙色描边方框和顶部主按钮的橙色实心方块撞车，
+ * 两个橙色方块互相抢注意力。指示条是线性元素，不占面积，
+ * 视觉重量远低于方块，所以「当前在哪」反而更清楚。 */
+.nav-item.is-active {
+  background: var(--accent-12);
+  color: var(--accent-strong);
+  font-weight: var(--fw-bold);
+}
+
+.nav-item.is-active > svg {
+  opacity: 1;
+  color: var(--accent-strong);
+}
+
+/* 左侧指示条：和 .nav-active-indicator（JS 驱动的滑动条）分工 ——
+ * JS 那条负责「滑动过渡」，这里负责「静态兜底」：JS 没量到位置时仍然有指示。 */
+.nav-item.is-active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 3px;
+  height: 18px;
+  border-radius: 0 3px 3px 0;
+  background: var(--accent);
+  box-shadow: 0 0 10px var(--accent-40);
+}
+
+/* 计数胶囊 */
+.nav-count {
+  margin-left: auto;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
+  padding: 2px 7px;
+  border-radius: var(--rd-pill);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.nav-item.is-active .nav-count {
+  background: var(--accent-18);
+  color: var(--accent-strong);
+}
+
+/* 折叠箭头 */
+.nav-caret {
+  width: 10px;
+  font-size: 9px;
+  color: var(--faint);
+  transition: transform var(--dur-base) var(--ease-out);
+}
+
+.nav-caret.is-open {
+  transform: rotate(90deg);
+  color: var(--muted);
+}
+
+.nav-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+/* ---------- 收藏夹：颜色改用色点承载 ---------- */
+
+/*
+ * 收藏夹图标在侧栏里被统一成线性风格后，自定义颜色没有地方表达了。
+ * 解法：形状归图标、颜色归色点 —— 图标保持单色（跟随文字色），
+ * 颜色由图标右下角一个 7px 的圆点承载。
+ * 这样「三套风格混排」消失，同时收藏夹的辨识度反而更高：
+ * 以前是一排彩色空心图形（靠形状 + 颜色双重辨认），
+ * 现在是「统一线性图标 + 彩色圆点」（颜色单独成一个维度，更容易扫）。
+ */
+.sidebar .nav-collection-list .nav-item > svg {
+  color: currentColor;
+}
+
+.collection-glyph-dot {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+}
+
+/* 色点：7px 圆，2px 深色描边把它和图标线条分开，
+ * 否则同色图标 + 同色圆点会糊成一团。 */
+.collection-glyph-dot > i {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--surface-0);
+  pointer-events: none;
+}
+
+/* 收起态下图标居中，色点跟着图标走 */
+.sidebar.is-collapsed .collection-glyph-dot,
+.sidebar.is-compact .collection-glyph-dot {
+  width: 18px;
+  height: 18px;
+}
+
+/* 「新建收藏夹」虚线项 */
+.nav-item-add {
+  border: 1px dashed var(--border-strong);
+  background: transparent;
+  color: var(--faint);
+  font-weight: var(--fw-regular);
+}
+
+.nav-item-add:hover {
+  border-color: var(--accent-40);
+  color: var(--accent-strong);
+  background: var(--accent-04);
+}
+
+/* ---------- 收起态（只剩图标） ---------- */
+
+.sidebar.is-collapsed .nav-item,
+.sidebar.is-compact .nav-item {
+  justify-content: center;
+  padding: 0;
+  height: 36px;
+}
+
+.sidebar.is-collapsed .nav-item::before,
+.sidebar.is-compact .nav-item::before {
+  /* 收起时指示条贴左边不变 */
+  left: -6px;
+}
+
+/* ---------- 底部主按钮（画匣/影匣形态切换） ---------- */
+
+/*
+ * 之前是「橙色实心圆角方块 + 白色线框图标」，和选中态的橙色描边方框撞车。
+ * 现在保留实心（它是全局唯一的「形态切换」，有资格用最强视觉），
+ * 但把圆角加大、去掉生硬的方块感，改成一颗「徽章」。
+ */
+.sidebar-brand,
+.sidebar-mode-switch {
+  border-radius: var(--rd-md);
+  box-shadow: 0 2px 8px -2px var(--accent-40),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+/* ---------- 焦点 ---------- */
+
+.nav-item:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}

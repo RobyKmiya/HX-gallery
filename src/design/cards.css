@@ -1,0 +1,392 @@
+/* ==========================================================================
+ * 画匣卡片视觉重做（1.5.0）
+ *
+ * 叠在 App.css 之后加载，只覆盖卡片相关规则；App.css 里的旧规则保留，
+ * 这样任何漏改的选择器仍然有旧样式兜底，不会「改了一半变成裸元素」。
+ *
+ * 改动理由逐条写在每段注释里 —— 后续要回退或再调整时能直接看到当初为什么改。
+ * ========================================================================== */
+
+/* ---------- 网格 ---------- */
+
+/* 之前 `minmax(164px, 1fr)` + `gap: 18px 16px`：列宽下限 164 但间距 16，
+ * 在 1920 宽下算出来每列 172px，间距和卡片宽度只差 8px —— 卡片挤成一坨，
+ * 间距完全没起到「分组」的作用。
+ * 改成：列宽下限 196，间距统一走 --sp-5(20px)，行距 24px。
+ * 1920 宽 → 每列 201px，间距 20px，间距/卡宽 ≈ 1/10，节奏对了。 */
+.archive-grid {
+  grid-template-columns: repeat(auto-fill, minmax(196px, 1fr));
+  gap: var(--sp-6) var(--sp-5);
+}
+
+/* ---------- 卡片本体 ---------- */
+
+.archive-card {
+  border-radius: var(--rd-lg);
+  border: none;
+  /* 原来的 1px 实边改成一圈 1px 内高光 + 外部阴影。
+   * 实边在深色底上会显得「卡片是贴上去的」，内高光 + 阴影才像「浮起来」。 */
+  box-shadow: var(--sh-rest);
+  background: var(--surface-2);
+  /* 之前 transition 里写了 transform/border-color/box-shadow 三项，
+   * 但 border 已经不用了，换成 transform/box-shadow。 */
+  transition: transform var(--dur-base) var(--ease-out),
+    box-shadow var(--dur-base) var(--ease-out);
+  /* 之前 translateY(-3px) 配 0.18s ease：3px 位移太小，缓动是线性的，
+   * 看起来像「抖了一下」而不是「浮起来」。改成 -5px + ease-out 曲线，
+   * 起步快、收尾稳，才有重量感。 */
+}
+
+.archive-card:hover,
+.archive-card:focus-visible {
+  transform: translateY(-5px);
+  box-shadow: var(--sh-hover);
+  /* 去掉原来的橙色描边：hover 时用颜色描边会把封面边缘染成橙色，
+   * 喧宾夺主。层次交给阴影，主题色留给「真正被选中」的态。 */
+  border-color: transparent;
+}
+
+/* 选中态：主题色实边 + 外发光，和 hover 的「浮起」明确区分开。
+ * 之前 .is-selected 只有背景变化，在深色封面上几乎看不出来。 */
+.archive-card.is-selected {
+  box-shadow: 0 0 0 2px var(--accent),
+    0 12px 28px -10px rgba(0, 0, 0, 0.7);
+  transform: translateY(-3px);
+}
+
+.archive-card.is-selected:hover {
+  box-shadow: 0 0 0 2px var(--accent),
+    0 18px 36px -12px rgba(0, 0, 0, 0.8);
+}
+
+/* ---------- 封面 ---------- */
+
+.archive-cover {
+  position: relative;
+  aspect-ratio: var(--card-cover-ratio);
+  /* 封面占位底：原来是 160deg 的灰渐变。改成更暗的中性色 + 极淡的斜纹，
+   * 图片加载完成前不抢注意力。 */
+  background: var(--surface-1);
+  overflow: hidden;
+  /* 顶部圆角跟着卡片走（卡片 overflow:hidden 已经裁切，这里只是显式化） */
+  isolation: isolate;
+}
+
+.archive-cover img {
+  transition: transform var(--dur-slow) var(--ease-out);
+  will-change: transform;
+}
+
+/* hover 缩放从 1.035 提到 1.05 —— 1.035 在 200px 宽的卡上只有 3.5px 位移，
+ * 几乎看不出。1.05 才有「凑近看」的暗示。 */
+.archive-card:hover .archive-cover img {
+  transform: scale(1.05);
+}
+
+/* 封面暗角：四角各压一层渐变，保证角标在亮色封面上也读得清。
+ * 这是卡片的**基础构造**，不是 hover 效果 —— 之前靠角标自带的深底，
+ * 遇到白色/亮色封面时角标底色和封面糊在一起，字就废了。 */
+.archive-cover::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: var(--cover-vignette);
+  pointer-events: none;
+}
+
+/* hover 时再压一层整体暗化，让悬停按钮/提示有足够对比度。 */
+.archive-cover::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: linear-gradient(
+    180deg,
+    rgba(6, 7, 10, 0.18) 0%,
+    rgba(6, 7, 10, 0) 34%,
+    rgba(6, 7, 10, 0) 52%,
+    rgba(6, 7, 10, 0.5) 100%
+  );
+  opacity: 0;
+  transition: opacity var(--dur-base) var(--ease-std);
+  pointer-events: none;
+}
+
+.archive-card:hover .archive-cover::after,
+.archive-card:focus-visible .archive-cover::after {
+  opacity: 1;
+}
+
+/* 所有盖在封面上的东西都要在暗角之上 */
+.archive-cover > * {
+  z-index: 2;
+}
+
+/* ---------- 角标簇：统一材质 ---------- */
+
+/* 四种角标全部共用同一套底/边/模糊/圆角/内边距，语义只靠文字色区分。
+ * 之前四个角标有四种透明度、四种边框色、四种字号（9.5/10/10.5/10.5）、
+ * 两种圆角（5px/5px）——同一张卡上四种材质，所以看着乱。 */
+.format-badge,
+.page-count-badge,
+.rating-badge,
+.progress-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+  border-radius: var(--rd-xs);
+  font-size: var(--fs-micro);
+  font-weight: var(--fw-bold);
+  line-height: 1.3;
+  letter-spacing: 0.03em;
+  font-variant-numeric: tabular-nums;
+  color: var(--scrim-text);
+  background: var(--scrim-bg);
+  border: 1px solid var(--scrim-border);
+  backdrop-filter: var(--scrim-blur);
+  -webkit-backdrop-filter: var(--scrim-blur);
+}
+
+/* 左上：格式（ZIP/CBZ/RAR）—— 纯信息，白字。 */
+.format-badge {
+  top: var(--sp-2);
+  left: var(--sp-2);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+/* 右上：评分 —— 主题色，唯一的「强调」角标。 */
+.rating-badge {
+  top: var(--sp-2);
+  right: var(--sp-2);
+  color: var(--accent-strong);
+  border-color: var(--accent-28);
+}
+
+.rating-badge svg {
+  fill: currentColor;
+  stroke-width: 1.4;
+}
+
+/* 左下：页数 —— 白字，弱化。 */
+.page-count-badge {
+  left: var(--sp-2);
+  bottom: var(--sp-2);
+}
+
+/* 有进度条时页数角标上移（保留原逻辑，数值改用标度）。 */
+.archive-card:has(.cover-progress-track) .page-count-badge {
+  bottom: calc(var(--sp-2) + 4px);
+}
+
+/* 进度徽章：从「左上角标下面第二行」改到**右下**。
+ * 原因：原来左上堆了 format + progress 两行、右上 rating、左下 page-count，
+ * 四角全占满，封面四角没有一处是干净的，视觉上像「贴满标签的箱子」。
+ * 现在：左上格式、右上评分、左下页数、右下进度 —— 每角一个，信息密度不变，
+ * 但每个角只有一个东西，可读性明显好。 */
+.progress-badge {
+  top: auto;
+  left: auto;
+  right: var(--sp-2);
+  bottom: calc(var(--sp-2) + 4px);
+  color: var(--accent-strong);
+  border-color: var(--accent-28);
+}
+
+.progress-badge.is-finished {
+  color: var(--success);
+  border-color: color-mix(in srgb, var(--success) 38%, transparent);
+}
+
+/* 进度条：加粗到 4px，原来 3px 在 200px 宽的卡上几乎看不见。 */
+.cover-progress-track {
+  height: 4px;
+  background: rgba(8, 9, 12, 0.7);
+  z-index: 3;
+}
+
+.cover-progress-track > span {
+  background: linear-gradient(90deg, var(--accent-deep), var(--accent-strong));
+  box-shadow: 0 0 8px var(--accent-40);
+}
+
+/* 选中态/缺失态下隐藏进度（原逻辑保留） */
+.archive-card.is-missing .cover-progress-track,
+.archive-card.is-selecting .cover-progress-track,
+.archive-card.is-selecting .progress-badge,
+.archive-card.is-selecting .page-count-badge {
+  display: none;
+}
+
+/* ---------- 悬停提示「查看详情」 ---------- */
+
+/* 原来悬停时底部中间弹出「查看详情」胶囊，但它和左下页数角标、右下进度
+ * 徽章挤在同一条水平线上，三个东西抢一条 200px 宽的边。
+ * 现在它上移到封面中下部，且只在 hover 时出现 —— 平时封面下缘是干净的。 */
+.archive-hover-hint {
+  left: 50%;
+  bottom: 34%;
+  transform: translate(-50%, 8px);
+  padding: 6px 14px;
+  border-radius: var(--rd-pill);
+  background: rgba(9, 10, 13, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #fff;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-bold);
+  letter-spacing: 0.06em;
+  backdrop-filter: var(--scrim-blur);
+  -webkit-backdrop-filter: var(--scrim-blur);
+  transition: opacity var(--dur-base) var(--ease-std),
+    transform var(--dur-base) var(--ease-out);
+}
+
+.archive-card:hover .archive-hover-hint {
+  transform: translate(-50%, 0);
+}
+
+/* ---------- 快捷按钮（阅读 / 收藏） ---------- */
+
+.archive-quick {
+  /* 保持原有定位（右下角堆叠），只统一材质与动效 */
+  border-radius: var(--rd-sm);
+  background: rgba(9, 10, 13, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #fff;
+  backdrop-filter: var(--scrim-blur);
+  -webkit-backdrop-filter: var(--scrim-blur);
+  transition: opacity var(--dur-base) var(--ease-std),
+    transform var(--dur-base) var(--ease-out),
+    background var(--dur-fast) var(--ease-std),
+    border-color var(--dur-fast) var(--ease-std),
+    color var(--dur-fast) var(--ease-std);
+}
+
+.archive-quick:hover {
+  background: var(--accent);
+  border-color: var(--accent-strong);
+  color: var(--text-on-accent);
+}
+
+/* ---------- 文字区 ---------- */
+
+.archive-body {
+  /* 之前是 10px 11px 11px 三个非标值；现在统一到标度上，并且底部留 12px
+   * 让卡片有「落地感」。 */
+  padding: var(--sp-3) var(--sp-3) var(--sp-3);
+  gap: 6px;
+  background: var(--surface-2);
+}
+
+/* 标题从单行截断改成两行。
+ * 原因：单行 ellipsis 在 200px 宽的卡上只能显示 ~22 个字符，
+ * 「[aruma] Ukaiyate Hosokute_Ch..." 这种截断等于没给信息 ——
+ * 用户必须点进详情才看到全名。两行能显示 ~44 字符，绝大多数标题能读完。 */
+.archive-body h3 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-size: var(--fs-base);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-snug);
+  letter-spacing: 0.005em;
+  color: var(--text);
+  white-space: normal;
+  text-overflow: clip;
+  /* 两行标题让卡片高度不再恒定。给一个最小高度占位，
+   * 保证同一行卡片即使标题只有一行，文字区高度也对齐。 */
+  min-height: calc(var(--fs-base) * var(--lh-snug) * 2);
+}
+
+.archive-card:hover .archive-body h3 {
+  color: var(--accent-strong);
+  transition: color var(--dur-fast) var(--ease-std);
+}
+
+/* 元信息行：原来三个字段用 2px 的点分隔、全部 --faint(#63625f)，
+ * 在 #14161b 底上对比度约 3.1:1 —— 低于 WCAG 的 4.5:1，实际很难读。
+ * 提到 --muted(#8b8a86)，对比度 ~5.2:1，并把分隔点改成更克制的竖线。 */
+.archive-meta {
+  gap: 6px;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.meta-dot {
+  width: 1px;
+  height: 9px;
+  border-radius: 0;
+  background: var(--faint);
+  opacity: 0.7;
+}
+
+/* 备注/警告 */
+.archive-note {
+  font-size: var(--fs-xs);
+  color: var(--text-soft);
+  line-height: var(--lh-snug);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.archive-warning {
+  font-size: var(--fs-xs);
+  color: #d9a06a;
+}
+
+/* ---------- 缺失态 ---------- */
+
+.archive-card.is-missing {
+  box-shadow: var(--sh-rest);
+  opacity: 0.82;
+}
+
+.missing-overlay {
+  z-index: 4;
+  gap: var(--sp-2);
+  font-size: var(--fs-sm);
+  color: #f6c1b9;
+  background: rgba(10, 11, 14, 0.62);
+  backdrop-filter: blur(2px);
+}
+
+/* ---------- 占位封面 ---------- */
+
+.cover-placeholder {
+  gap: var(--sp-2);
+  color: rgba(255, 255, 255, 0.26);
+  background: repeating-linear-gradient(
+    -45deg,
+    rgba(255, 255, 255, 0.02) 0 12px,
+    transparent 12px 24px
+  );
+}
+
+.cover-placeholder span {
+  font-size: 30px;
+  font-weight: var(--fw-bold);
+  letter-spacing: 0.02em;
+}
+
+/* ---------- 键盘焦点 ---------- */
+
+.archive-card:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring), var(--sh-hover);
+}
+
+/* ---------- 入场动画 ----------
+ * App.css 里已有 nth-child(1..16) 的阶梯 delay（28ms 步进），保留。
+ * 这里只把曲线和时长接到标度上：原来 0.5s ease-out，0.5s 太长，
+ * 翻页时能明显看到「卡片一个个冒出来」而不是整页就位。 */
+.archive-grid > .archive-card,
+.series-grid > .series-grid-card {
+  animation-duration: var(--dur-slow);
+  animation-timing-function: var(--ease-out);
+}

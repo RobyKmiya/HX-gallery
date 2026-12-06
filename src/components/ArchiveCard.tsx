@@ -231,7 +231,18 @@ function ArchiveCard({
           </div>
         )}
 
+        {/*
+          1.5.0：角标从「四角各堆一堆」重排为「每角一个」。
+          左上格式、右上评分、左下页数、右下进度 —— 之前左上堆了格式 + 进度两行，
+          封面四角全占满、没有一处是干净的。现在信息量不变，但每角只有一个东西。
+          材质（底/边/模糊/圆角/字号）已全部统一到 --scrim-*，语义只靠文字色区分。
+        */}
         <span className="format-badge">{card.ext.toUpperCase()}</span>
+
+        <span className="rating-badge" title={`评分 ${card.rating}`}>
+          <StarIcon width={10} height={10} />
+          {card.rating}
+        </span>
 
         {/*
           1.4.23（管理员点名「画廊补充展示每个画廊有的面（页）数」）：
@@ -246,11 +257,6 @@ function ArchiveCard({
             {card.pageCount} 页
           </span>
         )}
-
-        <span className="rating-badge" title="评分">
-          <StarIcon width={11} height={11} />
-          {card.rating}
-        </span>
 
         {hasProgress && (
           <span
@@ -352,10 +358,18 @@ function ArchiveCard({
       </div>
 
       <div className="archive-body">
+        {/*
+          1.5.0：标题从单行截断改成两行（CSS -webkit-line-clamp: 2）。
+          单行在 200px 宽的卡上只能显示约 22 个字符，「[aruma] Ukaiyate
+          Hosokute_Ch…」这种截断等于没给信息，用户必须点进详情才看到全名。
+          两行能显示约 44 个字符，绝大多数标题能读完。
+        */}
         <h3 title={card.fileName}>{card.title}</h3>
+        {/*
+          页数已经从封面角标拿掉了 —— 元信息行只留「体积 · 入库日期」，
+          避免同一个数字在同一个卡片上出现两次。
+        */}
         <div className="archive-meta">
-          <span>{card.pageCount > 0 ? `${card.pageCount} 页` : "页数未知"}</span>
-          <span className="meta-dot" />
           <span>{formatBytes(card.fileSize)}</span>
           <span className="meta-dot" />
           <span>{formatDate(card.addedAt)}</span>

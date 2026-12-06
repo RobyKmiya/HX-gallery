@@ -3,6 +3,10 @@ import ReactDOM from "react-dom/client";
 import App from "./App";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { installGlobalLogging } from "./applog";
+// 1.5.0：设计标度（间距/字号/圆角/阴影/动效/层级）必须**先于** App.css 加载，
+// 这样 App.css 里 `var(--sp-3)` 这类引用才拿得到值。tokens.css 只定义变量、
+// 不含任何选择器规则，加载顺序不会影响层叠结果。
+import "./design/tokens.css";
 
 // 1.4.12：全局异常钩子要在 React 挂载之前装好——首屏渲染就崩的情况
 // 也要能留下记录（以前这种崩法连一条日志都没有）。

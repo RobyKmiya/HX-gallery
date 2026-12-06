@@ -10,6 +10,13 @@ import BootScreen from "./components/BootScreen";
 import WindowControlsPassthrough from "./components/WindowControlsPassthrough";
 import { installGlobalMute } from "./global-mute";
 import "./App.css";
+// 1.5.0：卡片视觉重做。必须**后于** App.css 加载 —— 它覆盖 App.css 里的
+// 旧卡片规则（同优先级靠后胜出）。旧规则保留作为兜底，漏改的选择器不会裸奔。
+import "./design/cards.css";
+// 1.5.0：顶栏/工具条重做（分组分隔线、字号层级、搜索框主次）。
+import "./design/topbar.css";
+// 1.5.0：侧栏重做（图标风格统一、选中态改指示条、收藏夹色点）。
+import "./design/sidebar.css";
 
 type BootPhase = "booting" | "welcome" | "library";
 
