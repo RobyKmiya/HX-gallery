@@ -46,3 +46,6 @@ library.db
 
 # 修复救援备份（临时，不入库）
 .rescue-*/
+
+# 本地调试启动脚本（开 WebView2 远程调试端口，供 CDP 检查 DOM）
+scripts/debug-start.bat
