@@ -211,6 +211,22 @@ export default function SettingsDialog({
   onClose,
 }: SettingsDialogProps) {
   const [tab, setTab] = useState<SettingsTab>("general");
+  /**
+   * 1.5.19：阅读翻页方式三档（直接 / 滑动 / 翻书）。
+   *
+   * 「直接」曾经并不是零动画：每张图挂载后都要跑 hx-img-sharpen
+   * （blur(8px) + opacity .4 → 清晰，200ms）再叠 60ms 位移，而 img 以页号做 key，
+   * 翻一页就重建一次 —— 于是每次翻页都重播一遍模糊淡入，观感就是「花屏 + 闪」。
+   */
+  const [readerPageMode, setReaderPageMode] = useState<"none" | "slide" | "book">(() => {
+    try {
+      const raw = window.localStorage.getItem("huaxia.reader.pageMode");
+      if (raw === "none" || raw === "slide" || raw === "book") return raw;
+    } catch {
+      // 读不到就是默认「直接」
+    }
+    return "none";
+  });
   /** 1.4.19：设置搜索关键词。 */
   const [settingsQuery, setSettingsQuery] = useState("");
   /**
@@ -1047,11 +1063,35 @@ export default function SettingsDialog({
                   label="沉浸模式显示页码与进度线"
                   hint="关掉后沉浸阅读只剩画面本身，更彻底的沉浸（下次打开阅读生效）。"
                 />
-                <PrefToggle
-                  flagKey="huaxia.reader.pageTransition"
-                  label="翻页过渡动画（可选）"
-                  hint="动效批复 A16：翻页时新页按方向轻滑入。默认关，想要再开。"
-                />
+                {/* 1.5.19：翻页方式三档。默认「直接」= 换页即换图的硬切。 */}
+                <label className="settings-row">
+                  <span>翻页方式</span>
+                  <select
+                    value={readerPageMode}
+                    onChange={(event) => {
+                      const next = event.target.value as "none" | "slide" | "book";
+                      setReaderPageMode(next);
+                      try {
+                        window.localStorage.setItem("huaxia.reader.pageMode", next);
+                        // 旧的布尔开关（A16）一并归零，免得它把「直接」又改回滑动。
+                        window.localStorage.setItem("huaxia.reader.pageTransition", "0");
+                      } catch {
+                        // 存不了就只在本次生效
+                      }
+                      window.dispatchEvent(
+                        new CustomEvent("huaxia:reader-page-mode", { detail: next }),
+                      );
+                    }}
+                  >
+                    <option value="none">直接（零动画，翻到哪张就是哪张）</option>
+                    <option value="slide">滑动（新页从侧面滑入 160ms）</option>
+                    <option value="book">翻书（沿书脊翻转 240ms）</option>
+                  </select>
+                </label>
+                <p className="settings-hint">
+                  阅读时动效让位给图像：选「直接」不做任何淡入、模糊、位移，换页就是换图，
+                  不会有一帧花屏；想看过渡感再选滑动或翻书。改完立即对当前阅读生效。
+                </p>
 
                 {/* 1.4.1：滚轮里程条。拖到哪就是哪，不写死数字。 */}
                 <h3>滚轮翻页里程</h3>
