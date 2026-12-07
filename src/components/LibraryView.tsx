@@ -18,7 +18,7 @@ import { LibraryActionsContext } from "../libraryActions";
 import { usePersistentFlag, usePersistentSize } from "../layout";
 import { formatBytes } from "../format";
 import { captureRects, playFlip, sameIdSet, type RectMap } from "../flip";
-import { motionIsOff, startViewTransition } from "../motion";
+import { ack, motionIsOff, startViewTransition } from "../motion";
 import RollingNumber from "./RollingNumber";
 import { rangeSelection } from "../selection";
 import { tagMatchesKeyword } from "../tags";
