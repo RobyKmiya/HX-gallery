@@ -2483,3 +2483,49 @@ html[data-motion="reduced"] .hx-hint,
 html[data-motion="off"] .hx-hint {
   animation: none;
 }
+
+/* ---------- 2.8 工具条簇的优先级收起 ---------- */
+.toolbar-cluster {
+  display: flex;
+  align-items: center;
+  gap: inherit;
+  max-width: 480px;
+  opacity: 1;
+  transition: opacity 120ms var(--ease-out), max-width 120ms var(--ease-out);
+}
+
+.topbar-tools.is-compact .toolbar-cluster {
+  max-width: 0;
+  opacity: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.topbar-tools.is-compact.is-expanded .toolbar-cluster {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 30;
+  max-width: 480px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  box-shadow: var(--sh-pop);
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.toolbar-more {
+  flex: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toolbar-cluster {
+    transition: none;
+  }
+}
+
+html[data-motion="reduced"] .toolbar-cluster,
+html[data-motion="off"] .toolbar-cluster {
+  transition: none;
+}

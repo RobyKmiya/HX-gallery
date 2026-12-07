@@ -1196,6 +1196,19 @@ export default function LibraryView({
       window.clearTimeout(timer);
     };
   }, []);
+  /** M2.8：工具条放不下时，低优先级的「排序簇」淡出并收成 0 宽（点「更多」再展开）。 */
+  const toolsRef = useRef<HTMLDivElement | null>(null);
+  const [toolsCompact, setToolsCompact] = useState(false);
+  const [toolsExpanded, setToolsExpanded] = useState(false);
+  useEffect(() => {
+    const el = toolsRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const measure = () => setToolsCompact(el.scrollWidth > el.clientWidth + 4);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
   const [refreshing, setRefreshing] = useState(false);
   useEffect(() => {
     if (!searchTerm || motionIsOff()) return;
@@ -4296,7 +4309,7 @@ export default function LibraryView({
             )}
           </div>
 
-          <div className="topbar-tools">
+          <div className={`topbar-tools${toolsCompact ? " is-compact" : ""}${toolsExpanded ? " is-expanded" : ""}`} ref={toolsRef}>
             {scanning && (
               <span className="status-chip">
                 <span className="spinner" />
@@ -4639,6 +4652,7 @@ export default function LibraryView({
 
             {/* 1.4.11：分组/排序/每页的「标签文字」收进 select 的 title，
                 不再各占一个 span——三个 label 省下约 90px 宽度。 */}
+            <div className="toolbar-cluster" data-priority="low">
             <label className="select-field is-bare" title="分组方式">
               <select
                 value={groupBy}
@@ -4694,6 +4708,17 @@ export default function LibraryView({
                   : "降序"}
             </button>
 
+            </div>
+            {toolsCompact && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-compact toolbar-more"
+                onClick={() => setToolsExpanded((value) => !value)}
+                title="展开被收起的排序与视图控件"
+              >
+                更多
+              </button>
+            )}
             <span className="toolbar-sep" aria-hidden="true" />
 
             <div className="segmented" aria-label="浏览模式">
