@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import {
   readImmersiveControls,
@@ -219,6 +219,12 @@ export default function SettingsDialog({
    * 匹配「标签 + keywords」，大小写不敏感。空查询返回全部分组。
    */
   /** 当前页签所属的大类（左侧只列大类，页内再分段切换）。 */
+  /** M7.8：切分类时内容按方向侧滑（12px）+ 淡入；滚动位置分别记忆。 */
+  const groupIndexRef = useRef(0);
+  const [contentDir, setContentDir] = useState<"" | "is-forward" | "is-back">("");
+  const scrollMemoryRef = useRef<Map<string, number>>(new Map());
+  const contentRef = useRef<HTMLDivElement | null>(null);
+
   const activeGroup = useMemo(
     () =>
       SETTINGS_GROUPS.find((group) =>
@@ -240,6 +246,23 @@ export default function SettingsDialog({
     })).filter((group) => group.tabs.length > 0);
   }, [settingsQuery]);
 
+  /** M7.8：分类切换 → 方向 + 滚动位置记忆。 */
+  useEffect(() => {
+    const index = SETTINGS_GROUPS.findIndex((group) => group.title === activeGroup.title);
+    const prev = groupIndexRef.current;
+    groupIndexRef.current = index;
+    const scroller = contentRef.current;
+    if (scroller) scrollMemoryRef.current.set(SETTINGS_GROUPS[prev]?.title ?? "", scroller.scrollTop);
+    if (index === prev) return;
+    setContentDir(index > prev ? "is-forward" : "is-back");
+    const timer = window.setTimeout(() => setContentDir(""), 220);
+    // 切回时恢复该分类的滚动位置（instant，不做动画）。
+    requestAnimationFrame(() => {
+      const next = contentRef.current;
+      if (next) next.scrollTop = scrollMemoryRef.current.get(activeGroup.title) ?? 0;
+    });
+    return () => window.clearTimeout(timer);
+  }, [activeGroup.title]);
   const [bindings, setBindings] = useState(() => loadShortcuts());
   // 模态让位（P1 工作台）：原生子 webview 盖不住 React 模态，
   // 打开/关闭时广播，让内建浏览器 host 整体隐藏/恢复。
@@ -661,7 +684,7 @@ export default function SettingsDialog({
             )}
           </nav>
 
-          <div className="settings-content">
+          <div className={`settings-content ${contentDir}`} ref={contentRef}>
             {/* 大类内分段：同一类的几页并排一行，避免左侧列表过长 */}
             {activeGroup.tabs.length > 1 && settingsQuery.length === 0 && (
               <div className="settings-segments" role="tablist">

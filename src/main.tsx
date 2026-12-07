@@ -4,6 +4,7 @@ import App from "./App";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { installGlobalLogging } from "./applog";
 import { applyMotionLevel } from "./motion";
+import { installMotionOrigin } from "./motion-origin";
 // 1.5.0：设计标度（间距/字号/圆角/阴影/动效/层级）必须**先于** App.css 加载，
 // 这样 App.css 里 `var(--sp-3)` 这类引用才拿得到值。tokens.css 只定义变量、
 // 不含任何选择器规则，加载顺序不会影响层叠结果。
@@ -15,6 +16,7 @@ installGlobalLogging();
 
 // M0.4：动效档位必须在首帧之前落到 <html data-motion>，否则首屏动画已经播完。
 applyMotionLevel();
+installMotionOrigin();
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>

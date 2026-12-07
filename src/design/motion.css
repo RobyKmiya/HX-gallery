@@ -1725,3 +1725,191 @@ html[data-motion="reduced"] .reader-stage.hx-page-none .reader-spread > img {
   animation-name: hx-fade-in;
   animation-delay: 0ms;
 }
+
+/* ========================================================================
+ * M7 浮层体系（从触发它的地方出现，回到触发它的地方消失）
+ * ====================================================================== */
+
+/* ---------- 7.1 对话框从触发点生长 ---------- */
+@keyframes hx-panel-grow {
+  from {
+    transform: translateY(6px) scale(0.92);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0) scale(1);
+    opacity: 1;
+  }
+}
+
+.modal {
+  transform-origin: var(--hx-origin-x, 50%) var(--hx-origin-y, 50%);
+  animation: hx-panel-grow var(--dur-slow) var(--ease-out) both;
+}
+
+/* ---------- 7.2 遮罩从点击点扩散 ---------- */
+@keyframes hx-backdrop-spread {
+  from {
+    clip-path: circle(0 at var(--hx-ox, 50%) var(--hx-oy, 50%));
+  }
+  to {
+    clip-path: circle(150% at var(--hx-ox, 50%) var(--hx-oy, 50%));
+  }
+}
+
+.modal-backdrop,
+.drawer-backdrop {
+  animation: hx-backdrop-spread var(--dur-slow) var(--ease-out) both;
+}
+
+/* ---------- 7.3 下拉菜单逐项出现（上限 12 项） ---------- */
+.hx-ctx-menu > * {
+  animation: hx-rise-in 140ms var(--ease-out) both;
+}
+
+.hx-ctx-menu > *:nth-child(1) { animation-delay: 0ms; }
+.hx-ctx-menu > *:nth-child(2) { animation-delay: 8ms; }
+.hx-ctx-menu > *:nth-child(3) { animation-delay: 16ms; }
+.hx-ctx-menu > *:nth-child(4) { animation-delay: 24ms; }
+.hx-ctx-menu > *:nth-child(5) { animation-delay: 32ms; }
+.hx-ctx-menu > *:nth-child(6) { animation-delay: 40ms; }
+.hx-ctx-menu > *:nth-child(7) { animation-delay: 48ms; }
+.hx-ctx-menu > *:nth-child(8) { animation-delay: 56ms; }
+.hx-ctx-menu > *:nth-child(9) { animation-delay: 64ms; }
+.hx-ctx-menu > *:nth-child(10) { animation-delay: 72ms; }
+.hx-ctx-menu > *:nth-child(11) { animation-delay: 80ms; }
+.hx-ctx-menu > *:nth-child(n + 12) { animation-delay: 88ms; }
+
+/* ---------- 7.4 右键菜单从光标弹出 ---------- */
+@keyframes hx-ctx-in {
+  from {
+    transform: scale(0.9);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+.hx-ctx-menu {
+  transform-origin: var(--hx-origin-x, 0) var(--hx-origin-y, 0);
+  animation: hx-ctx-in 120ms var(--ease-out) both;
+}
+
+/* ---------- 7.5 Toast：落下 + 让位 + 收缩淡出 ---------- */
+@keyframes hx-toast-drop {
+  from {
+    transform: translateY(-14px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+.toast {
+  position: relative;
+  animation: hx-toast-drop 240ms var(--ease-spring) both;
+}
+
+@keyframes hx-toast-out {
+  from {
+    transform: translateY(0) scale(1);
+    opacity: 1;
+  }
+  to {
+    transform: translateY(-8px) scale(0.96);
+    opacity: 0;
+  }
+}
+
+.toast.is-leaving {
+  animation: hx-toast-out 160ms var(--ease-in) both;
+}
+
+/* ---------- 7.7 导入进度：完成时扫光一次 ---------- */
+@keyframes hx-sweep {
+  from {
+    transform: translateX(-100%);
+    opacity: 0.6;
+  }
+  to {
+    transform: translateX(100%);
+    opacity: 0;
+  }
+}
+
+.import-progress .progress-fill {
+  position: relative;
+  overflow: hidden;
+}
+
+.import-progress.is-done .progress-fill::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.5), transparent);
+  animation: hx-sweep 600ms var(--ease-out) 1 both;
+}
+
+/* ---------- 7.8 设置面板的左右切换 ---------- */
+.settings-content.is-forward {
+  animation: hx-pane-in-right var(--dur-quick) var(--ease-out) both;
+}
+
+.settings-content.is-back {
+  animation: hx-pane-in-left var(--dur-quick) var(--ease-out) both;
+}
+
+/* ---------- 7.10 浮层的「点击外部关闭」提示 ---------- */
+.modal-backdrop,
+.drawer-backdrop {
+  transition: background-color 120ms var(--ease-std);
+}
+
+.modal-backdrop:hover,
+.drawer-backdrop:hover {
+  background-color: rgba(5, 6, 8, 0.68);
+}
+
+/* ---------- 7.11 标签中心的批量操作条（与 3.8 同一套语言） ---------- */
+.tag-bulk-row {
+  animation: hx-bar-rise var(--dur-slow) var(--ease-out) both;
+}
+
+/* ---------- 7.13 浮层的层级过渡：下层浮层后退一层 ---------- */
+body:has(.modal-backdrop) .detail-drawer {
+  filter: brightness(0.96);
+  transform: scale(0.99);
+  transition: filter 180ms var(--ease-std), transform 180ms var(--ease-out);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .modal,
+  .modal-backdrop,
+  .drawer-backdrop,
+  .hx-ctx-menu,
+  .hx-ctx-menu > *,
+  .toast,
+  .tag-bulk-row,
+  .settings-content.is-forward,
+  .settings-content.is-back {
+    animation-name: hx-fade-in;
+    animation-delay: 0ms;
+  }
+}
+
+html[data-motion="reduced"] .modal,
+html[data-motion="reduced"] .modal-backdrop,
+html[data-motion="reduced"] .drawer-backdrop,
+html[data-motion="reduced"] .hx-ctx-menu,
+html[data-motion="reduced"] .hx-ctx-menu > *,
+html[data-motion="reduced"] .toast,
+html[data-motion="reduced"] .tag-bulk-row,
+html[data-motion="reduced"] .settings-content.is-forward,
+html[data-motion="reduced"] .settings-content.is-back {
+  animation-name: hx-fade-in;
+  animation-delay: 0ms;
+}
