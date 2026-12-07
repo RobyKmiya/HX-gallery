@@ -1209,6 +1209,23 @@ export default function LibraryView({
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
+  /** M9.6：版本号连点 5 次弹出「幕后统计」。 */
+  const [hiddenStats, setHiddenStats] = useState<Record<string, unknown> | null>(null);
+  const versionClicksRef = useRef(0);
+  const versionTimerRef = useRef(0);
+  const onVersionClick = useCallback(() => {
+    versionClicksRef.current += 1;
+    window.clearTimeout(versionTimerRef.current);
+    versionTimerRef.current = window.setTimeout(() => {
+      versionClicksRef.current = 0;
+    }, 1500);
+    if (versionClicksRef.current < 5) return;
+    versionClicksRef.current = 0;
+    void api
+      .libraryHiddenStats()
+      .then((stats) => setHiddenStats(stats))
+      .catch(() => setHiddenStats({ error: "读取统计失败" }));
+  }, []);
   const [refreshing, setRefreshing] = useState(false);
   useEffect(() => {
     if (!searchTerm || motionIsOff()) return;
@@ -4128,7 +4145,15 @@ export default function LibraryView({
 
         <div className="sidebar-footer">
           <span className="footer-dot" />
-          {appVersion ? `v${appVersion}` : "画匣"} · ZIP/CBZ/7Z/RAR · 完全离线
+          <button
+            type="button"
+            className="footer-version"
+            onClick={onVersionClick}
+            title="版本号"
+          >
+            {appVersion ? `v${appVersion}` : "画匣"}
+          </button>
+          {" · ZIP/CBZ/7Z/RAR · 完全离线"}
         </div>
       </aside>
 
@@ -5803,6 +5828,36 @@ export default function LibraryView({
           onChanged={refreshCollectionsAfterEdit}
           onNotify={notify}
         />
+      )}
+
+      {hiddenStats && (
+        <div className="modal-backdrop" onClick={() => setHiddenStats(null)}>
+          <section className="modal hidden-stats" role="dialog" aria-label="幕后统计">
+            <div className="modal-title-row">
+              <h2>幕后统计</h2>
+            </div>
+            <ul className="hidden-stats-list stagger">
+              <li>入库总数：{String(hiddenStats.archiveCount ?? "-")}</li>
+              <li>总页数：{String(hiddenStats.pageCount ?? "-")}</li>
+              <li>总大小：{formatBytes(Number(hiddenStats.totalSize ?? 0))}</li>
+              <li>
+                平均评分：
+                {hiddenStats.avgRating !== undefined
+                  ? Math.round(Number(hiddenStats.avgRating))
+                  : "-"}
+              </li>
+              <li>
+                最常看的标签：
+                {Array.isArray(hiddenStats.topTags) && hiddenStats.topTags.length > 0
+                  ? (hiddenStats.topTags as Array<{ name: string; count: number }>)
+                      .map((tag) => `${tag.name}（${tag.count}）`)
+                      .join("、")
+                  : "还没有标签"}
+              </li>
+              <li>最早入库的一张：{String(hiddenStats.oldestTitle ?? "-")}</li>
+            </ul>
+          </section>
+        </div>
       )}
 
       <Hint id="select" target='[data-hint="select"]' text="按住 Shift 可连选，多选后可批量加入收藏夹" />

@@ -3928,3 +3928,67 @@ pub fn set_archive_collection(
         Ok(())
     }
 }
+
+/// M9.6：版本号连点 5 次的「幕后统计」——一次 SQL 算完。
+pub fn hidden_stats(conn: &Connection) -> Result<serde_json::Value, String> {
+    let (archive_count, page_count, total_size, avg_rating) = conn
+        .query_row(
+            "SELECT COUNT(*), COALESCE(SUM(page_count), 0), COALESCE(SUM(file_size), 0),
+                    COALESCE(AVG(rating), 0)
+             FROM archives WHERE deleted_at IS NULL",
+            [],
+            |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, f64>(3)?,
+                ))
+            },
+        )
+        .map_err(|e| format!("读取幕后统计失败: {e}"))?;
+
+    let mut top_tags: Vec<(String, i64)> = Vec::new();
+    {
+        let mut stmt = conn
+            .prepare(
+                "SELECT COALESCE(t.translated_name, t.name) AS label, COUNT(*) AS n
+                 FROM archive_tags at
+                 JOIN tags t ON t.id = at.tag_id
+                 JOIN archives a ON a.id = at.archive_id
+                 WHERE a.deleted_at IS NULL AND t.deleted_at IS NULL
+                 GROUP BY label ORDER BY n DESC LIMIT 3",
+            )
+            .map_err(|e| format!("读取标签统计失败: {e}"))?;
+        let rows = stmt
+            .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))
+            .map_err(|e| format!("读取标签统计失败: {e}"))?;
+        for row in rows {
+            let value = row.map_err(|e| format!("读取标签统计失败: {e}"))?;
+            top_tags.push(value);
+        }
+    }
+
+    let oldest: Option<(String, i64)> = conn
+        .query_row(
+            "SELECT COALESCE(title, file_name), added_at FROM archives
+             WHERE deleted_at IS NULL ORDER BY added_at ASC LIMIT 1",
+            [],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+        )
+        .optional()
+        .map_err(|e| format!("读取最早入库失败: {e}"))?;
+
+    Ok(serde_json::json!({
+        "archiveCount": archive_count,
+        "pageCount": page_count,
+        "totalSize": total_size,
+        "avgRating": avg_rating,
+        "topTags": top_tags
+            .into_iter()
+            .map(|(name, count)| serde_json::json!({ "name": name, "count": count }))
+            .collect::<Vec<_>>(),
+        "oldestTitle": oldest.as_ref().map(|value| value.0.clone()),
+        "oldestAddedAt": oldest.as_ref().map(|value| value.1),
+    }))
+}

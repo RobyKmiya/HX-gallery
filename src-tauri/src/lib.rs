@@ -2588,6 +2588,14 @@ fn splash_finish(app: tauri::AppHandle) {
 fn startup_timeline() -> String {
     crate::startup::timeline_json()
 }
+
+/// M9.6：版本号连点 5 次的「幕后统计」。
+#[tauri::command]
+fn library_hidden_stats(state: tauri::State<AppState>) -> Result<serde_json::Value, String> {
+    let inner = state.lock()?;
+    let library = inner.library.as_ref().ok_or("还没有打开库")?;
+    db::hidden_stats(&library.conn)
+}
 /// M5③：把一个工作台标签拆到独立窗口。
 /// 标签数据由主窗写进 localStorage（token 索引），新窗加载 index.html 时
 /// 从 ?detach=<token> 读回——避免中文标题/URL 经 query 编码失真。
@@ -3507,6 +3515,7 @@ pub fn run() {
             hide_main_window,
             splash_finish,
     startup_timeline,
+    library_hidden_stats,
             detach_tab,
             drag_ghost_show,
             drag_hover,

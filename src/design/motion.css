@@ -2529,3 +2529,53 @@ html[data-motion="reduced"] .toolbar-cluster,
 html[data-motion="off"] .toolbar-cluster {
   transition: none;
 }
+
+/* ---------- 9.6 版本号的隐藏统计 ---------- */
+.footer-version {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.hidden-stats-list {
+  margin: 0;
+  padding: 4px 0 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.hidden-stats-list > li {
+  animation: hx-fade-in 240ms var(--ease-out) both;
+}
+
+.hidden-stats-list > li:nth-child(2) {
+  animation-delay: 40ms;
+}
+
+.hidden-stats-list > li:nth-child(3) {
+  animation-delay: 80ms;
+}
+
+.hidden-stats-list > li:nth-child(4) {
+  animation-delay: 120ms;
+}
+
+.hidden-stats-list > li:nth-child(5) {
+  animation-delay: 160ms;
+}
+
+.hidden-stats-list > li:nth-child(6) {
+  animation-delay: 200ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hidden-stats-list > li {
+    animation: none;
+  }
+}

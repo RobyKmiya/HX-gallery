@@ -259,6 +259,8 @@ export const api = {
   readAnimMeta: (archiveId: number, index: number) =>
     invoke<AnimMeta>("read_anim_meta", { archiveId, index }),
 
+  /** M9.6：版本号隐藏统计（一次 SQL 聚合）。 */
+  libraryHiddenStats: () => invoke<Record<string, unknown>>("library_hidden_stats"),
   readReaderThumbnail: (archiveId: number, index: number, maxEdge?: number) =>
     invoke<ReaderThumb>("read_reader_thumbnail", {
       archiveId,
