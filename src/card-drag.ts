@@ -104,10 +104,30 @@ export function attachDragFollow(
   startX: number,
   startY: number,
 ): { move: (x: number, y: number) => void; cleanup: () => void } {
+  // M9.3：阻尼跟随 —— pointermove 只写目标坐标，rAF 里 current += (target-current)*0.35。
+  let targetX = 0;
+  let targetY = 0;
+  let currentX = 0;
+  let currentY = 0;
+  let raf = 0;
+  const apply = () => {
+    currentX += (targetX - currentX) * 0.35;
+    currentY += (targetY - currentY) * 0.35;
+    ghost.style.transform = `translate3d(${currentX}px, ${currentY}px, 0) rotate(2deg)`;
+    if (Math.abs(targetX - currentX) + Math.abs(targetY - currentY) > 0.4) {
+      raf = window.requestAnimationFrame(apply);
+    } else {
+      raf = 0;
+    }
+  };
   const move = (x: number, y: number) => {
-    ghost.style.transform = `translate3d(${x - startX}px, ${y - startY}px, 0)`;
+    targetX = x - startX;
+    targetY = y - startY;
+    if (!raf) raf = window.requestAnimationFrame(apply);
   };
   const cleanup = () => {
+    if (raf) window.cancelAnimationFrame(raf);
+    raf = 0;
     ghost.style.transform = "";
   };
   return { move, cleanup };

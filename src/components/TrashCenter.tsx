@@ -1,3 +1,4 @@
+import HoldButton from "./HoldButton";
 import { useCallback, useEffect, useState } from "react";
 import { api, assetUrl } from "../api";
 import { useLibraryActions } from "../libraryActions";
@@ -217,19 +218,18 @@ export default function TrashCenter({
           <CheckIcon width={12} height={12} />
           恢复
         </button>
-        <button
-          type="button"
-          className={`btn btn-compact${
-            confirming ? " btn-danger" : " btn-quiet"
-          }`}
+        <HoldButton
+          className={`btn btn-compact${confirming ? " btn-danger" : " btn-quiet"}`}
           disabled={busyKey !== null}
-          onClick={onPurge}
+          onConfirm={onPurge}
           title={
-            confirming ? "再次点击确认彻底删除" : "从数据库彻底删除，不可恢复"
+            confirming
+              ? "按住 0.6 秒确认彻底删除"
+              : "从数据库彻底删除，不可恢复（按住 0.6 秒生效）"
           }
         >
-          {busy ? "处理中…" : confirming ? "确认删除" : "彻底删除"}
-        </button>
+          {busy ? "处理中…" : confirming ? "按住确认删除" : "彻底删除"}
+        </HoldButton>
       </div>
     );
   }

@@ -12,8 +12,9 @@
  * 3. **等待窗口与重试**：外接盘没醒时后端会退避重试 5 次（约 3.7 秒），
  *    这期间显示「正在唤醒外接盘」的等待动画，绝不白屏；失败给重试按钮。
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, vcoverUrl, vhumbUrl } from "../api";
+import { motionIsOff, startViewTransition } from "../motion";
 import { dragRegionProps } from "../window-drag";
 import ContextMenu, { SEP, item as menuItem } from "./ContextMenu";
 import { holoActiveFor, readHoloStrength } from "./PersonalizeSettings";
@@ -727,9 +728,35 @@ export default function VideoLibraryView({
   };
   useEffect(() => clearClickTimer, []);
 
-  const openDetail = useCallback((item: VideoItem, autoPlay: boolean) => {
-    setDetailTarget({ id: item.id, autoPlay });
-  }, []);
+  const openDetail = useCallback(
+    (item: VideoItem, autoPlay: boolean, source?: HTMLElement | null) => {
+      // M8.6：卡面 → 详情头部大图的共享元素转场（与图片详情同一套空间逻辑）。
+      const thumb = source?.querySelector<HTMLElement>(".vl-thumb") ?? null;
+      const clear = () => {
+        if (thumb) thumb.style.viewTransitionName = "";
+      };
+      if (thumb && !motionIsOff()) thumb.style.viewTransitionName = "hx-video-cover";
+      const open = () => {
+        clear();
+        setDetailTarget({ id: item.id, autoPlay });
+      };
+      if (!thumb) {
+        open();
+        return;
+      }
+      void startViewTransition(open).then(clear, clear);
+    },
+    [],
+  );
+  useLayoutEffect(() => {
+    if (!detailTarget) return;
+    const stage = document.querySelector<HTMLElement>(".video-detail-stage video");
+    if (!stage) return;
+    stage.style.viewTransitionName = "hx-video-cover";
+    return () => {
+      stage.style.viewTransitionName = "";
+    };
+  }, [detailTarget]);
 
   const handleCardClick = (item: VideoItem) => {
     clearClickTimer();

@@ -2191,3 +2191,70 @@ html[data-motion="off"] .hx-rolling {
     animation: none;
   }
 }
+
+/* ---------- 7.6 危险操作的「按住确认」 ---------- */
+.hx-hold {
+  position: relative;
+  overflow: hidden;
+  touch-action: manipulation;
+}
+
+.hx-hold-ring {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: conic-gradient(
+    from 0deg,
+    var(--danger-40, rgba(255, 92, 92, 0.4)) calc(var(--p, 0) * 360deg),
+    transparent 0
+  );
+  opacity: calc(var(--p, 0) * 100%);
+  transition: opacity 120ms linear;
+}
+
+.hx-hold-label {
+  position: relative;
+}
+
+.hx-hold.is-shake {
+  animation: hx-hold-shake 240ms var(--ease-out);
+}
+
+@keyframes hx-hold-shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  25% {
+    transform: translateX(-3px);
+  }
+  75% {
+    transform: translateX(3px);
+  }
+}
+
+/* ---------- 9.3 拖拽幽灵：半透明 + 倾斜 + 浮起阴影 ---------- */
+.card-drag-ghost {
+  opacity: 0.72;
+  box-shadow: var(--sh-pop);
+  will-change: transform;
+}
+
+/* ---------- 8.6 视频卡面 → 详情头部的共享元素 ---------- */
+::view-transition-group(hx-video-cover) {
+  animation-duration: 320ms;
+  animation-timing-function: var(--ease-out);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hx-hold.is-shake {
+    animation: none;
+  }
+  .card-drag-ghost {
+    opacity: 1;
+  }
+}
+
+html[data-motion="reduced"] .hx-hold.is-shake {
+  animation: none;
+}
