@@ -18,7 +18,8 @@ import { LibraryActionsContext } from "../libraryActions";
 import { usePersistentFlag, usePersistentSize } from "../layout";
 import { formatBytes } from "../format";
 import { captureRects, playFlip, sameIdSet, type RectMap } from "../flip";
-import { motionIsOff, startViewTransition } from "../motion";
+import { ack, motionIsOff, startViewTransition } from "../motion";
+import RollingNumber from "./RollingNumber";
 import { rangeSelection } from "../selection";
 import { tagMatchesKeyword } from "../tags";
 import { isOutsideWindow, resolveDropTarget, type DropTarget } from "../card-drag";
@@ -1126,7 +1127,24 @@ export default function LibraryView({
     return () => window.clearTimeout(timer);
   }, [viewMode, pageSize]);
 
-  /** 3.10：搜索结果到达时结果区轻微「闪亮」一次。 */
+  /** M9.4：空闲 45 秒后网格做极弱的整体呼吸；任意输入立即停。 */
+  const [idle, setIdle] = useState(false);
+  useEffect(() => {
+    if (motionIsOff()) return;
+    let timer = window.setTimeout(() => setIdle(true), 45000);
+    const wake = () => {
+      setIdle(false);
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => setIdle(true), 45000);
+    };
+    const events = ["pointermove", "pointerdown", "keydown", "wheel", "scroll"] as const;
+    for (const name of events) window.addEventListener(name, wake, { passive: true });
+    return () => {
+      window.clearTimeout(timer);
+      for (const name of events) window.removeEventListener(name, wake);
+    };
+  }, []);
+
   const [refreshing, setRefreshing] = useState(false);
   useEffect(() => {
     if (!searchTerm || motionIsOff()) return;
@@ -1843,6 +1861,8 @@ export default function LibraryView({
         card.id === id ? { ...card, rating } : card;
       patchCachedCards(patch);
       setItems((previous) => previous.map(patch));
+      // M9.1：写操作成功后在被改的那张卡上闪一圈主题色回执波。
+      ack(document.querySelector<HTMLElement>(`[data-card-id="${id}"]`));
       setSelected((current) =>
         current && current.id === id ? { ...current, rating } : current,
       );
@@ -2457,6 +2477,8 @@ export default function LibraryView({
         item.id === id ? { ...item, lastPage, lastReadAt } : item;
       patchCachedCards(patch);
       setItems((previous) => previous.map(patch));
+      // M9.1：写操作成功后在被改的那张卡上闪一圈主题色回执波。
+      ack(document.querySelector<HTMLElement>(`[data-card-id="${id}"]`));
       setSelected((current) => (current ? patch(current) : current));
       setReaderCard((current) => (current ? patch(current) : current));
     },
@@ -2469,6 +2491,8 @@ export default function LibraryView({
         item.id === id ? { ...item, note } : item;
       patchCachedCards(patch);
       setItems((previous) => previous.map(patch));
+      // M9.1：写操作成功后在被改的那张卡上闪一圈主题色回执波。
+      ack(document.querySelector<HTMLElement>(`[data-card-id="${id}"]`));
       setSelected((current) =>
         current && current.id === id ? { ...current, note } : current,
       );
@@ -3332,7 +3356,7 @@ export default function LibraryView({
         aria-hidden="true"
       />
       <div
-        className="app-shell"
+        className={`app-shell${modeSwitching ? " hx-mode-switch" : ""}`}
         style={{
           display: activeKind === "home" ? "grid" : "none",
           gridTemplateColumns: `${
@@ -5025,7 +5049,7 @@ export default function LibraryView({
                 </section>
               )}
               <div
-                className={`archive-grid${gridIntro ? " hx-grid-intro" : ""}${gridStagger ? " stagger" : ""}${viewSwitching ? " hx-view-switch" : ""}${refreshing ? " is-refreshing" : ""}${items.length <= 40 ? " is-light" : ""}`}
+                className={`archive-grid${gridIntro ? " hx-grid-intro" : ""}${gridStagger ? " stagger" : ""}${viewSwitching ? " hx-view-switch" : ""}${refreshing ? " is-refreshing" : ""}${items.length <= 40 ? " is-light" : ""}${idle ? " is-idle" : ""}`}
                 ref={gridRef}
                 style={{ gridTemplateColumns: gridTemplateFor(cardsPerRow) }}
                 onPointerDown={startMarquee}
@@ -5179,7 +5203,7 @@ export default function LibraryView({
                     </button>
                   ) : (
                     <span className="load-status">
-                      已加载全部 {total} 个画集
+                      已加载全部 <RollingNumber value={total} /> 个画集
                     </span>
                   )}
                 </div>

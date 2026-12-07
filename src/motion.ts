@@ -189,3 +189,24 @@ export function watchLongFrames(label: string, durationMs: number): Promise<Long
     requestAnimationFrame(tick);
   });
 }
+/* ------------------------------------------------------------------ */
+/* M9.1 全局写操作的「回执波」                                          */
+/* ------------------------------------------------------------------ */
+
+/**
+ * 给被改的那个元素闪一圈主题色波纹（320ms），表示「我收到了」。
+ * 比 Toast 更即时；元素上已有动画也不冲突（波纹走 box-shadow）。
+ */
+export function ack(el: Element | null | undefined): void {
+  if (!el || !(el instanceof HTMLElement)) return;
+  if (motionIsOff() || prefersReducedMotion()) return;
+  el.classList.remove("hx-ack");
+  // 强制重排，保证连续两次 ack 也能重播。
+  void el.offsetWidth;
+  el.classList.add("hx-ack");
+  const done = () => {
+    el.classList.remove("hx-ack");
+    el.removeEventListener("animationend", done);
+  };
+  el.addEventListener("animationend", done);
+}
