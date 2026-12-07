@@ -29,6 +29,7 @@
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// 启动阶段。数值单调递增，判断「跑到哪了」直接比较大小。
@@ -46,6 +47,9 @@ const STUCK_AFTER_SECS: u64 = 75;
 const STARTING_GRACE_MS: u64 = 90_000;
 
 static PHASE: AtomicU8 = AtomicU8::new(PHASE_BEGIN);
+
+/// M1.7：本次启动的阶段时间线（阶段名 + unix 毫秒），供诊断页画时间轴。
+static TIMELINE: Mutex<Vec<(String, u64)>> = Mutex::new(Vec::new());
 
 fn dir() -> Option<PathBuf> {
     std::env::var("APPDATA")
@@ -116,13 +120,24 @@ pub fn mark(phase: u8, detail: &str) {
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        let body = format!(
-            "{{\"pid\":{},\"at\":{},\"phase\":\"{}\"}}\n",
-            std::process::id(),
-            now_ms(),
-            phase_name(phase)
-        );
-        let _ = std::fs::write(path, body);
+        let at = now_ms();
+        if let Ok(mut timeline) = TIMELINE.lock() {
+            timeline.push((phase_name(phase).to_string(), at));
+            // 只留最后一次启动的时间线（阶段最多五个，不设上限也不会涨）。
+            let phases = timeline
+                .iter()
+                .map(|(name, ms)| format!("{{\"name\":\"{}\",\"at\":{}}}", name, ms))
+                .collect::<Vec<_>>()
+                .join(",");
+            let body = format!(
+                "{{\"pid\":{},\"at\":{},\"phase\":\"{}\",\"phases\":[{}]}}\n",
+                std::process::id(),
+                at,
+                phase_name(phase),
+                phases
+            );
+            let _ = std::fs::write(path, body);
+        }
     }
 }
 
@@ -147,6 +162,7 @@ pub fn spawn_watchdog() {
                         phase_name(phase())
                     );
                     note(&detail);
+                    note_prev_stuck(phase_name(phase()), started.elapsed().as_millis() as u64);
                     crate::applog::error("startup", &detail);
                     std::process::exit(79);
                 }
@@ -381,4 +397,39 @@ mod tests {
         assert_eq!(phase_name(PHASE_SETUP), "setup");
         assert_eq!(phase_name(PHASE_READY), "ready");
     }
+}
+
+/// M1.8：上一次启动卡死的现场（接管时写入），诊断页据此提示「上次卡在 X 阶段 Y 秒」。
+pub fn note_prev_stuck(phase: &str, age_ms: u64) {
+    let Some(dir) = dir() else { return };
+    let _ = std::fs::create_dir_all(&dir);
+    let body = format!(
+        "{{\"phase\":\"{}\",\"ageMs\":{},\"at\":{}}}\n",
+        phase,
+        age_ms,
+        now_ms()
+    );
+    let _ = std::fs::write(dir.join("prev_stuck.json"), body);
+}
+
+/// M1.7 / M1.8：给前端诊断页的时间线 JSON。
+///
+/// 形如：`{"phases":[{"name":"begin","at":1},...],"prevStuck":null}`。
+/// 读不到就返回空数组，前端照样能渲染「没有数据」。
+pub fn timeline_json() -> String {
+    let phases = TIMELINE
+        .lock()
+        .map(|t| {
+            t.iter()
+                .map(|(name, ms)| format!("{{\"name\":\"{}\",\"at\":{}}}", name, ms))
+                .collect::<Vec<_>>()
+                .join(",")
+        })
+        .unwrap_or_default();
+    let prev_stuck = dir()
+        .and_then(|d| std::fs::read_to_string(d.join("prev_stuck.json")).ok())
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .map(|v| v.to_string())
+        .unwrap_or_else(|| "null".to_string());
+    format!("{{\"phases\":[{}],\"prevStuck\":{}}}", phases, prev_stuck)
 }

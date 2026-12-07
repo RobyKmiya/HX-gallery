@@ -354,6 +354,24 @@ export default function LibraryView({
   const [page, setPage] = useState(1);
   const prefsKey = uiPrefsKey(library.libraryPath);
   const [savedPrefs] = useState(() => readUiPrefs(prefsKey));
+  /**
+   * M1.6：库加载完成时网格的一次性「扩散」。
+   * 只在冷启动第一次进库时跑一次（sessionStorage 标记），切标签回来不再跑，
+   * 否则每次切都像重新加载。跑完 900ms 后把类摘掉，避免影响后续重排动画。
+   */
+  const [gridIntro, setGridIntro] = useState(false);
+  useEffect(() => {
+    try {
+      if (window.sessionStorage.getItem("huaxia.motion.gridIntro")) return;
+      window.sessionStorage.setItem("huaxia.motion.gridIntro", "1");
+    } catch {
+      /* 读写不了就不做这次性入场 */
+      return;
+    }
+    setGridIntro(true);
+    const timer = window.setTimeout(() => setGridIntro(false), 900);
+    return () => window.clearTimeout(timer);
+  }, []);
   const [pageSize, setPageSize] = useState(
     PAGE_SIZES.includes(savedPrefs.pageSize ?? -1)
       ? (savedPrefs.pageSize as number)
@@ -4651,7 +4669,7 @@ export default function LibraryView({
           )}
 
           {loading && items.length === 0 ? (
-            <SkeletonGrid />
+            <SkeletonGrid count={pageSize} />
           ) : total === 0 && searchTerm ? (
             <div className="empty-state">
               <div className="empty-icon">
@@ -4881,7 +4899,7 @@ export default function LibraryView({
                 </section>
               )}
               <div
-                className="archive-grid"
+                className={`archive-grid${gridIntro ? " hx-grid-intro" : ""}`}
                 ref={gridRef}
                 style={{ gridTemplateColumns: gridTemplateFor(cardsPerRow) }}
                 onPointerDown={startMarquee}
@@ -5850,10 +5868,10 @@ export default function LibraryView({
   );
 }
 
-function SkeletonGrid() {
+function SkeletonGrid({ count = 12 }: { count?: number }) {
   return (
     <div className="archive-grid" aria-label="正在加载画集">
-      {Array.from({ length: 12 }).map((_, index) => (
+      {Array.from({ length: Math.max(1, Math.min(count, 96)) }).map((_, index) => (
         <div className="archive-card skeleton-card" key={index}>
           <div className="skeleton-cover" />
           <div className="archive-body">

@@ -266,6 +266,8 @@ pub fn acquire_or_takeover() -> Option<InstanceGuard> {
                 prev.phase,
                 prev.age_ms as f64 / 1000.0
             ));
+            // M1.8：把「上次卡在哪一阶段、卡了多久」落盘，诊断页下次启动能看见。
+            crate::startup::note_prev_stuck(&prev.phase, prev.age_ms);
             if crate::startup::pid_alive(prev.pid) {
                 let _ = crate::startup::kill_pid(prev.pid);
             }

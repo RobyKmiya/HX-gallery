@@ -536,6 +536,8 @@ export const api = {
     }),
   /** 1.4.12：日志文件路径。 */
   appLogPath: () => invoke<string>("app_log_path"),
+  /** M1.7 / M1.8：本次启动阶段时间线 + 上次卡死现场（JSON 字符串）。 */
+  startupTimeline: () => invoke<string>("startup_timeline"),
   /** 1.4.12：队列满时丢弃的日志条数（判断日志是否完整）。 */
   appLogDropped: () => invoke<number>("app_log_dropped"),
 

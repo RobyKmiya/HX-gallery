@@ -191,6 +191,9 @@ export default function App() {
         requestAnimationFrame(() => {
           if (splashDone) return;
           splashDone = true;
+          // M1.1：先让主窗内容以 hx-first-paint 就位（opacity 0→1 / scale 1.02→1，280ms），
+          // 再调 splash_finish —— 后端此时先 show 主窗、延后 300ms 才关 splash。
+          document.documentElement.classList.add("hx-first-paint");
           void api.splashFinish();
         });
       });

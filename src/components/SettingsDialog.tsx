@@ -291,6 +291,23 @@ export default function SettingsDialog({
   const [diagBusy, setDiagBusy] = useState(false);
   // M0.4：动效三档（完整 / 简化 / 关闭），落 localStorage["huaxia.motion"] 与 <html data-motion>。
   const [motionLevel, setMotionLevelState] = useState<MotionLevel>(() => getMotionLevel());
+  // M1.7 / M1.8：启动时间线与上次卡死现场。
+  const [startupBusy, setStartupBusy] = useState(false);
+  const [startupInfo, setStartupInfo] = useState<{
+    phases: { name: string; at: number }[];
+    prevStuck: { phase: string; ageMs: number; at: number } | null;
+  } | null>(null);
+  const loadStartup = async () => {
+    setStartupBusy(true);
+    try {
+      const raw = await api.startupTimeline();
+      setStartupInfo(JSON.parse(raw) as typeof startupInfo);
+    } catch {
+      setStartupInfo(null);
+    } finally {
+      setStartupBusy(false);
+    }
+  };
   const [diagError, setDiagError] = useState<string | null>(null);
   /** 1.4.12：应用日志查看（卡顿/白屏排查用）。 */
   const [logText, setLogText] = useState<string | null>(null);
@@ -1376,6 +1393,78 @@ export default function SettingsDialog({
                     </button>
                   ))}
                 </div>
+
+                <h3 style={{ marginTop: 18 }}>启动时间线</h3>
+                <p className="settings-hint">
+                  本次启动各阶段（begin / mutex / building / setup / ready）耗时，
+                  以及上一次是否卡死过、卡在哪一阶段。不用再翻 app.log。
+                </p>
+                <div className="diag-actions">
+                  <button
+                    type="button"
+                    className="btn btn-compact"
+                    disabled={startupBusy}
+                    onClick={() => void loadStartup()}
+                  >
+                    {startupBusy ? "读取中…" : "查看启动时间线"}
+                  </button>
+                </div>
+                {startupInfo && startupInfo.prevStuck && (
+                  <div className="diag-item diag-bad" style={{ borderRadius: 10, marginTop: 8 }}>
+                    <span className="diag-mark">⚠</span>
+                    <span className="diag-detail">
+                      上一次启动在 <b>{startupInfo.prevStuck.phase}</b> 阶段卡了{" "}
+                      <b>{Math.round(startupInfo.prevStuck.ageMs / 1000)}</b> 秒，已自动清理并接管。
+                    </span>
+                  </div>
+                )}
+                {startupInfo && startupInfo.phases.length > 0 && (
+                  <div style={{ marginTop: 10 }}>
+                    {(() => {
+                      const first = startupInfo.phases[0].at;
+                      const last = startupInfo.phases[startupInfo.phases.length - 1].at;
+                      const span = Math.max(1, last - first);
+                      return startupInfo.phases.map((ph, i) => {
+                        const next = startupInfo.phases[i + 1]?.at ?? ph.at;
+                        const left = ((ph.at - first) / span) * 100;
+                        const width = Math.max(1.5, ((next - ph.at) / span) * 100);
+                        return (
+                          <div key={`${ph.name}-${ph.at}`} style={{ marginBottom: 6 }}>
+                            <div style={{ fontSize: 12, opacity: 0.8 }}>
+                              {ph.name} · +{ph.at - first}ms
+                            </div>
+                            <div
+                              style={{
+                                position: "relative",
+                                height: 8,
+                                borderRadius: 4,
+                                background: "rgba(255,255,255,0.08)",
+                              }}
+                            >
+                              <span
+                                style={{
+                                  position: "absolute",
+                                  top: 0,
+                                  bottom: 0,
+                                  left: `${left}%`,
+                                  width: `${width}%`,
+                                  borderRadius: 4,
+                                  background: "var(--accent, #e8a35c)",
+                                }}
+                              />
+                            </div>
+                          </div>
+                        );
+                      });
+                    })()}
+                    <p className="settings-hint">
+                      总计 {startupInfo.phases[startupInfo.phases.length - 1].at - startupInfo.phases[0].at} ms
+                    </p>
+                  </div>
+                )}
+                {startupInfo && startupInfo.phases.length === 0 && (
+                  <p className="settings-hint">这次运行没有留下阶段记录（可能是旧版本启动的）。</p>
+                )}
 
                 <h3>健康自检</h3>
                 <p className="settings-hint">

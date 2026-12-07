@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { motionIsOff } from "../motion";
 import { api } from "../api";
 import type { WallpaperLockConfig } from "../types";
 import { wallpaperDisplayUrls } from "../wallpapers";
@@ -47,6 +48,8 @@ export default function WallpaperLock({
   const [busy, setBusy] = useState(false);
   const [shakeKey, setShakeKey] = useState(0);
   const [loadFailed, setLoadFailed] = useState(false);
+  // M1.3：解锁退场中（密码框先散，壁纸层由命令式 DOM 播完）。
+  const [leaving, setLeaving] = useState(false);
   const hasPassword = config.hasPassword === true;
 
   const current = slides.length > 0 ? slides[index % slides.length] : null;
@@ -97,7 +100,25 @@ export default function WallpaperLock({
     try {
       const ok = await api.verifyWallpaperPassword(password);
       if (ok) {
-        onUnlock();
+        // M1.3：解锁的「沉降」—— 密码框先散（120ms），壁纸层退场（560ms），
+        // 主界面从它后面浮现（延迟 160ms）。壁纸层用**命令式 DOM**挂到 body 上，
+        // 这样组件卸载后它还能把 560ms 播完（React 一卸载 portal 就没了）。
+        setLeaving(true);
+        if (!motionIsOff()) {
+          const layer = document.createElement("div");
+          layer.className = "hx-lock-leaving";
+          layer.setAttribute("aria-hidden", "true");
+          if (current) {
+            const img = document.createElement("img");
+            img.className = "hx-lock-leaving-img";
+            img.src = current.url;
+            img.style.objectPosition = position;
+            layer.appendChild(img);
+          }
+          document.body.appendChild(layer);
+          window.setTimeout(() => layer.remove(), 620);
+        }
+        window.setTimeout(() => onUnlock(), motionIsOff() ? 0 : 160);
         return;
       }
       setError(true);
@@ -151,7 +172,10 @@ export default function WallpaperLock({
         </p>
       )}
       <div className={`wallpaper-lock-body${error ? " is-error" : ""}`} key={shakeKey}>
-        <form className={`wallpaper-lock-card${error ? " is-error" : ""}`} onSubmit={submit}>
+        <form
+          className={`wallpaper-lock-card${error ? " is-error" : ""}${leaving ? " is-leaving" : ""}`}
+          onSubmit={submit}
+        >
           <span className="wallpaper-lock-mark" aria-hidden="true" />
           <p className="wallpaper-lock-title">画匣</p>
           {hasPassword ? (

@@ -311,3 +311,225 @@ html[data-motion="off"] *::after {
     opacity: 1;
   }
 }
+
+/* ---------- M1.1 splash → 主窗交接 ---------- */
+@keyframes hx-first-paint {
+  from {
+    opacity: 0;
+    transform: scale(1.02);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+html.hx-first-paint body {
+  animation: hx-first-paint 280ms var(--ease-out) both;
+}
+
+/* reduced：只保留透明度，scale 去掉（与 data-motion=reduced 的口径一致） */
+@media (prefers-reduced-motion: reduce) {
+  html.hx-first-paint body {
+    animation-name: hx-fade-in;
+  }
+}
+
+html[data-motion="reduced"].hx-first-paint body {
+  animation-name: hx-fade-in;
+}
+
+/* ---------- M1.2 BootScreen 进度条：阻尼跟随（transform: scaleX，不走 transition） ---------- */
+.boot-bar-fill {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(
+    90deg,
+    rgba(232, 163, 92, 0.55),
+    rgba(232, 190, 130, 0.9)
+  );
+  transform-origin: left center;
+  transform: scaleX(0);
+  will-change: transform;
+  pointer-events: none;
+}
+
+/* ---------- M1.3 壁纸锁：解锁的「沉降」 ---------- */
+.wallpaper-lock-card.is-leaving {
+  animation: hx-lock-card-out 120ms var(--ease-in) both;
+}
+
+@keyframes hx-lock-card-out {
+  from {
+    transform: translateY(0);
+    opacity: 1;
+  }
+  to {
+    transform: translateY(-8px);
+    opacity: 0;
+  }
+}
+
+/* 壁纸层退场：scale(1.04)→1、blur 0→6px、opacity→0，560ms */
+.hx-lock-leaving {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  overflow: hidden;
+  pointer-events: none;
+  animation: hx-lock-wall-out 560ms var(--ease-out) both;
+}
+
+.hx-lock-leaving-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+@keyframes hx-lock-wall-out {
+  from {
+    transform: scale(1.04);
+    filter: blur(0);
+    opacity: 1;
+  }
+  to {
+    transform: scale(1);
+    filter: blur(6px);
+    opacity: 0;
+  }
+}
+
+/* 主界面从壁纸后面浮现：BootScreen 挂载即播（解锁时它正好在 160ms 后挂载） */
+.boot-screen {
+  animation: hx-scene-in 400ms var(--ease-out) both;
+}
+
+@keyframes hx-scene-in {
+  from {
+    transform: scale(1.02);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hx-lock-leaving,
+  .boot-screen,
+  .wallpaper-lock-card.is-leaving {
+    animation-name: hx-fade-in;
+  }
+  .hx-lock-leaving {
+    animation-name: hx-fade-out;
+  }
+}
+
+html[data-motion="reduced"] .hx-lock-leaving,
+html[data-motion="reduced"] .boot-screen,
+html[data-motion="reduced"] .wallpaper-lock-card.is-leaving {
+  animation-name: hx-fade-in;
+}
+
+html[data-motion="reduced"] .hx-lock-leaving {
+  animation-name: hx-fade-out;
+}
+
+/* ---------- M1.4 锁屏按键回弹 ---------- */
+.wallpaper-lock-card .btn {
+  touch-action: manipulation;
+}
+
+.wallpaper-lock-card .btn:active {
+  transform: scale(0.94);
+  transition: transform var(--dur-instant) var(--ease-spring);
+}
+
+/* ---------- M1.5 Welcome 首屏分层入场（三拍） ---------- */
+@keyframes hx-welcome-rise {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes hx-welcome-pop {
+  from {
+    transform: scale(0.96);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+.hx-beat-1 {
+  animation: hx-welcome-rise 320ms var(--ease-out) both;
+}
+
+.hx-beat-2 {
+  animation: hx-welcome-pop 320ms var(--ease-out) 120ms both;
+}
+
+.hx-beat-3 {
+  animation: hx-rise-in 320ms var(--ease-out) 220ms both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hx-beat-1,
+  .hx-beat-2,
+  .hx-beat-3 {
+    animation-name: hx-fade-in;
+  }
+}
+
+html[data-motion="reduced"] .hx-beat-1,
+html[data-motion="reduced"] .hx-beat-2,
+html[data-motion="reduced"] .hx-beat-3 {
+  animation-name: hx-fade-in;
+}
+
+/* ---------- M1.6 库加载完成：网格的一次性「扩散」 ---------- */
+@keyframes hx-grid-in {
+  from {
+    clip-path: inset(0 0 6% 0);
+    opacity: 0.6;
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+    opacity: 1;
+  }
+}
+
+.archive-grid.hx-grid-intro {
+  animation: hx-grid-in var(--dur-slower) var(--ease-out) both;
+}
+
+.archive-grid.hx-grid-intro > .archive-card {
+  animation: hx-rise-in var(--dur-quick) var(--ease-out) both;
+  animation-delay: calc(var(--i, 0) * 32ms);
+}
+
+.archive-grid.hx-grid-intro > .archive-card:nth-child(n + 9) {
+  animation-delay: 220ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .archive-grid.hx-grid-intro,
+  .archive-grid.hx-grid-intro > .archive-card {
+    animation-name: hx-fade-in;
+  }
+}
+
+html[data-motion="reduced"] .archive-grid.hx-grid-intro,
+html[data-motion="reduced"] .archive-grid.hx-grid-intro > .archive-card {
+  animation-name: hx-fade-in;
+}

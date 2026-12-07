@@ -2562,19 +2562,32 @@ fn hide_main_window(app: tauri::AppHandle) -> Result<(), String> {
 /// 窗口一片空白毫无反馈的问题（管理员 2026-11-27 二次反馈）。
 #[tauri::command]
 fn splash_finish(app: tauri::AppHandle) {
-    if let Some(splash) = app.get_webview_window("splash") {
-        let _ = splash.close();
-    }
+    // M1.1：顺序不能反 —— **先亮主窗内容，再关 splash**。
+    // 以前先 close(splash) 再 show(main)，splash 消失那一帧主窗还没亮，肉眼是一帧黑底。
+    // 现在主窗先 show（前端此时已挂上 hx-first-paint，内容 280ms 内淡入），
+    // splash 延后 300ms 再关，视觉上是「启动屏就地变成主界面」。
     if let Some(main) = app.get_webview_window("main") {
         let _ = main.show();
         let _ = main.unminimize();
         let _ = main.set_focus();
     }
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        if let Some(splash) = handle.get_webview_window("splash") {
+            let _ = splash.close();
+        }
+    });
     // 1.5.7：主窗真正交到用户眼前才算「启动完成」，startup.json 记 ready。
     // 下次再点图标时靠这个值区分「对方在正常运行」和「对方卡在启动中途」。
     crate::startup::mark(crate::startup::PHASE_READY, "主窗已交接，启动屏关闭");
 }
 
+/// M1.7 / M1.8：本次启动的阶段时间线 + 上次卡死现场，给设置 → 诊断画时间轴。
+#[tauri::command]
+fn startup_timeline() -> String {
+    crate::startup::timeline_json()
+}
 /// M5③：把一个工作台标签拆到独立窗口。
 /// 标签数据由主窗写进 localStorage（token 索引），新窗加载 index.html 时
 /// 从 ?detach=<token> 读回——避免中文标题/URL 经 query 编码失真。
@@ -3493,6 +3506,7 @@ pub fn run() {
             set_window_decorations,
             hide_main_window,
             splash_finish,
+    startup_timeline,
             detach_tab,
             drag_ghost_show,
             drag_hover,
