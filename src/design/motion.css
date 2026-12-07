@@ -804,3 +804,287 @@ html[data-motion="reduced"] body.is-boss-hiding #root {
     animation-name: hx-fade-out;
   }
 }
+
+/* ========================================================================
+ * M3 主页与网格
+ * ====================================================================== */
+
+/* ---------- 3.1 首屏卡片错峰入场（--i 由卡片自己给，index % 11） ---------- */
+@keyframes hx-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.archive-grid.stagger > .archive-card {
+  animation-name: hx-card-in;
+}
+
+/* ---------- 3.3 分组头吸附：压扁一点 ---------- */
+.archive-group-header {
+  transition: transform 120ms var(--ease-out), background-color 120ms var(--ease-std);
+  transform-origin: top center;
+}
+
+.archive-group-header.is-stuck {
+  transform: scaleY(0.94);
+  background: var(--surface-1, rgba(20, 20, 26, 0.92));
+  box-shadow: 0 6px 14px -10px rgba(0, 0, 0, 0.6);
+}
+
+/* ---------- 3.5 / 3.13 视图与密度切换：换镜头交叉淡化 ---------- */
+@keyframes hx-view-switch {
+  from {
+    opacity: 0.55;
+    transform: scale(0.995);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.archive-grid.hx-view-switch {
+  animation: hx-view-switch 200ms var(--ease-out) both;
+}
+
+/* ---------- 3.6 加载更多的骨架卡（与真卡同尺寸，替换时不跳） ---------- */
+.archive-grid .skeleton-card {
+  animation: hx-fade-in 160ms var(--ease-out) both;
+}
+
+/* ---------- 3.7 进入多选模式：整屏「抖一下」+ 复选框弹出 ---------- */
+@keyframes hx-select-enter {
+  0% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.012);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes hx-check-pop {
+  0% {
+    transform: scale(0);
+  }
+  60% {
+    transform: scale(1.12);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.archive-card.is-selecting {
+  animation: hx-select-enter 160ms var(--ease-out) both;
+}
+
+.archive-card.is-selecting .select-check {
+  animation: hx-check-pop 200ms var(--ease-spring) both;
+  animation-delay: calc(var(--i, 0) * 12ms);
+}
+
+/* ---------- 3.8 批量操作条：从底部升起 + 计数滚动 ---------- */
+@property --n {
+  syntax: "<integer>";
+  initial-value: 0;
+  inherits: false;
+}
+
+@keyframes hx-bar-rise {
+  from {
+    transform: translateY(100%);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+.selection-bar {
+  animation: hx-bar-rise var(--dur-slow) var(--ease-out) both;
+}
+
+.hx-count {
+  counter-reset: hx-n var(--n);
+  transition: --n 240ms var(--ease-out);
+  font-variant-numeric: tabular-nums;
+}
+
+.hx-count::after {
+  content: counter(hx-n);
+}
+
+/* ---------- 3.9 空状态：图标 → 标题 → 说明 → 按钮 四拍 ---------- */
+.empty-state > * {
+  animation: hx-rise-in 240ms var(--ease-out) both;
+}
+
+.empty-state > *:nth-child(1) {
+  animation-delay: 0ms;
+}
+
+.empty-state > *:nth-child(2) {
+  animation-delay: 40ms;
+}
+
+.empty-state > *:nth-child(3) {
+  animation-delay: 80ms;
+}
+
+.empty-state > *:nth-child(4) {
+  animation-delay: 120ms;
+}
+
+.empty-state > *:nth-child(n + 5) {
+  animation-delay: 160ms;
+}
+
+@keyframes hx-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+/* 只在这个元素上允许无限动画：它表示「这里空着」。 */
+.empty-icon > svg {
+  animation: hx-float 4.8s ease-in-out infinite;
+}
+
+/* ---------- 3.10 搜索结果命中反馈：结果区轻微闪亮一次 ---------- */
+@keyframes hx-refresh {
+  from {
+    opacity: 0.7;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.archive-grid.is-refreshing {
+  animation: hx-refresh 120ms var(--ease-std) both;
+}
+
+/* ---------- 3.11 收藏夹切换的「心跳」（被点的那项变成 is-active 时跑一次） ---------- */
+@keyframes hx-heartbeat {
+  0% {
+    transform: scale(1);
+  }
+  35% {
+    transform: scale(1.18);
+  }
+  65% {
+    transform: scale(0.98);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.nav-item.is-active > svg {
+  animation: hx-heartbeat 320ms var(--ease-spring) both;
+}
+
+/* ---------- 3.12 分页页码「翻牌」 ---------- */
+@keyframes hx-page-roll {
+  from {
+    transform: translateY(60%);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+.hx-page-roll {
+  display: inline-block;
+  animation: hx-page-roll var(--dur-quick) var(--ease-out) both;
+}
+
+/* ---------- 3.16 回收站 / 标签中心：更快的 stagger（16ms）、更小的位移 ---------- */
+.trash-row,
+.tag-center-list > * {
+  animation: hx-rise-in 160ms var(--ease-out) both;
+}
+
+.trash-row:nth-child(2),
+.tag-center-list > *:nth-child(2) {
+  animation-delay: 16ms;
+}
+
+.trash-row:nth-child(3),
+.tag-center-list > *:nth-child(3) {
+  animation-delay: 32ms;
+}
+
+.trash-row:nth-child(4),
+.tag-center-list > *:nth-child(4) {
+  animation-delay: 48ms;
+}
+
+.trash-row:nth-child(n + 5),
+.tag-center-list > *:nth-child(n + 5) {
+  animation-delay: 64ms;
+}
+
+/* ---------- 3.17 骨架屏到真内容：文字从骨架线的位置淡入 ---------- */
+.archive-card:not(.skeleton-card) .archive-body {
+  animation: hx-fade-in 120ms var(--ease-std) 40ms both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .archive-grid.stagger > .archive-card,
+  .archive-grid.hx-view-switch,
+  .archive-grid.is-refreshing,
+  .archive-card.is-selecting,
+  .archive-card.is-selecting .select-check,
+  .selection-bar,
+  .empty-state > *,
+  .nav-item.is-active > svg,
+  .hx-page-roll,
+  .trash-row,
+  .tag-center-list > *,
+  .archive-card:not(.skeleton-card) .archive-body,
+  .archive-group-header.is-stuck {
+    animation-name: hx-fade-in;
+    animation-delay: 0ms;
+  }
+  .empty-icon > svg {
+    animation: none;
+  }
+}
+
+html[data-motion="reduced"] .archive-grid.stagger > .archive-card,
+html[data-motion="reduced"] .archive-grid.hx-view-switch,
+html[data-motion="reduced"] .archive-grid.is-refreshing,
+html[data-motion="reduced"] .archive-card.is-selecting,
+html[data-motion="reduced"] .archive-card.is-selecting .select-check,
+html[data-motion="reduced"] .selection-bar,
+html[data-motion="reduced"] .empty-state > *,
+html[data-motion="reduced"] .nav-item.is-active > svg,
+html[data-motion="reduced"] .hx-page-roll,
+html[data-motion="reduced"] .trash-row,
+html[data-motion="reduced"] .tag-center-list > *,
+html[data-motion="reduced"] .archive-card:not(.skeleton-card) .archive-body,
+html[data-motion="reduced"] .archive-group-header.is-stuck {
+  animation-name: hx-fade-in;
+  animation-delay: 0ms;
+}
+
+html[data-motion="reduced"] .empty-icon > svg {
+  animation: none;
+}

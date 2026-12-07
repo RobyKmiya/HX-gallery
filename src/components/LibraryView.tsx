@@ -17,6 +17,8 @@ import { api, assetUrl } from "../api";
 import { LibraryActionsContext } from "../libraryActions";
 import { usePersistentFlag, usePersistentSize } from "../layout";
 import { formatBytes } from "../format";
+import { captureRects, playFlip, sameIdSet, type RectMap } from "../flip";
+import { motionIsOff } from "../motion";
 import { rangeSelection } from "../selection";
 import { tagMatchesKeyword } from "../tags";
 import { isOutsideWindow, resolveDropTarget, type DropTarget } from "../card-drag";
@@ -360,18 +362,7 @@ export default function LibraryView({
    * 否则每次切都像重新加载。跑完 900ms 后把类摘掉，避免影响后续重排动画。
    */
   const [gridIntro, setGridIntro] = useState(false);
-  useEffect(() => {
-    try {
-      if (window.sessionStorage.getItem("huaxia.motion.gridIntro")) return;
-      window.sessionStorage.setItem("huaxia.motion.gridIntro", "1");
-    } catch {
-      /* 读写不了就不做这次性入场 */
-      return;
-    }
-    setGridIntro(true);
-    const timer = window.setTimeout(() => setGridIntro(false), 900);
-    return () => window.clearTimeout(timer);
-  }, []);
+
   const [pageSize, setPageSize] = useState(
     PAGE_SIZES.includes(savedPrefs.pageSize ?? -1)
       ? (savedPrefs.pageSize as number)
@@ -1061,6 +1052,83 @@ export default function LibraryView({
 
   /** M4：Shift 范围选的锚点（最近一次点中的卡片 id）。用 ref 存，不触发重渲染。 */
   const selectionAnchorRef = useRef<number | null>(null);
+  /* ---------- M3：网格层的动效状态 ---------- */
+  /** 3.1：新一批卡片到达时给网格挂 .stagger（400ms 后摘掉，避免筛选/排序时重播）。 */
+  const [gridStagger, setGridStagger] = useState(false);
+  const prevItemCountRef = useRef(0);
+  useEffect(() => {
+    const grew = items.length > prevItemCountRef.current;
+    prevItemCountRef.current = items.length;
+    if (!grew || items.length === 0 || motionIsOff()) return;
+    setGridStagger(true);
+    const timer = window.setTimeout(() => setGridStagger(false), 420);
+    return () => window.clearTimeout(timer);
+  }, [items]);
+
+  /** 3.2 / 3.4：FLIP —— 每次 commit 后存 rect，下一次 commit 后把差值补回去。 */
+  const flipPrevRef = useRef<RectMap>(new Map());
+  useLayoutEffect(() => {
+    const grid = gridRef.current;
+    if (!grid) return;
+    const prev = flipPrevRef.current;
+    // 同一批卡片换位置（排序）用 160ms，换一批（筛选/翻页）用 200ms。
+    const now = captureRects(grid);
+    const duration = sameIdSet(prev, now) ? 160 : 200;
+    playFlip(grid, prev, { durationMs: duration });
+    flipPrevRef.current = now;
+  }, [items]);
+
+  /** 3.5 / 3.13：视图模式与每页数量切换时的「换镜头」交叉淡化。 */
+  const [viewSwitching, setViewSwitching] = useState(false);
+  useEffect(() => {
+    if (motionIsOff()) return;
+    setViewSwitching(true);
+    const timer = window.setTimeout(() => setViewSwitching(false), 260);
+    return () => window.clearTimeout(timer);
+  }, [viewMode, pageSize]);
+
+  /** 3.10：搜索结果到达时结果区轻微「闪亮」一次。 */
+  const [refreshing, setRefreshing] = useState(false);
+  useEffect(() => {
+    if (!searchTerm || motionIsOff()) return;
+    setRefreshing(true);
+    const timer = window.setTimeout(() => setRefreshing(false), 160);
+    return () => window.clearTimeout(timer);
+  }, [items, searchTerm]);
+
+  /** 3.3：分组头吸附时加 .is-stuck（IntersectionObserver，不用 scroll 事件）。 */
+  useEffect(() => {
+    const grid = gridRef.current;
+    if (!grid) return;
+    const scroller = grid.closest<HTMLElement>(".content-scroll, .library-scroll") ?? grid.parentElement;
+    if (!scroller || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const rootTop = scroller.getBoundingClientRect().top;
+        for (const entry of entries) {
+          const el = entry.target as HTMLElement;
+          const stuck = !entry.isIntersecting && entry.boundingClientRect.top <= rootTop + 2;
+          el.classList.toggle("is-stuck", stuck);
+        }
+      },
+      { root: scroller, threshold: [0, 1] },
+    );
+    const headers = Array.from(grid.querySelectorAll<HTMLElement>(".archive-group-header"));
+    for (const header of headers) observer.observe(header);
+    return () => observer.disconnect();
+  }, [items, groupBy]);
+  useEffect(() => {
+    try {
+      if (window.sessionStorage.getItem("huaxia.motion.gridIntro")) return;
+      window.sessionStorage.setItem("huaxia.motion.gridIntro", "1");
+    } catch {
+      /* 读写不了就不做这次性入场 */
+      return;
+    }
+    setGridIntro(true);
+    const timer = window.setTimeout(() => setGridIntro(false), 900);
+    return () => window.clearTimeout(timer);
+  }, []);
   const [batchCollectionId, setBatchCollectionId] = useState<number | "">("");
   const [batchQueueId, setBatchQueueId] = useState<number | "">("");
   const [queues, setQueues] = useState<Queue[]>([]);
@@ -3070,7 +3138,7 @@ export default function LibraryView({
 
   useLayoutEffect(() => {
     if (viewMode !== "pages") return;
-    contentRef.current?.scrollTo({ top: 0 });
+    contentRef.current?.scrollTo({ top: 0, behavior: motionIsOff() ? "auto" : "smooth" });
   }, [page, viewMode]);
 
   useEffect(() => {
@@ -4918,12 +4986,23 @@ export default function LibraryView({
                 </section>
               )}
               <div
-                className={`archive-grid${gridIntro ? " hx-grid-intro" : ""}`}
+                className={`archive-grid${gridIntro ? " hx-grid-intro" : ""}${gridStagger ? " stagger" : ""}${viewSwitching ? " hx-view-switch" : ""}${refreshing ? " is-refreshing" : ""}`}
                 ref={gridRef}
                 style={{ gridTemplateColumns: gridTemplateFor(cardsPerRow) }}
                 onPointerDown={startMarquee}
               >
-                {groupedItems.map((group, groupIndex) => (
+                {loadingMore &&
+  viewMode === "scroll" &&
+  Array.from({ length: 3 }).map((_, index) => (
+    <div className="archive-card skeleton-card" key={`more-${index}`}>
+      <div className="skeleton-cover" />
+      <div className="archive-body">
+        <div className="skeleton-line skeleton-line-title" />
+        <div className="skeleton-line" />
+      </div>
+    </div>
+  ))}
+{groupedItems.map((group, groupIndex) => (
                   <Fragment
                     key={
                       group.bucket === -1
@@ -5078,7 +5157,7 @@ export default function LibraryView({
                   </button>
                   <span className="pager-status" aria-live="polite">
                     {loading && <span className="spinner" />}
-                    第 {page} / {totalPages} 页
+                    第 <span className="hx-page-roll" key={page}>{page}</span> / {totalPages} 页
                   </span>
                   <button
                     className="btn btn-ghost"
@@ -5098,7 +5177,12 @@ export default function LibraryView({
               {selectionMode && (
                 <div className="selection-bar">
                   <span className="selection-count">
-                    已选 {selectedIds.length} 个画集
+                    已选{" "}
+                    <span
+                      className="hx-count"
+                      style={{ ["--n" as string]: selectedIds.length } as React.CSSProperties}
+                    />{" "}
+                    个画集
                   </span>
                   <button
                     type="button"
