@@ -58,6 +58,33 @@ export default function VideoPlayerControls({
   const [current, setCurrent] = useState(0);
   const [duration, setDuration] = useState(0);
   const [volume, setVolume] = useState(1);
+  /** M8.4：音量变化时屏幕中央浮出胶囊指示，1.2s 后淡出。 */
+  const [osd, setOsd] = useState<number | null>(null);
+  const osdTimerRef = useRef(0);
+  useEffect(() => {
+    setOsd(Math.round(volume * 100));
+    window.clearTimeout(osdTimerRef.current);
+    osdTimerRef.current = window.setTimeout(() => setOsd(null), 1200);
+    return () => window.clearTimeout(osdTimerRef.current);
+  }, [volume]);
+  /** M8.7：首帧就绪前用模糊封面垫底，避免「纯黑一秒」。 */
+  const [frameReady, setFrameReady] = useState(false);
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    video.classList.toggle("is-frame-ready", frameReady);
+  }, [frameReady, videoRef]);
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    const onReady = () => setFrameReady(true);
+    video.addEventListener("playing", onReady);
+    video.addEventListener("loadeddata", onReady);
+    return () => {
+      video.removeEventListener("playing", onReady);
+      video.removeEventListener("loadeddata", onReady);
+    };
+  }, [videoRef]);
   const [muted, setMuted] = useState(false);
   const [speed, setSpeed] = useState(1);
   const [hoverAt, setHoverAt] = useState<number | null>(null);
@@ -204,7 +231,17 @@ export default function VideoPlayerControls({
   const progress = duration > 0 ? (current / duration) * 100 : 0;
 
   return (
-    <div className="vp-bar" onClick={(event) => event.stopPropagation()}>
+    <>
+    {osd !== null && (
+        <div className="vp-osd" aria-hidden="true">
+          <span className="vp-osd-icon">🔊</span>
+          <span className="vp-osd-track">
+            <span className="vp-osd-fill" style={{ transform: `scaleX(${osd / 100})` }} />
+          </span>
+          <span className="vp-osd-value">{osd}</span>
+        </div>
+      )}
+      <div className="vp-bar" onClick={(event) => event.stopPropagation()}>
       {/* 进度条：点哪跳哪，悬停显示目标时间。 */}
       <div
         className="vp-progress"
@@ -380,5 +417,6 @@ export default function VideoPlayerControls({
         </button>
       </div>
     </div>
+    </>
   );
 }

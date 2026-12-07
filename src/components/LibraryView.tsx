@@ -1161,6 +1161,18 @@ export default function LibraryView({
     };
   }, []);
 
+  /** M3.18：总数变化时整行做一次「潮汐」（数字滚动 + 行 opacity 0.6 → 1）。 */
+  const [statsTide, setStatsTide] = useState(false);
+  const totalRef = useRef(-1);
+  useEffect(() => {
+    if (totalRef.current === total) return;
+    const first = totalRef.current < 0;
+    totalRef.current = total;
+    if (first || motionIsOff()) return;
+    setStatsTide(true);
+    const timer = window.setTimeout(() => setStatsTide(false), 360);
+    return () => window.clearTimeout(timer);
+  }, [total]);
   const [refreshing, setRefreshing] = useState(false);
   useEffect(() => {
     if (!searchTerm || motionIsOff()) return;
@@ -5219,7 +5231,7 @@ export default function LibraryView({
                     </button>
                   ) : (
                     <span className="load-status">
-                      已加载全部 <RollingNumber value={total} /> 个画集
+                      <span className={`hx-stats-tide${statsTide ? " is-tide" : ""}`}>已加载全部 <RollingNumber value={total} /> 个画集</span>
                     </span>
                   )}
                 </div>

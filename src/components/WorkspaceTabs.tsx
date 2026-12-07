@@ -43,7 +43,7 @@ import {
 } from "../tabSettings";
 import { EVENT_MODAL, notifyModalClose, notifyModalOpen } from "../modalBus";
 import { GROUP_PALETTE } from "../theme";
-import { motionIsOff } from "../motion";
+import { motionIsOff, startViewTransition } from "../motion";
 
 export interface WorkTab {
   id: string;
@@ -983,7 +983,27 @@ export default function WorkspaceTabs({
     setClosingTabIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
     window.setTimeout(() => {
       setClosingTabIds((prev) => prev.filter((entry) => entry !== id));
-      commit();
+      // M6.17：退出阅读时舞台缩回那张卡片（反向共享元素），网格从后退中回来。
+      const stage = document.querySelector<HTMLElement>(".reader-stage");
+      const cardImg =
+        closed?.kind === "gallery" && typeof closed.archiveId === "number"
+          ? document.querySelector<HTMLElement>(
+              `[data-card-id="${closed.archiveId}"] .archive-cover img`,
+            )
+          : null;
+      if (!stage || !cardImg) {
+        commit();
+        return;
+      }
+      const clear = () => {
+        stage.style.viewTransitionName = "";
+        cardImg.style.viewTransitionName = "";
+      };
+      void startViewTransition(() => {
+        stage.style.viewTransitionName = "";
+        cardImg.style.viewTransitionName = "hx-reader-stage";
+        commit();
+      }).then(clear, clear);
     }, 160);
   };
 

@@ -2258,3 +2258,105 @@ html[data-motion="off"] .hx-rolling {
 html[data-motion="reduced"] .hx-hold.is-shake {
   animation: none;
 }
+
+/* ---------- 3.18 首页顶部统计的「潮汐」 ---------- */
+.hx-stats-tide {
+  display: inline-block;
+  transition: opacity 320ms var(--ease-out);
+}
+
+.hx-stats-tide.is-tide {
+  animation: hx-stats-tide 320ms var(--ease-out);
+}
+
+@keyframes hx-stats-tide {
+  from {
+    opacity: 0.6;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* ---------- 8.4 音量/亮度的浮层指示 ---------- */
+.vp-osd {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  box-shadow: var(--sh-pop);
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+  animation: hx-osd 1200ms var(--ease-out) both;
+}
+
+.vp-osd-track {
+  width: 120px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+
+.vp-osd-fill {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transform-origin: left center;
+  transition: transform 120ms var(--ease-out);
+}
+
+@keyframes hx-osd {
+  0% {
+    opacity: 0;
+  }
+  8% {
+    opacity: 1;
+  }
+  82% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* ---------- 8.7 播放开始的「黑场收敛」 ---------- */
+.video-detail-stage video {
+  filter: blur(14px);
+  transform: scale(1.02);
+  transition: filter 200ms var(--ease-out), transform 200ms var(--ease-out);
+}
+
+.video-detail-stage video.is-frame-ready {
+  filter: blur(0);
+  transform: scale(1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .video-detail-stage video {
+    filter: none;
+    transform: none;
+    transition: none;
+  }
+  .vp-osd {
+    animation-duration: 1ms;
+  }
+  .hx-stats-tide.is-tide {
+    animation: none;
+  }
+}
+
+html[data-motion="reduced"] .video-detail-stage video,
+html[data-motion="off"] .video-detail-stage video {
+  filter: none;
+  transform: none;
+  transition: none;
+}
