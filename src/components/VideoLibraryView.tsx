@@ -13,8 +13,9 @@
  *    这期间显示「正在唤醒外接盘」的等待动画，绝不白屏；失败给重试按钮。
  */
 import { useLayoutEffect, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, vcoverUrl, vhumbUrl } from "../api";
+import { assetUrl, api, vcoverUrl, vhumbUrl } from "../api";
 import { motionIsOff, startViewTransition } from "../motion";
+import { startHoverPreview, stopHoverPreview } from "./VideoHoverPreview";
 import { dragRegionProps } from "../window-drag";
 import ContextMenu, { SEP, item as menuItem } from "./ContextMenu";
 import { holoActiveFor, readHoloStrength } from "./PersonalizeSettings";
@@ -823,7 +824,7 @@ export default function VideoLibraryView({
             title={`${item.name}\n单击看详情 · 双击直接播 · 右键更多`}
           >
             {holoOn && <span className="holo-layer" aria-hidden="true" />}
-            <div className="vl-thumb">
+            <div className="vl-thumb" onPointerEnter={(event) => startHoverPreview(event.currentTarget, assetUrl(item.path))} onPointerLeave={stopHoverPreview}>
               {src ? (
                 <img src={src} alt="" loading="lazy" />
               ) : (

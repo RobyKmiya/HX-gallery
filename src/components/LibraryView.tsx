@@ -20,6 +20,7 @@ import { formatBytes } from "../format";
 import { captureRects, playFlip, sameIdSet, type RectMap } from "../flip";
 import { ack, motionIsOff, startViewTransition } from "../motion";
 import RollingNumber from "./RollingNumber";
+import Hint from "./Hint";
 import { rangeSelection } from "../selection";
 import { tagMatchesKeyword } from "../tags";
 import { isOutsideWindow, resolveDropTarget, type DropTarget } from "../card-drag";
@@ -1173,6 +1174,28 @@ export default function LibraryView({
     const timer = window.setTimeout(() => setStatsTide(false), 360);
     return () => window.clearTimeout(timer);
   }, [total]);
+  /** M2.13：窗口尺寸变化时先记旧位置，停手 200ms 后做一次 FLIP（重排缓冲）。 */
+  const resizeRectsRef = useRef<RectMap | null>(null);
+  useEffect(() => {
+    const grid = gridRef.current;
+    if (!grid) return;
+    let timer = 0;
+    const onResize = () => {
+      if (motionIsOff()) return;
+      if (!resizeRectsRef.current) resizeRectsRef.current = captureRects(grid);
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        const prev = resizeRectsRef.current;
+        resizeRectsRef.current = null;
+        if (prev) playFlip(grid, prev, { durationMs: 200 });
+      }, 200);
+    };
+    window.addEventListener("resize", onResize);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      window.clearTimeout(timer);
+    };
+  }, []);
   const [refreshing, setRefreshing] = useState(false);
   useEffect(() => {
     if (!searchTerm || motionIsOff()) return;
@@ -4345,6 +4368,7 @@ export default function LibraryView({
                 selectionMode ? exitSelection() : setSelectionMode(true)
               }
               title="多选画集后批量加入收藏夹（Ctrl+A 全选 · Ctrl+点击多选 · Shift+点击连选）"
+              data-hint="select"
             >
               <CheckIcon width={14} height={14} />
               {selectionMode ? `已选 ${selectedIds.length}` : "多选"}
@@ -4363,6 +4387,7 @@ export default function LibraryView({
                   setTagFilterOpen((current) => !current);
                 }}
                 title="标签筛选：AND 同时含 / OR 任一 / 排除；不选标签则不筛选"
+                data-hint="tag"
               >
                 <TagIcon width={15} height={15} />
                 标签
@@ -5754,6 +5779,9 @@ export default function LibraryView({
           onNotify={notify}
         />
       )}
+
+      <Hint id="select" target='[data-hint="select"]' text="按住 Shift 可连选，多选后可批量加入收藏夹" />
+      <Hint id="tag" target='[data-hint="tag"]' text="点「标签」可以按标签筛出想看的画集" />
 
       {dragActive && !importOpen && (
         <div className="drop-overlay is-catching" aria-hidden="true">

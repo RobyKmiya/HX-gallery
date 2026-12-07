@@ -2442,3 +2442,44 @@ html[data-motion="reduced"] .skeleton-line,
 html[data-motion="off"] .skeleton-line {
   animation: none;
 }
+
+/* ---------- 8.1 视频卡 hover 的静音预览 ---------- */
+.vl-hover-preview {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  animation: hx-fade-in 200ms var(--ease-out) both;
+  pointer-events: none;
+}
+
+/* ---------- 9.7 首次进入某功能的「轻引导」 ---------- */
+.hx-hint {
+  position: fixed;
+  z-index: 90;
+  max-width: 260px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.5;
+  box-shadow: var(--sh-pop);
+  pointer-events: none;
+  animation: hx-rise-in 240ms var(--ease-out) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vl-hover-preview,
+  .hx-hint {
+    animation: none;
+    opacity: 1;
+  }
+}
+
+html[data-motion="reduced"] .hx-hint,
+html[data-motion="off"] .hx-hint {
+  animation: none;
+}
