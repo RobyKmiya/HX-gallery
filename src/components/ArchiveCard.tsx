@@ -283,9 +283,7 @@ function ArchiveCard({
         现在卡片**不再是落点**，只保留 data-card-id 供「拖到卡片上」的
         预览逻辑自己判断（见 LibraryView 的 resolveDropTarget 调用处）。
       */
-      className={`archive-card${card.missing ? " is-missing" : ""}${
-        selectionMode ? " is-selecting" : ""
-      }${selected ? " is-selected" : ""}${holoOn ? " holo-host" : ""}`}
+      className={`archive-card${card.missing ? " is-missing" : ""}${selectionMode ? " is-selecting" : ""}${selected ? " is-selected" : ""}${holoOn ? " holo-host" : ""}${Date.now() - card.addedAt < 5 * 60 * 1000 ? " is-fresh" : ""}`}
       style={
         {
           // 封面清晰化延迟封顶 80ms；不依赖父组件传 index，卡片仍可独立 memo。
@@ -386,6 +384,9 @@ function ArchiveCard({
           材质（底/边/模糊/圆角/字号）已全部统一到 --scrim-*，语义只靠文字色区分。
         */}
         <span className="format-badge">{card.ext.toUpperCase()}</span>
+        {Date.now() - card.addedAt < 5 * 60 * 1000 && (
+          <span className="new-dot" title="新入库" aria-hidden="true" />
+        )}
 
         <span
           className={`rating-badge${

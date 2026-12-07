@@ -1088,3 +1088,227 @@ html[data-motion="reduced"] .archive-group-header.is-stuck {
 html[data-motion="reduced"] .empty-icon > svg {
   animation: none;
 }
+
+/* ========================================================================
+ * M4 卡片本体（除 4.1 / 4.5 / 4.6 / 4.7 / 4.9 已随 1.5.12–1.5.14 落地）
+ * ====================================================================== */
+
+/* ---------- 4.2 标题两行展开 ----------
+   1.5.0 起标题已经是两行（-webkit-line-clamp: 2），卡片高度恒定，
+   hover 不需要再展开；这里只保证 hover 时不会因为截断变化而抖动。 */
+.archive-card:hover .archive-title {
+  transform: translateY(0);
+}
+
+/* ---------- 4.3 角标「半隐藏」：默认只留格式 + 进度条 ---------- */
+.page-count-badge,
+.rating-badge {
+  opacity: 0;
+  transform: translateY(-4px);
+  transition: opacity var(--dur-fast) var(--ease-std), transform var(--dur-fast) var(--ease-out);
+}
+
+.archive-card:hover .page-count-badge,
+.archive-card:hover .rating-badge {
+  opacity: 1;
+  transform: translateY(0);
+  transition-delay: 40ms;
+}
+
+.archive-card:hover .rating-badge {
+  transition-delay: 80ms;
+}
+
+/* 选中态 / 多选态强制显示：用户需要信息做决策。 */
+.archive-card.is-selected .page-count-badge,
+.archive-card.is-selected .rating-badge,
+.archive-card.is-selecting .page-count-badge,
+.archive-card.is-selecting .rating-badge {
+  opacity: 1;
+  transform: none;
+}
+
+/* ---------- 4.4 进度条 hover 加粗 + 浮出百分比 ---------- */
+.cover-progress-track {
+  transition: transform var(--dur-fast) var(--ease-out);
+  transform-origin: bottom center;
+}
+
+.progress-badge {
+  opacity: 0;
+  transform: translateY(2px);
+  transition: opacity var(--dur-fast) var(--ease-std), transform var(--dur-fast) var(--ease-out);
+}
+
+.archive-card:hover .cover-progress-track {
+  transform: scaleY(2);
+}
+
+.archive-card:hover .progress-badge {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+/* ---------- 4.8 新入库的高亮：边框扫过一次 + 极淡角标点 ---------- */
+@keyframes hx-new-sweep {
+  from {
+    clip-path: inset(0 100% 0 0);
+    opacity: 1;
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+    opacity: 0;
+  }
+}
+
+.archive-card.is-fresh::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px var(--accent-40, rgba(232, 163, 92, 0.4));
+  pointer-events: none;
+  animation: hx-new-sweep 1.2s var(--ease-out) 1 both;
+}
+
+.new-dot {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--accent, #e8a35c);
+  opacity: 0.6;
+  pointer-events: none;
+}
+
+/* ---------- 4.10 加载失败 / 缺失的降级：缓慢去饱和，不抖不红 ---------- */
+.archive-card.is-missing .archive-cover img {
+  filter: saturate(0.2);
+  transition: filter 300ms var(--ease-std);
+}
+
+.archive-card.is-missing .missing-overlay {
+  animation: hx-fade-in 240ms var(--ease-std) both;
+}
+
+/* ---------- 4.11 合集卡的扇形展开 ---------- */
+.archive-card.is-series::before,
+.archive-card.is-series::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--surface-1, rgba(255, 255, 255, 0.04));
+  border: 1px solid var(--border, rgba(255, 255, 255, 0.08));
+  z-index: -1;
+  transition: transform var(--dur-base) var(--ease-out);
+}
+
+.archive-card.is-series::before {
+  transform: translateY(0) rotate(0deg);
+}
+
+.archive-card.is-series::after {
+  transform: translateY(0) rotate(0deg);
+}
+
+.archive-card.is-series:hover::before {
+  transform: translateY(3px) rotate(0.6deg);
+}
+
+.archive-card.is-series:hover::after {
+  transform: translateY(6px) rotate(-0.6deg);
+}
+
+/* ---------- 4.12 复选勾的路径动画 ---------- */
+@keyframes hx-draw-check {
+  from {
+    stroke-dashoffset: 18;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes hx-check-box {
+  from {
+    transform: scale(0.9);
+  }
+  to {
+    transform: scale(1);
+  }
+}
+
+.select-check.is-on {
+  animation: hx-check-box 160ms var(--ease-out) both;
+}
+
+.select-check.is-on svg path {
+  stroke-dasharray: 18;
+  stroke-dashoffset: 18;
+  animation: hx-draw-check 160ms var(--ease-out) forwards;
+}
+
+/* ---------- 4.13 卡片焦点态：轻微提亮 ---------- */
+.archive-card:focus-visible {
+  filter: brightness(1.06);
+  transition: filter var(--dur-fast) var(--ease-std);
+}
+
+/* ---------- 4.14 拖拽排序的「让位」 ---------- */
+.archive-card.is-dragging {
+  transform: rotate(-2deg) scale(1.03);
+  box-shadow: var(--sh-raised, 0 12px 32px -12px rgba(0, 0, 0, 0.6));
+  z-index: var(--z-overlay, 3000);
+}
+
+.archive-card.is-drag-over {
+  transform: translateX(8px);
+  transition: transform var(--dur-quick) var(--ease-out);
+}
+
+/* ---------- 4.15 卡片内的队列徽标：从卡片外飞入 ---------- */
+@keyframes hx-chip-in {
+  from {
+    transform: translateY(-12px) scale(0.8);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0) scale(1);
+    opacity: 1;
+  }
+}
+
+.archive-queue-controls {
+  animation: hx-chip-in 240ms var(--ease-spring) both;
+}
+
+/* ---------- 4.16 卡片 hover 的「邻位压暗」（仅 ≤40 张的小网格启用） ---------- */
+.archive-grid.is-light:has(.archive-card:hover) .archive-card {
+  opacity: 0.92;
+  transition: opacity 180ms var(--ease-std);
+}
+
+.archive-grid.is-light .archive-card:hover {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .archive-card.is-fresh::after,
+  .archive-card.is-missing .missing-overlay,
+  .select-check.is-on,
+  .select-check.is-on svg path,
+  .archive-queue-controls {
+    animation-name: hx-fade-in;
+  }
+}
+
+html[data-motion="reduced"] .archive-card.is-fresh::after,
+html[data-motion="reduced"] .archive-card.is-missing .missing-overlay,
+html[data-motion="reduced"] .select-check.is-on,
+html[data-motion="reduced"] .select-check.is-on svg path,
+html[data-motion="reduced"] .archive-queue-controls {
+  animation-name: hx-fade-in;
+}

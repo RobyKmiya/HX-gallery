@@ -4986,7 +4986,7 @@ export default function LibraryView({
                 </section>
               )}
               <div
-                className={`archive-grid${gridIntro ? " hx-grid-intro" : ""}${gridStagger ? " stagger" : ""}${viewSwitching ? " hx-view-switch" : ""}${refreshing ? " is-refreshing" : ""}`}
+                className={`archive-grid${gridIntro ? " hx-grid-intro" : ""}${gridStagger ? " stagger" : ""}${viewSwitching ? " hx-view-switch" : ""}${refreshing ? " is-refreshing" : ""}${items.length <= 40 ? " is-light" : ""}`}
                 ref={gridRef}
                 style={{ gridTemplateColumns: gridTemplateFor(cardsPerRow) }}
                 onPointerDown={startMarquee}
