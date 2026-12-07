@@ -136,7 +136,7 @@ const SETTINGS_GROUPS: SettingsGroup[] = [
   {
     title: "外观与布局",
     tabs: [
-      { key: "general", label: "通用", keywords: ["视图", "卡片大小", "每行", "浏览方式", "双击", "详情停靠", "窗口三键", "视频卡片", "主题色"] },
+      { key: "general", label: "通用", keywords: ["视图", "卡片大小", "每行", "浏览方式", "双击", "详情停靠", "窗口三键", "视频卡片", "主题色", "动效", "动画", "卡顿"] },
       { key: "personalize", label: "个性化", keywords: ["镭射", "反光", "holo", "特效", "心仪", "凝视", "动态卡片"] },
       { key: "wallpaper", label: "壁纸锁", keywords: ["壁纸", "锁屏", "密码", "启动锁"] },
     ],
@@ -978,6 +978,32 @@ export default function SettingsDialog({
                   默认关闭：下次启动会原样恢复本次打开的标签（含网页和画集）。
                   勾选后，退出时清空全部标签，下次只显示主页。启动模式与指定收藏在下次启动时生效。
                 </p>
+
+                {/*
+                  M9.11 动效「总开关」的可发现性：原来只在「数据与运维」里，
+                  想关动效的人得先猜到去那一页。搬到「外观与布局 → 通用」，
+                  并按任务书补一句「卡顿时可关」。
+                */}
+                <h3 style={{ marginTop: 18 }}>动效</h3>
+                <p className="settings-hint">
+                  完整：位移、缩放、编排全开；简化：只保留透明度变化，去掉位移与缩放；关闭：所有状态变化瞬时完成。
+                  卡顿时可关。系统开启「减少动态效果」时自动按简化档处理。
+                </p>
+                <div className="diag-actions">
+                  {(["full", "reduced", "off"] as const).map((lv) => (
+                    <button
+                      key={lv}
+                      type="button"
+                      className={`btn btn-compact${motionLevel === lv ? "" : " btn-quiet"}`}
+                      onClick={() => {
+                        setMotionLevel(lv);
+                        setMotionLevelState(lv);
+                      }}
+                    >
+                      {lv === "full" ? "完整" : lv === "reduced" ? "简化" : "关闭"}
+                    </button>
+                  ))}
+                </div>
               </>
             )}
 

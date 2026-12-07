@@ -2611,3 +2611,31 @@ html[data-motion="off"] .toolbar-cluster {
     animation: none;
   }
 }
+
+/* ── M8.5 队列拖拽排序 ───────────────────────────────────────────
+   被拖条目抬升：位移与倾斜走内联 transform（跟随指针），这里只补层级与投影。
+   只动 transform / opacity / filter。 */
+.video-queue-item {
+  touch-action: none;
+}
+
+.video-queue-item.is-dragging {
+  position: relative;
+  z-index: 5;
+  cursor: grabbing;
+  filter: drop-shadow(0 10px 18px rgba(0, 0, 0, 0.42));
+  /* 拖拽中不吃自己的 hover 过渡，否则会跟指针抢位置 */
+  transition: none;
+}
+
+/* reduced / off 档：去掉投影与抬升，只保留换位结果 */
+html.hx-motion-reduced .video-queue-item.is-dragging,
+html.hx-motion-off .video-queue-item.is-dragging {
+  filter: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .video-queue-item.is-dragging {
+    filter: none;
+  }
+}

@@ -8,10 +8,23 @@
  * - 点一条就用系统播放器打开，标记「已看」；
  * - 队列存在本机 localStorage，关掉面板再开还在；
  * - 不写 vault.db（铁律：画匣不写影匣库）。
+ *
+ * M8.5（队列拖拽排序）：条目可拖动换位，中间条目走 FLIP 平滑让位，
+ * 被拖条目抬升倾斜；reduced / off 档位下只保留「换位」这个结果，不播位移与缩放。
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import type { PointerEvent as ReactPointerEvent } from "react";
 import { api, vcoverUrl, vhumbUrl } from "../api";
 import { notifyModalClose, notifyModalOpen } from "../modalBus";
+import { captureRects, playFlip, type RectMap } from "../flip";
+import { motionIsOff, prefersReducedMotion } from "../motion";
 
 interface QueueItem {
   id: number;
@@ -25,6 +38,8 @@ interface QueueItem {
 
 const STORAGE_KEY = "huaxia.videoQueue";
 const QUEUE_SIZE = 12;
+/** 指针移动超过这个距离才算拖拽，否则仍按「点击播放」处理。 */
+const DRAG_THRESHOLD = 6;
 
 function loadQueue(): QueueItem[] {
   try {
@@ -53,6 +68,18 @@ function humanDuration(seconds: number): string {
   return `${m}:${String(s).padStart(2, "0")}`;
 }
 
+interface DragState {
+  id: number;
+  el: HTMLButtonElement;
+  /** 拖拽起点的指针坐标（换位后要跟着槽位一起修正）。 */
+  startX: number;
+  startY: number;
+  /** 拖拽开始那一刻元素自身的 offsetTop / offsetLeft。 */
+  slotTop: number;
+  slotLeft: number;
+  moved: boolean;
+}
+
 export default function VideoQueuePanel({
   onClose,
   onNotify,
@@ -63,6 +90,12 @@ export default function VideoQueuePanel({
   const [items, setItems] = useState<QueueItem[]>(loadQueue);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [dragId, setDragId] = useState<number | null>(null);
+
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const dragRef = useRef<DragState | null>(null);
+  const prevRects = useRef<RectMap | null>(null);
+  const suppressClick = useRef(false);
 
   useEffect(() => {
     notifyModalOpen();
@@ -116,6 +149,120 @@ export default function VideoQueuePanel({
 
   const doneCount = useMemo(() => items.filter((item) => item.done).length, [items]);
 
+  /* ---------------- M8.5 拖拽排序 ---------------- */
+
+  // 换位提交之后立刻把「上一次的位置」反向补回去再归零（只动 transform）。
+  useLayoutEffect(() => {
+    const rects = prevRects.current;
+    prevRects.current = null;
+    if (!rects) return;
+    playFlip(listRef.current, rects, { durationMs: 160 });
+  }, [items]);
+
+  const applyDragTransform = useCallback((clientX: number, clientY: number) => {
+    const drag = dragRef.current;
+    if (!drag || !drag.moved) return;
+    const dx = clientX - drag.startX;
+    const dy = clientY - drag.startY;
+    const lift = motionIsOff() || prefersReducedMotion() ? "" : " scale(1.02) rotate(1.5deg)";
+    drag.el.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)${lift}`;
+  }, []);
+
+  const onPointerDown = useCallback(
+    (event: ReactPointerEvent<HTMLButtonElement>, id: number) => {
+      if (event.button !== 0 || dragRef.current) return;
+      const el = event.currentTarget;
+      dragRef.current = {
+        id,
+        el,
+        startX: event.clientX,
+        startY: event.clientY,
+        slotTop: el.offsetTop,
+        slotLeft: el.offsetLeft,
+        moved: false,
+      };
+    },
+    [],
+  );
+
+  const onPointerMove = useCallback(
+    (event: ReactPointerEvent<HTMLButtonElement>) => {
+      const drag = dragRef.current;
+      if (!drag) return;
+      const dx = event.clientX - drag.startX;
+      const dy = event.clientY - drag.startY;
+      if (!drag.moved) {
+        if (Math.abs(dx) + Math.abs(dy) < DRAG_THRESHOLD) return;
+        drag.moved = true;
+        suppressClick.current = true;
+        // 拖拽期间它不参与 FLIP（自己跟着指针走），临时摘掉 data-card-id。
+        drag.el.removeAttribute("data-card-id");
+        try {
+          drag.el.setPointerCapture(event.pointerId);
+        } catch {
+          /* 捕获失败不影响换位，只是指针移出按钮时收不到 move */
+        }
+        setDragId(drag.id);
+      }
+
+      applyDragTransform(event.clientX, event.clientY);
+
+      const list = listRef.current;
+      if (!list) return;
+      const nodes = Array.from(list.querySelectorAll<HTMLElement>("[data-card-id]"));
+      if (nodes.length === 0) return;
+      let target = nodes.length; // 默认落到最后
+      for (let i = 0; i < nodes.length; i++) {
+        const rect = nodes[i].getBoundingClientRect();
+        if (event.clientY < rect.top + rect.height / 2) {
+          target = i;
+          break;
+        }
+      }
+      setItems((current) => {
+        const from = current.findIndex((entry) => entry.id === drag.id);
+        if (from < 0) return current;
+        const to = Math.min(target, current.length - 1);
+        if (from === to) return current;
+        prevRects.current = captureRects(list);
+        const next = [...current];
+        const [moved] = next.splice(from, 1);
+        next.splice(to, 0, moved);
+        saveQueue(next);
+        // 槽位变了，起点跟着平移，拖拽元素才不会「跳一下」。
+        window.requestAnimationFrame(() => {
+          const d = dragRef.current;
+          if (!d) return;
+          d.startY += d.el.offsetTop - d.slotTop;
+          d.startX += d.el.offsetLeft - d.slotLeft;
+          d.slotTop = d.el.offsetTop;
+          d.slotLeft = d.el.offsetLeft;
+        });
+        return next;
+      });
+    },
+    [applyDragTransform],
+  );
+
+  const endDrag = useCallback((event: ReactPointerEvent<HTMLButtonElement>) => {
+    const drag = dragRef.current;
+    if (!drag) return;
+    dragRef.current = null;
+    if (!drag.moved) return;
+    drag.el.style.transform = "";
+    drag.el.setAttribute("data-card-id", String(drag.id));
+    try {
+      drag.el.releasePointerCapture(event.pointerId);
+    } catch {
+      /* 已经释放过 */
+    }
+    setDragId(null);
+    // 这一次 pointerup 之后的 click 不该被当成「播放」。
+    window.setTimeout(() => {
+      suppressClick.current = false;
+    }, 0);
+  }, []);
+
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div
@@ -154,7 +301,7 @@ export default function VideoQueuePanel({
             <p className="vl-sub">点「随机挑一批」从影匣库随机挑视频排队。</p>
           </div>
         ) : (
-          <div className="video-queue-list">
+          <div className="video-queue-list" ref={listRef}>
             {items.map((item, index) => {
               const src = item.cover
                 ? vcoverUrl(item.cover)
@@ -165,9 +312,19 @@ export default function VideoQueuePanel({
                 <button
                   type="button"
                   key={item.id}
-                  className={`video-queue-item${item.done ? " is-done" : ""}`}
-                  onClick={() => play(item)}
-                  title={`${item.name}\n点击播放`}
+                  data-card-id={String(item.id)}
+                  className={`video-queue-item${item.done ? " is-done" : ""}${
+                    dragId === item.id ? " is-dragging" : ""
+                  }`}
+                  onPointerDown={(event) => onPointerDown(event, item.id)}
+                  onPointerMove={onPointerMove}
+                  onPointerUp={endDrag}
+                  onPointerCancel={endDrag}
+                  onClick={() => {
+                    if (suppressClick.current) return;
+                    play(item);
+                  }}
+                  title={`${item.name}\n点击播放 · 按住拖动可调整顺序`}
                 >
                   <span className="video-queue-index">{index + 1}</span>
                   <span className="video-queue-thumb">
