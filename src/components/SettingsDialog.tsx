@@ -14,6 +14,7 @@ import {
   writeCardSize,
 } from "../card-size";
 import { notifyModalOpen, notifyModalClose } from "../modalBus";
+import { getMotionLevel, setMotionLevel, type MotionLevel } from "../motion";
 import {
   readTabSettings,
   saveTabSettings,
@@ -288,6 +289,8 @@ export default function SettingsDialog({
   const [healthBusy, setHealthBusy] = useState(false);
   const [diagBundlePath, setDiagBundlePath] = useState<string | null>(null);
   const [diagBusy, setDiagBusy] = useState(false);
+  // M0.4：动效三档（完整 / 简化 / 关闭），落 localStorage["huaxia.motion"] 与 <html data-motion>。
+  const [motionLevel, setMotionLevelState] = useState<MotionLevel>(() => getMotionLevel());
   const [diagError, setDiagError] = useState<string | null>(null);
   /** 1.4.12：应用日志查看（卡顿/白屏排查用）。 */
   const [logText, setLogText] = useState<string | null>(null);
@@ -1353,6 +1356,27 @@ export default function SettingsDialog({
 
             {tab === "diag" && (
               <>
+                <h3>动效档位</h3>
+                <p className="settings-hint">
+                  完整：位移、缩放、编排全开；简化：只保留透明度变化，去掉位移与缩放；关闭：所有状态变化瞬时完成。
+                  系统开启「减少动态效果」时自动按简化档处理。
+                </p>
+                <div className="diag-actions">
+                  {(["full", "reduced", "off"] as const).map((lv) => (
+                    <button
+                      key={lv}
+                      type="button"
+                      className={`btn btn-compact${motionLevel === lv ? "" : " btn-quiet"}`}
+                      onClick={() => {
+                        setMotionLevel(lv);
+                        setMotionLevelState(lv);
+                      }}
+                    >
+                      {lv === "full" ? "完整" : lv === "reduced" ? "简化" : "关闭"}
+                    </button>
+                  ))}
+                </div>
+
                 <h3>健康自检</h3>
                 <p className="settings-hint">
                   一键检查：库连接 / 完整性 / 库盘可写 / 引擎加速键挂载 / 广告拦截 /

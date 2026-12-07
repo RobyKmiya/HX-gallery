@@ -247,3 +247,67 @@
     animation: none;
   }
 }
+
+/* ========================================================================
+ * M0.3 共享元素转场（View Transitions）
+ * 只写 old / new 两个伪元素的动画，不给 ::view-transition-group 加自定义时长
+ * （会跟浏览器默认的 morph 打架）。
+ * ====================================================================== */
+::view-transition-old(hx-cover) {
+  animation: hx-fade-out 120ms var(--ease-in) both;
+}
+
+::view-transition-new(hx-cover) {
+  animation: hx-rise-in 320ms var(--ease-land) both;
+}
+
+::view-transition-old(hx-title),
+::view-transition-new(hx-title) {
+  animation-duration: 160ms;
+}
+
+/* ========================================================================
+ * M0.4 三档降级（full / reduced / off）
+ * 档位由 src/motion.ts 写到 <html data-motion="...">，设置 → 诊断里可切。
+ * 降级不是「关掉」，而是「保留状态变化、去掉位移与缩放」。
+ * ====================================================================== */
+
+/* reduced：只留透明度类关键帧，位移/缩放类一律不播 */
+html[data-motion="reduced"] .stagger > *,
+html[data-motion="reduced"] .stagger-tight > *,
+html[data-motion="reduced"] .stagger-slow > *,
+html[data-motion="reduced"] .nav-row.is-removing,
+html[data-motion="reduced"] .nav-row.is-entering,
+html[data-motion="reduced"] .collection-item.is-entering,
+html[data-motion="reduced"] .tag-item.is-entering,
+html[data-motion="reduced"] .btn:active,
+html[data-motion="reduced"] .icon-button:active {
+  animation: none;
+}
+
+/* reduced：任何带位移的关键帧换成纯淡入（不改变终态） */
+html[data-motion="reduced"] * {
+  animation-timing-function: linear;
+}
+
+html[data-motion="reduced"] .hx-motion-fade-only {
+  animation-name: hx-fade-in;
+}
+
+/* off：瞬时。状态变化照旧发生，只是没有任何中间态 */
+html[data-motion="off"] *,
+html[data-motion="off"] *::before,
+html[data-motion="off"] *::after {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}
+
+@keyframes hx-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
