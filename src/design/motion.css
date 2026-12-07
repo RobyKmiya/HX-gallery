@@ -746,3 +746,61 @@ html[data-motion="reduced"] .workspace-tab.is-group-leaving,
 html[data-motion="reduced"] body.is-boss-hiding #root {
   animation-name: hx-fade-out;
 }
+
+/* ---------- M2.10 拆窗：源标签「飞出去」 ---------- */
+@keyframes hx-tab-detach {
+  from {
+    transform: scale(1);
+    opacity: 1;
+  }
+  to {
+    transform: scale(0.92);
+    opacity: 0.4;
+  }
+}
+
+.workspace-tab.is-detaching {
+  animation: hx-tab-detach 140ms var(--ease-in) both;
+  pointer-events: none;
+}
+
+/* ---------- M2.14 工作台切换时的背景层（两层交叉淡化） ---------- */
+.stage-bg {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.stage-bg > span {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 240ms var(--ease-std);
+}
+
+.stage-bg-library {
+  background: radial-gradient(120% 90% at 50% 0%, rgba(255, 255, 255, 0.035), transparent 60%);
+}
+
+.stage-bg-reader {
+  background: radial-gradient(120% 90% at 50% 0%, rgba(0, 0, 0, 0.35), rgba(0, 0, 0, 0.12) 60%);
+}
+
+[data-stage="library"] .stage-bg-library {
+  opacity: 1;
+}
+
+[data-stage="reader"] .stage-bg-reader,
+[data-stage="video"] .stage-bg-reader {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stage-bg > span {
+    transition: none;
+  }
+  .workspace-tab.is-detaching {
+    animation-name: hx-fade-out;
+  }
+}

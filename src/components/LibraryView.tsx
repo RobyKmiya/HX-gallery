@@ -521,10 +521,26 @@ export default function LibraryView({
     "huaxia.layout.sidebarCollapsed",
     false,
   );
-  const toggleSidebarCollapsed = useCallback(
-    () => setSidebarCollapsed(!sidebarCollapsed),
-    [setSidebarCollapsed, sidebarCollapsed],
-  );
+  /**
+   * M2.6：侧栏折叠分两段 —— 先散字（100ms），再收边（宽度过渡 --dur-base）。
+   * 展开反向：先宽后字（字延迟 120ms 淡入，见 sidebar.css）。
+   */
+  const [sidebarCollapsing, setSidebarCollapsing] = useState(false);
+  const toggleSidebarCollapsed = useCallback(() => {
+    if (sidebarCollapsed) {
+      setSidebarCollapsed(false);
+      return;
+    }
+    if (document.documentElement.dataset.motion === "off") {
+      setSidebarCollapsed(true);
+      return;
+    }
+    setSidebarCollapsing(true);
+    window.setTimeout(() => {
+      setSidebarCollapsed(true);
+      setSidebarCollapsing(false);
+    }, 180);
+  }, [setSidebarCollapsed, sidebarCollapsed]);
   const SIDEBAR_RAIL_WIDTH = 62;
 
   /**
@@ -3218,7 +3234,7 @@ export default function LibraryView({
         }}
       >
       <aside
-        className={`sidebar${sidebarCollapsed ? " is-collapsed" : ""}${
+        className={`sidebar${sidebarCollapsed ? " is-collapsed" : ""}${sidebarCollapsing ? " is-collapsing" : ""}${
           !sidebarCollapsed && sidebarWidth < 224 ? " is-tight" : ""
         }${!sidebarCollapsed && sidebarWidth < 150 ? " is-compact" : ""}`}
       >
@@ -3319,7 +3335,10 @@ export default function LibraryView({
         <nav className="sidebar-nav" ref={sidebarNavRef} aria-label={videoMode ? "影匣导航" : "画廊导航"}>
           <span
             className={`nav-active-indicator${navIndicator.visible ? "" : " is-hidden"}`}
-            style={{ top: navIndicator.top, height: navIndicator.height }}
+            style={{
+            transform: `translateY(${navIndicator.top}px)`,
+            height: navIndicator.height,
+          }}
             aria-hidden="true"
           />
           {/*

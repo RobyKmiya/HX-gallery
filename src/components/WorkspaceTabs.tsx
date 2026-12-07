@@ -842,6 +842,8 @@ export default function WorkspaceTabs({
     return () => window.clearTimeout(timer);
   }, [activeId, tabs]);
 
+  /** M2.10：拆窗时源标签先「抽走」（scale 0.92 + 变淡），空位再合拢。 */
+  const [detachingTabIds, setDetachingTabIds] = useState<string[]>([]);
   /** M2.11：标签条滚到最右时去掉右缘渐隐。 */
   const tabsScrollRef = useRef<HTMLDivElement | null>(null);
   const [tabsAtEnd, setTabsAtEnd] = useState(false);
@@ -1165,8 +1167,16 @@ export default function WorkspaceTabs({
           return;
         }
         // Edge 语义：拖出＝把标签「搬」到新窗，原窗不再留一份。
-        // 新窗已成功建出来才关，失败则原样保留（不让标签凭空消失）。
-        closeTab(id);
+        // 新窗已成功建出来才关，失败则原样保留（不让标签凭空消失）。// M2.10：先让源标签「抽走」，再移除，空位合拢而不是凭空消失。
+        if (motionIsOff()) {
+          closeTab(id);
+          return;
+        }
+        setDetachingTabIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+        window.setTimeout(() => {
+          setDetachingTabIds((prev) => prev.filter((entry) => entry !== id));
+          closeTab(id);
+        }, 140);
       }).catch(() => {
         window.localStorage.removeItem(`${DETACH_KEY_PREFIX}${token}`);
       });
@@ -1455,7 +1465,7 @@ export default function WorkspaceTabs({
                     event.preventDefault();
                     setTabMenu({ id: tab.id, x: event.clientX, y: event.clientY });
                   }}
-                  className={`workspace-tab${active ? " is-active" : ""}${dragging ? " is-dragging" : ""}${dragOver ? " is-drag-over" : ""}${freshTabIds.includes(tab.id) ? " is-new" : ""}${closingTabIds.includes(tab.id) ? " is-closing" : ""}${collapsingGroupIds.includes(group.id) ? " is-group-leaving" : ""}`}
+                  className={`workspace-tab${active ? " is-active" : ""}${dragging ? " is-dragging" : ""}${dragOver ? " is-drag-over" : ""}${freshTabIds.includes(tab.id) ? " is-new" : ""}${closingTabIds.includes(tab.id) ? " is-closing" : ""}${collapsingGroupIds.includes(group.id) ? " is-group-leaving" : ""}${detachingTabIds.includes(tab.id) ? " is-detaching" : ""}`}
                   style={{
                     display: "flex",
                     alignItems: "center",
