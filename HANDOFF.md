@@ -26,6 +26,67 @@
 - **排查入口（下次卡启动先看这两处）**：`%APPDATA%\com.archivegallery.desktop\app.log`
   搜 `[startup]`；同目录 `startup.json` 是上一次启动的 pid / 时间 / 停在哪个阶段。
 
+## 零点五、1.5.19（2026-12-07 晚）：启动卡死 / 窗口离屏 / 翻页花屏
+
+主人报「经过一系列更新无法使用」。三件事各自独立，逐条实证如下。
+
+### A. 双击图标毫无反应 —— WebView2 渲染进程被拦（**主因**）
+
+现场：`app.log` 时间线每次停在 `building`，主窗 `visible=False` 永远等不到
+`setup`；30/75 秒后看门狗静默 `exit(79)`。`startup.json` 的 `phase` 一直是 `building`。
+
+用 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--enable-logging --v=1 --log-file=..."` +
+`WEBVIEW2_USER_DATA_FOLDER=<新目录>` 抓内部日志，看到：
+browser 进程起来了（gpu/network/storage 都在），**renderer 一次都没创建**，
+且 `ERROR: base\win\edge_dpi_util.cc:218 failed to set WebView dpi awareness of 2`。
+
+隔离实验（每次换干净 profile，排除数据目录损坏）：
+
+| 参数 | 结果 |
+| --- | --- |
+| 无 | 卡死 |
+| `--disable-gpu` | 卡死 |
+| `--disable-features=RendererCodeIntegrity` | 卡死 |
+| `--disable-gpu-sandbox` | 卡死 |
+| `--no-sandbox --disable-gpu-sandbox` | **1 秒进 setup，正常起窗** |
+
+结论：WebView2 的沙箱上下文建不出来 → 渲染进程不启动 → controller 创建回调
+永不返回 → Tauri 卡在 `Builder::build()`。时间上与火绒 `HipsDaemon/HipsTray`
+（13:52 启动）吻合，属安全软件拦截沙箱。**1.5.15 与 1.5.18 的 exe 表现一致，
+说明不是某次代码回归，是机器环境变了。**
+
+修法：`tauri.conf.json` 两个窗口加
+`additionalBrowserArgs = "--no-sandbox --disable-gpu-sandbox"`；
+看门狗阈值 75s → 30s，卡死时弹 MessageBox 讲清原因（原来只有静默退出）。
+
+> 根治仍建议把 `archive-gallery.exe` 加进火绒信任区，那时可以去掉这两个参数。
+
+### B. 窗口整个落在屏幕外
+
+`window.json` 里留着旧显示器（2560x1600）时代的 `y=1326, h=1025`，而当前屏
+只有 1440 高 —— 整窗只露 114px。旧恢复逻辑三处错：用 `current_monitor()`
+（未 show 时常返回 None，退回 1280x820 假数据）、用 `monitor.size()` 而非
+`work_area()`、`y.clamp(mon_x, max_cy)` 且只夹起点不校验交集。
+
+改成 `restore_window_geometry()`：遍历 `available_monitors()` 按**工作区交集面积**
+挑屏，交集为 0 则居中主屏。
+
+### C. 阅读翻页「花屏闪烁」
+
+「直接」档（默认）其实不是零动画：`.hx-page-none > img` 跑
+`hx-img-sharpen`（`blur(8px)` + `opacity .4` → 清晰，200ms），再叠 60ms 的 3%
+位移；而 `img` 以「页号+缓存版本」为 key，**翻一页就重建元素**，两段动画每次都
+重播 —— 漫画页在 blur(8px) 下就是一团色块，配合 40% 透明露背景，观感即「花屏 + 闪」。
+现在「直接」档一条动画都不留（含 `prefers-reduced-motion` / `data-motion=reduced`
+两处降级段里反向加的 `hx-fade-in`），slide / book 两档保留；设置 → 阅读里新增
+「翻页方式」三档下拉（原来只有个 A16 布尔开关，且三档 state 根本没有界面能改）。
+
+### 排查工具（留下，下次直接用）
+
+- `scripts/diag-windows.py`：按 pid 枚举顶层窗口的 hwnd / 可见性 / 矩形（ctypes，
+  不受 PowerShell Add-Type 限制）。
+- `scripts/diag-monitors.py`：枚举所有显示器的工作区与 DPI 缩放。
+
 ## 一、一句话现状
 
 画匣已装 **1.1.95**（FileVersion 1.1.95 / exe mtime 见下）
