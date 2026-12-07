@@ -1666,7 +1666,20 @@ const archiveEpochRef = useRef(0);
       // 全局呼回键由 Rust 注册（设置面板里改），窗口藏起之后前端收不到。
       if (matchShortcut(event, shortcutsRef.current) === "bossHide") {
         event.preventDefault();
-        void api.hideMainWindow();
+        // M2.9：隐藏前先给一帧「退场暗示」（内容淡出 + 轻微缩小，110ms），
+        // 总延迟不超过 130ms，否则用户会觉得按键有延迟。
+        if (document.documentElement.dataset.motion === "off") {
+          void api.hideMainWindow();
+        } else {
+          document.body.classList.add("is-boss-hiding");
+          window.setTimeout(() => {
+            void api.hideMainWindow();
+            window.setTimeout(
+              () => document.body.classList.remove("is-boss-hiding"),
+              200,
+            );
+          }, 110);
+        }
         onNotify(
           `窗口已隐藏（${shortcutsRef.current.bossRecall || "Ctrl+Shift+H"} 呼回）`,
           "info",

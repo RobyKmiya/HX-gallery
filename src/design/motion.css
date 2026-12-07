@@ -533,3 +533,216 @@ html[data-motion="reduced"] .archive-grid.hx-grid-intro,
 html[data-motion="reduced"] .archive-grid.hx-grid-intro > .archive-card {
   animation-name: hx-fade-in;
 }
+
+/* ========================================================================
+ * M2 主壳与标签
+ * ====================================================================== */
+
+/* ---------- 2.1 新标签「从父标签长出」 ---------- */
+@keyframes hx-tab-grow {
+  from {
+    width: 0;
+    min-width: 0;
+    opacity: 0;
+  }
+  to {
+    width: 240px;
+    min-width: 40px;
+    opacity: 1;
+  }
+}
+
+.workspace-tab.is-new {
+  animation: hx-tab-grow var(--dur-quick) var(--ease-out) both;
+}
+
+.workspace-tab.is-new > * {
+  animation: hx-fade-in 120ms var(--ease-std) 60ms both;
+}
+
+/* ---------- 2.2 关标签：塌缩 + 补位 ---------- */
+@keyframes hx-tab-collapse {
+  from {
+    width: 240px;
+    min-width: 40px;
+    opacity: 1;
+  }
+  to {
+    width: 0;
+    min-width: 0;
+    opacity: 0;
+  }
+}
+
+.workspace-tab.is-closing {
+  animation: hx-tab-collapse var(--dur-quick) var(--ease-in) both;
+  pointer-events: none;
+}
+
+.workspace-tab.is-closing > * {
+  animation: hx-fade-out 100ms var(--ease-in) both;
+}
+
+/* ---------- 2.3 标签切换：方向感知交叉淡入（只做新内容进场） ---------- */
+@keyframes hx-pane-in-right {
+  from {
+    transform: translateX(12px);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+@keyframes hx-pane-in-left {
+  from {
+    transform: translateX(-12px);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+.hx-pane.is-forward {
+  animation: hx-pane-in-right var(--dur-quick) var(--ease-out) both;
+}
+
+.hx-pane.is-back {
+  animation: hx-pane-in-left var(--dur-quick) var(--ease-out) both;
+}
+
+/* ---------- 2.4 标签拖拽：抬升与让位 ---------- */
+.workspace-tab.is-dragging {
+  z-index: var(--z-overlay, 3000);
+  box-shadow: var(--sh-raised, 0 12px 32px -12px rgba(0, 0, 0, 0.6));
+  transition: box-shadow var(--dur-fast) var(--ease-std);
+}
+
+.workspace-tab.is-drag-over {
+  position: relative;
+}
+
+.workspace-tab.is-drag-over::before {
+  content: "";
+  position: absolute;
+  left: -4px;
+  top: 4px;
+  bottom: 4px;
+  width: 2px;
+  border-radius: var(--rd-pill, 999px);
+  background: var(--accent, #e8a35c);
+  animation: hx-fade-in 120ms var(--ease-out) both;
+}
+
+/* ---------- 2.5 标签分组折叠：成员「缩进组头」 ---------- */
+@keyframes hx-tab-group-leave {
+  from {
+    transform: translateX(0) scaleX(1);
+    opacity: 1;
+  }
+  to {
+    transform: translateX(-16px) scaleX(0.6);
+    opacity: 0;
+  }
+}
+
+.workspace-tab.is-group-leaving {
+  animation: hx-tab-group-leave 120ms var(--ease-in) both;
+  pointer-events: none;
+}
+
+.tab-group-chip {
+  transition: transform var(--dur-fast) var(--ease-std), opacity var(--dur-fast) var(--ease-std);
+}
+
+.tab-group-chip.is-collapsed {
+  transform: scaleX(0.96);
+}
+
+/* ---------- 2.11 标签条横向溢出提示 ---------- */
+.tabs-scroll {
+  mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 24px), transparent);
+  -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 24px), transparent);
+}
+
+.tabs-scroll.is-at-end {
+  mask-image: none;
+  -webkit-mask-image: none;
+}
+
+/* ---------- 2.12 顶部标签条在沉浸态的收起（上滑收起 / 下滑还原） ---------- */
+.workspace-tabs {
+  transition: transform var(--dur-quick) var(--ease-out), opacity var(--dur-quick) var(--ease-std);
+  transform-origin: top center;
+}
+
+body.reader-immersive .workspace-tabs {
+  display: flex !important;
+  transform: translateY(-100%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* ---------- 2.9 老板键显隐的内容层过渡 ---------- */
+body.is-boss-hiding #root {
+  animation: hx-boss-out 110ms var(--ease-in) both;
+}
+
+body.is-boss-showing #root {
+  animation: hx-boss-in 180ms var(--ease-out) both;
+}
+
+@keyframes hx-boss-out {
+  from {
+    transform: scale(1);
+    opacity: 1;
+  }
+  to {
+    transform: scale(0.98);
+    opacity: 0;
+  }
+}
+
+@keyframes hx-boss-in {
+  from {
+    transform: scale(0.98);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workspace-tab.is-new,
+  .workspace-tab.is-closing,
+  .workspace-tab.is-group-leaving,
+  .hx-pane.is-forward,
+  .hx-pane.is-back,
+  body.is-boss-hiding #root,
+  body.is-boss-showing #root {
+    animation-name: hx-fade-in;
+  }
+  .workspace-tab.is-closing,
+  .workspace-tab.is-group-leaving,
+  body.is-boss-hiding #root {
+    animation-name: hx-fade-out;
+  }
+}
+
+html[data-motion="reduced"] .workspace-tab.is-new,
+html[data-motion="reduced"] .hx-pane.is-forward,
+html[data-motion="reduced"] .hx-pane.is-back,
+html[data-motion="reduced"] body.is-boss-showing #root {
+  animation-name: hx-fade-in;
+}
+
+html[data-motion="reduced"] .workspace-tab.is-closing,
+html[data-motion="reduced"] .workspace-tab.is-group-leaving,
+html[data-motion="reduced"] body.is-boss-hiding #root {
+  animation-name: hx-fade-out;
+}

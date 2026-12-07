@@ -43,6 +43,7 @@ import {
 } from "../tabSettings";
 import { EVENT_MODAL, notifyModalClose, notifyModalOpen } from "../modalBus";
 import { GROUP_PALETTE } from "../theme";
+import { motionIsOff } from "../motion";
 
 export interface WorkTab {
   id: string;
@@ -793,6 +794,74 @@ export default function WorkspaceTabs({
   const bmManagerRef = useRef<{ label: string; folderId: string | null } | null>(null);
   bmManagerRef.current = bmManager;
   const [bmPanelOpen, setBmPanelOpen] = useState(false);
+
+  /* ---------- M2.1 / M2.2 / M2.5 / M2.3：标签与内容层的动效状态 ---------- */
+  /** 新开的标签：挂 .is-new 播宽度展开，260ms 后摘掉。 */
+  const [freshTabIds, setFreshTabIds] = useState<string[]>([]);
+  const seenTabIdsRef = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    if (seenTabIdsRef.current === null) {
+      // 首次挂载：已有的标签不算「新开」，否则一启动整排标签都在展开。
+      seenTabIdsRef.current = new Set(tabs.map((tab) => tab.id));
+      return;
+    }
+    const seen = seenTabIdsRef.current;
+    const fresh: string[] = [];
+    for (const tab of tabs) {
+      if (!seen.has(tab.id)) {
+        seen.add(tab.id);
+        fresh.push(tab.id);
+      }
+    }
+    if (fresh.length === 0) return;
+    setFreshTabIds((prev) => [...prev, ...fresh]);
+    const timer = window.setTimeout(
+      () => setFreshTabIds((prev) => prev.filter((id) => !fresh.includes(id))),
+      260,
+    );
+    return () => window.clearTimeout(timer);
+  }, [tabs]);
+
+  /** 正在关闭的标签：先塌缩 160ms，再真正从列表里移除。 */
+  const [closingTabIds, setClosingTabIds] = useState<string[]>([]);
+  /** 正在折叠的分组：成员先「缩进组头」120ms，再真正隐藏。 */
+  const [collapsingGroupIds, setCollapsingGroupIds] = useState<string[]>([]);
+
+  /** M2.3：标签切换方向（往右 is-forward / 往左 is-back），只做新内容进场。 */
+  const prevActiveRef = useRef(activeId);
+  const [paneDir, setPaneDir] = useState<"" | "is-forward" | "is-back">("");
+  useEffect(() => {
+    const prev = prevActiveRef.current;
+    prevActiveRef.current = activeId;
+    if (prev === activeId) return;
+    const from = tabs.findIndex((tab) => tab.id === prev);
+    const to = tabs.findIndex((tab) => tab.id === activeId);
+    if (from < 0 || to < 0) return;
+    setPaneDir(to > from ? "is-forward" : "is-back");
+    const timer = window.setTimeout(() => setPaneDir(""), 220);
+    return () => window.clearTimeout(timer);
+  }, [activeId, tabs]);
+
+  /** M2.11：标签条滚到最右时去掉右缘渐隐。 */
+  const tabsScrollRef = useRef<HTMLDivElement | null>(null);
+  const [tabsAtEnd, setTabsAtEnd] = useState(false);
+  useEffect(() => {
+    const el = tabsScrollRef.current;
+    if (!el) return;
+    let timer = 0;
+    const update = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        setTabsAtEnd(el.scrollLeft + el.clientWidth >= el.scrollWidth - 4);
+      }, 100);
+    };
+    update();
+    el.addEventListener("scroll", update, { passive: true });
+    return () => {
+      window.clearTimeout(timer);
+      el.removeEventListener("scroll", update);
+    };
+  }, [tabs.length]);
   const [bmCtx, setBmCtx] = useState<BookmarkMenuCtx | null>(null);
   const [bmBarVisible, setBmBarVisible] = useState(false);
   /** 1.3.2：外壳页面空白区统一右键菜单。 */
@@ -898,10 +967,22 @@ export default function WorkspaceTabs({
       closedTabsRef.current = [closed, ...closedTabsRef.current].slice(0, 20);
     }
     const next = tabs.filter((tab) => tab.id !== id);
-    setTabs(next);
-    if (activeId === id) {
-      setActiveId(fallbackId ?? next[next.length - 1]?.id ?? "home");
+    const commit = () => {
+      setTabs(next);
+      if (activeId === id) {
+        setActiveId(fallbackId ?? next[next.length - 1]?.id ?? "home");
+      }
+    };
+    // M2.2：先塌缩 160ms，再真正移除（off 档直接移除）。
+    if (motionIsOff()) {
+      commit();
+      return;
     }
+    setClosingTabIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+    window.setTimeout(() => {
+      setClosingTabIds((prev) => prev.filter((entry) => entry !== id));
+      commit();
+    }, 160);
   };
 
   const restoreClosedTab = () => {
@@ -990,11 +1071,23 @@ export default function WorkspaceTabs({
 
   /** 切换组的折叠态（组头点击）。 */
   const toggleGroup = (groupId: string) => {
-    setGroups((prev) =>
-      prev.map((group) =>
-        group.id === groupId ? { ...group, collapsed: !group.collapsed } : group,
-      ),
-    );
+    const commit = () =>
+      setGroups((prev) =>
+        prev.map((group) =>
+          group.id === groupId ? { ...group, collapsed: !group.collapsed } : group,
+        ),
+      );
+    const target = groups.find((group) => group.id === groupId);
+    // M2.5：折叠时成员先「缩进组头」120ms 再隐藏。
+    if (!target || target.collapsed || motionIsOff()) {
+      commit();
+      return;
+    }
+    setCollapsingGroupIds((prev) => (prev.includes(groupId) ? prev : [...prev, groupId]));
+    window.setTimeout(() => {
+      setCollapsingGroupIds((prev) => prev.filter((entry) => entry !== groupId));
+      commit();
+    }, 120);
   };
 
   /** 把标签移到目标标签所在位置；跨组时同时改归属（M5②）。 */
@@ -1293,7 +1386,7 @@ export default function WorkspaceTabs({
         }}
       >
         {/* 标签区：flex 平分剩余空间，min-width:0 允许压缩，超量时横向滚动 */}
-        <div className="tabs-scroll">
+        <div className={`tabs-scroll${tabsAtEnd ? " is-at-end" : ""}`} ref={tabsScrollRef}>
         {groups.flatMap((group) => {
           const members = tabs.filter((tab) => groupIdOf(tab) === group.id);
           if (members.length === 0) return [];
@@ -1362,9 +1455,7 @@ export default function WorkspaceTabs({
                     event.preventDefault();
                     setTabMenu({ id: tab.id, x: event.clientX, y: event.clientY });
                   }}
-                  className={`workspace-tab${active ? " is-active" : ""}${
-                    dragging ? " is-dragging" : ""
-                  }${dragOver ? " is-drag-over" : ""}`}
+                  className={`workspace-tab${active ? " is-active" : ""}${dragging ? " is-dragging" : ""}${dragOver ? " is-drag-over" : ""}${freshTabIds.includes(tab.id) ? " is-new" : ""}${closingTabIds.includes(tab.id) ? " is-closing" : ""}${collapsingGroupIds.includes(group.id) ? " is-group-leaving" : ""}`}
                   style={{
                     display: "flex",
                     alignItems: "center",
@@ -1537,7 +1628,10 @@ export default function WorkspaceTabs({
           }}
         />
       )}
-      <div style={{ position: "relative", flex: "1 1 auto", minHeight: 0, overflow: "hidden" }}>
+      <div
+        className={`hx-pane ${paneDir}`}
+        style={{ position: "relative", flex: "1 1 auto", minHeight: 0, overflow: "hidden" }}
+      >
         {/* 非浏览器标签共用一份 LibraryView：切标签只换 activeKind，状态不丢。 */}
         <div
           style={{
