@@ -18,7 +18,7 @@ import { LibraryActionsContext } from "../libraryActions";
 import { usePersistentFlag, usePersistentSize } from "../layout";
 import { formatBytes } from "../format";
 import { captureRects, playFlip, sameIdSet, type RectMap } from "../flip";
-import { ack, motionIsOff, startViewTransition } from "../motion";
+import { motionIsOff, startViewTransition } from "../motion";
 import RollingNumber from "./RollingNumber";
 import { rangeSelection } from "../selection";
 import { tagMatchesKeyword } from "../tags";
@@ -447,11 +447,27 @@ export default function LibraryView({
    */
   const openReader = useCallback(
     (card: ArchiveCardData) => {
-      if (onOpenGallery) {
-        onOpenGallery(card);
+      // M6.1：封面从卡片位置「撑满」到阅读器舞台（共享元素转场）。
+      const source = document.querySelector<HTMLElement>(
+        `[data-card-id="${card.id}"] .archive-cover img`,
+      );
+      const clear = () => {
+        if (source) source.style.viewTransitionName = "";
+      };
+      if (source && !motionIsOff()) source.style.viewTransitionName = "hx-reader-stage";
+      const open = () => {
+        clear();
+        if (onOpenGallery) {
+          onOpenGallery(card);
+          return;
+        }
+        setReaderCard(card);
+      };
+      if (!source) {
+        open();
         return;
       }
-      setReaderCard(card);
+      void startViewTransition(open).then(clear, clear);
     },
     [onOpenGallery],
   );

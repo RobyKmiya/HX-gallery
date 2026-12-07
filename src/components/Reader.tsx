@@ -2,6 +2,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -475,6 +476,13 @@ export default function Reader({
   const [showPageHud] = usePersistentFlag("huaxia.reader.showPageHud", true);
   // A16 翻页过渡（可选替换，默认关）：翻页时新页按方向轻滑入。
   const peekTimerRef = useRef(0);
+  /** M6.11：加书签时从顶部掉落一个书签图形（600ms 后自动消失）。 */
+  const [bookmarkDropKey, setBookmarkDropKey] = useState(0);
+  /** M6.12：连读切本时整本横向推进。 */
+  const [bookSwitching, setBookSwitching] = useState(false);
+  /** M6.16：阅读设置面板调值时舞台做一次极轻的呼吸。 */
+  const [tuning, setTuning] = useState(false);
+  const tuningTimerRef = useRef(0);
   const [progressPeek, setProgressPeek] = useState<{ page: number; left: number } | null>(null);
   const [pageTransition] = usePersistentFlag("huaxia.reader.pageTransition", false);
 
@@ -504,6 +512,36 @@ export default function Reader({
   /** M6.2 / M6.3：翻页方向（只给新页做进场，旧页立即卸载）。 */
   const prevPageRef = useRef(0);
   const [pageAnim, setPageAnim] = useState<"" | "is-next" | "is-prev">("");
+  useEffect(() => {
+    setBookSwitching(true);
+    const timer = window.setTimeout(() => setBookSwitching(false), 340);
+    return () => window.clearTimeout(timer);
+  }, [card.id]);
+  useEffect(() => {
+    if (!prefsOpen) return;
+    const onInput = () => {
+      window.clearTimeout(tuningTimerRef.current);
+      tuningTimerRef.current = window.setTimeout(() => {
+        setTuning(true);
+        window.setTimeout(() => setTuning(false), 260);
+      }, 120);
+    };
+    document.addEventListener("input", onInput, true);
+    document.addEventListener("change", onInput, true);
+    return () => {
+      document.removeEventListener("input", onInput, true);
+      document.removeEventListener("change", onInput, true);
+    };
+  }, [prefsOpen]);
+  /** M6.1 / M6.17：阅读器舞台持有共享元素名，进出阅读时与卡片封面互相变形。 */
+  useLayoutEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    stage.style.viewTransitionName = "hx-reader-stage";
+    return () => {
+      stage.style.viewTransitionName = "";
+    };
+  }, []);
   useEffect(() => {
     const prev = prevPageRef.current;
     prevPageRef.current = page;
@@ -1379,6 +1417,7 @@ const archiveEpochRef = useRef(0);
   );
 
   const toggleBookmark = useCallback(async () => {
+    setBookmarkDropKey((key) => key + 1);
     if (!info || bookmarkBusy) return;
     setBookmarkBusy(true);
     try {
@@ -2754,6 +2793,9 @@ const archiveEpochRef = useRef(0);
         }}
       >
                 <span style={{ width: `${progress}%` }} />
+        {bookmarkDropKey > 0 && (
+          <span key={bookmarkDropKey} className="reader-bookmark-drop" aria-hidden="true" />
+        )}
         {progressPeek && (
           <em className="reader-progress-peek" style={{ left: `${progressPeek.left}%` }}>
             第 {progressPeek.page} 页
@@ -2869,7 +2911,7 @@ const archiveEpochRef = useRef(0);
 
         <div
           ref={stageRef}
-          className={`reader-stage is-${zoomMode}${spread ? " is-spread" : ""}${dragging ? " is-dragging" : ""}${pageTransition ? " page-anim" : ""} hx-page-${effectivePageMode}${pageAnim ? ` ${pageAnim}` : ""}`}
+          className={`reader-stage is-${zoomMode}${spread ? " is-spread" : ""}${dragging ? " is-dragging" : ""}${pageTransition ? " page-anim" : ""} hx-page-${effectivePageMode}${pageAnim ? ` ${pageAnim}` : ""}${bookSwitching ? " hx-book-switch" : ""}${tuning ? " is-tuning" : ""}`}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
@@ -2986,6 +3028,7 @@ const archiveEpochRef = useRef(0);
           {/* 挂载池：隐藏渲染邻页（尤其动图页），让 Chromium 提前缓存
               解码结果——翻页时浏览器内是热数据，0ms 出图。
               她/它们不可见、不拦截事件，失败由池渲染的错误兜底静默处理。 */}
+          {!pageData && !error && <div className="reader-next-peek" aria-hidden="true" />}
           {info && info.pageCount > 0 &&
             Object.entries(pool)
               .filter(([idx]) => {
@@ -3241,6 +3284,9 @@ const archiveEpochRef = useRef(0);
               </div>
               <div className="reader-immersive-bar" aria-hidden="true">
                         <span style={{ width: `${progress}%` }} />
+        {bookmarkDropKey > 0 && (
+          <span key={bookmarkDropKey} className="reader-bookmark-drop" aria-hidden="true" />
+        )}
         {progressPeek && (
           <em className="reader-progress-peek" style={{ left: `${progressPeek.left}%` }}>
             第 {progressPeek.page} 页

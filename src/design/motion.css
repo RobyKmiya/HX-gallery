@@ -2103,3 +2103,91 @@ html[data-motion="off"] .hx-rolling {
     animation: none;
   }
 }
+
+/* ---------- M6 剩余：书签落定 / 连读切本 / 设置呼吸 / 下一页纸张 ---------- */
+@keyframes hx-bookmark-drop {
+  from {
+    transform: translateY(-24px);
+    opacity: 1;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 0;
+  }
+}
+
+.reader-bookmark-drop {
+  position: absolute;
+  top: 6px;
+  right: 18px;
+  width: 12px;
+  height: 16px;
+  border-radius: 2px 2px 6px 6px;
+  background: var(--accent, #e8a35c);
+  pointer-events: none;
+  animation: hx-bookmark-drop 600ms var(--ease-out) both;
+}
+
+@keyframes hx-book-switch {
+  from {
+    transform: translateX(6%);
+    opacity: 0.4;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+.reader-stage.hx-book-switch {
+  animation: hx-book-switch 320ms var(--ease-out) both;
+}
+
+@keyframes hx-tuning {
+  0% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.006);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.reader-stage.is-tuning {
+  animation: hx-tuning 240ms var(--ease-out) both;
+}
+
+@keyframes hx-peek {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 0.8;
+  }
+}
+
+.reader-next-peek {
+  position: absolute;
+  left: 8%;
+  right: 8%;
+  bottom: 0;
+  height: 12px;
+  border-radius: 6px 6px 0 0;
+  background: linear-gradient(180deg, transparent, var(--surface-2, rgba(255, 255, 255, 0.08)));
+  pointer-events: none;
+  animation: hx-peek 1.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reader-bookmark-drop,
+  .reader-stage.hx-book-switch,
+  .reader-stage.is-tuning {
+    animation-name: hx-fade-out;
+  }
+  .reader-next-peek {
+    animation: none;
+  }
+}
