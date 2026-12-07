@@ -375,3 +375,53 @@ pub fn capture_frame(
     std::fs::rename(&tmp, &out).map_err(|error| format!("写封面失败：{error}"))?;
     Ok(out)
 }
+
+/// M8.3：按时间点抽一帧做进度条预览。
+///
+/// 与 `capture_frame` 的区别：输出文件名带 0.1 秒精度的槽位，不同时间点各存一张，
+/// 已抽过的时间点直接命中缓存（同一进度条来回滑不会反复调 ffmpeg）。
+pub fn capture_preview_frame(
+    app: &AppHandle,
+    video_id: i64,
+    source: &Path,
+    seconds: f64,
+) -> Result<PathBuf, String> {
+    let ffmpeg = find_tool("ffmpeg").ok_or_else(|| "没找到 ffmpeg（设置 → 工具路径里指定）".to_string())?;
+    let dir = cache_dir(app).ok_or_else(|| "封面缓存目录不可用".to_string())?;
+    let mtime = std::fs::metadata(source)
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|delta| delta.as_secs() as i64)
+        .unwrap_or(0);
+    let slot = (seconds.max(0.0) * 10.0).round() as i64;
+    let out = dir.join(format!("{video_id}-{mtime}-f{slot}.jpg"));
+    if out.is_file() {
+        return Ok(out);
+    }
+    let tmp = dir.join(format!("{video_id}-{mtime}-f{slot}.tmp.jpg"));
+    let _ = std::fs::remove_file(&tmp);
+    let mut command = quiet_command(&ffmpeg);
+    command
+        .arg("-y")
+        .arg("-ss")
+        .arg(format!("{:.3}", seconds.max(0.0)))
+        .arg("-i")
+        .arg(source)
+        .arg("-frames:v")
+        .arg("1")
+        .arg("-vf")
+        .arg("scale=320:-2")
+        .arg("-q:v")
+        .arg("4")
+        .arg(&tmp);
+    let status = command
+        .status()
+        .map_err(|error| format!("调用 ffmpeg 失败：{error}"))?;
+    if !status.success() || !tmp.is_file() {
+        let _ = std::fs::remove_file(&tmp);
+        return Err("ffmpeg 抽帧失败（视频可能损坏或盘未就绪）".to_string());
+    }
+    std::fs::rename(&tmp, &out).map_err(|error| format!("写预览帧失败：{error}"))?;
+    Ok(out)
+}

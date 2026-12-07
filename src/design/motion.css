@@ -2579,3 +2579,35 @@ html[data-motion="off"] .toolbar-cluster {
     animation: none;
   }
 }
+
+/* ---------- 8.3 进度条的预览帧 ---------- */
+.vp-progress-hover {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.vp-progress-preview {
+  width: 160px;
+  border-radius: 6px;
+  box-shadow: var(--sh-pop);
+  animation: hx-preview-in 160ms var(--ease-out) both;
+}
+
+@keyframes hx-preview-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vp-progress-preview {
+    animation: none;
+  }
+}

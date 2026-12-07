@@ -2596,6 +2596,23 @@ fn library_hidden_stats(state: tauri::State<AppState>) -> Result<serde_json::Val
     let library = inner.library.as_ref().ok_or("还没有打开库")?;
     db::hidden_stats(&library.conn)
 }
+
+/// M8.3：进度条预览帧 —— 按时间点抽一帧，返回缓存文件路径。
+#[tauri::command]
+fn video_preview_frame(
+    app: tauri::AppHandle,
+    video_id: i64,
+    path: String,
+    seconds: f64,
+) -> Result<String, String> {
+    let out = crate::vcover::capture_preview_frame(
+        &app,
+        video_id,
+        std::path::Path::new(&path),
+        seconds,
+    )?;
+    Ok(out.to_string_lossy().to_string())
+}
 /// M5③：把一个工作台标签拆到独立窗口。
 /// 标签数据由主窗写进 localStorage（token 索引），新窗加载 index.html 时
 /// 从 ?detach=<token> 读回——避免中文标题/URL 经 query 编码失真。
@@ -3516,6 +3533,7 @@ pub fn run() {
             splash_finish,
     startup_timeline,
     library_hidden_stats,
+    video_preview_frame,
             detach_tab,
             drag_ghost_show,
             drag_hover,

@@ -19,7 +19,7 @@
  * 不用原生 controls：原生那套在深色主题里是白底，和画匣风格不搭，
  * 而且没法加「下一集」「截图」这些按钮。
  */
-import { api } from "../api";
+import { api, assetUrl } from "../api";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3];
@@ -60,6 +60,9 @@ export default function VideoPlayerControls({
   const [volume, setVolume] = useState(1);
   /** M8.4：音量变化时屏幕中央浮出胶囊指示，1.2s 后淡出。 */
   const [osd, setOsd] = useState<number | null>(null);
+  /** M8.3：进度条 hover 的预览帧。 */
+  const [previewSrc, setPreviewSrc] = useState<string | null>(null);
+  const previewTimerRef = useRef(0);
   const osdTimerRef = useRef(0);
   useEffect(() => {
     setOsd(Math.round(volume * 100));
@@ -262,8 +265,31 @@ export default function VideoPlayerControls({
           const rect = bar.getBoundingClientRect();
           const ratio = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
           setHoverAt(ratio * duration);
+          // M8.3：节流 120ms 取一次预览帧（后端按 0.1 秒槽位缓存，不重复抽）。
+          window.clearTimeout(previewTimerRef.current);
+          previewTimerRef.current = window.setTimeout(() => {
+            const video = videoRef.current;
+            if (!video || typeof videoId !== "number") return;
+            let source = "";
+            try {
+              source = decodeURIComponent(
+                new URL(video.currentSrc).pathname.replace(/^\//, ""),
+              );
+            } catch {
+              return;
+            }
+            if (!source) return;
+            void api
+              .videoPreviewFrame(videoId, source, ratio * duration)
+              .then((file) => setPreviewSrc(assetUrl(file)))
+              .catch(() => setPreviewSrc(null));
+          }, 120);
         }}
-        onPointerLeave={() => setHoverAt(null)}
+        onPointerLeave={() => {
+          window.clearTimeout(previewTimerRef.current);
+          setHoverAt(null);
+          setPreviewSrc(null);
+        }}
       >
         <span className="vp-progress-fill" style={{ width: `${progress}%` }} />
         {hoverAt !== null ? (
@@ -271,6 +297,9 @@ export default function VideoPlayerControls({
             className="vp-progress-hover"
             style={{ left: `${duration > 0 ? (hoverAt / duration) * 100 : 0}%` }}
           >
+            {previewSrc ? (
+              <img className="vp-progress-preview" src={previewSrc} alt="" />
+            ) : null}
             {fmt(hoverAt)}
           </span>
         ) : null}

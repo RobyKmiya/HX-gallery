@@ -260,6 +260,9 @@ export const api = {
     invoke<AnimMeta>("read_anim_meta", { archiveId, index }),
 
   /** M9.6：版本号隐藏统计（一次 SQL 聚合）。 */
+  /** M8.3：按时间点抽一帧做进度条预览，返回缓存文件路径。 */
+  videoPreviewFrame: (videoId: number, path: string, seconds: number) =>
+    invoke<string>("video_preview_frame", { videoId, path, seconds }),
   libraryHiddenStats: () => invoke<Record<string, unknown>>("library_hidden_stats"),
   readReaderThumbnail: (archiveId: number, index: number, maxEdge?: number) =>
     invoke<ReaderThumb>("read_reader_thumbnail", {
