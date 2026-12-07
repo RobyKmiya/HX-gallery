@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
+import { startViewTransition } from "../motion";
 import type { Collection, NavIntent, WallpaperLockConfig } from "../types";
 import { wallpaperPreviewUrl } from "../wallpapers";
 import TabBookmarkBar from "./TabBookmarkBar";
@@ -106,7 +107,9 @@ function NewTabSettings({ onClose }: { onClose: () => void }) {
       await api.browserSettingsSet(form);
       const color = form.themeAccent;
       if (typeof color === "string" && /^#[\da-fA-F]{3,8}$/.test(color)) {
-        document.documentElement.style.setProperty("--accent", color);
+        void startViewTransition(() => {
+      document.documentElement.style.setProperty("--accent", color);
+    });
       }
       onClose();
     } finally {

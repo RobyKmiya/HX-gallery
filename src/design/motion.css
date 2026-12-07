@@ -2079,3 +2079,27 @@ html[data-motion="off"] .update-dot.is-update {
 html[data-motion="off"] .hx-rolling {
   transition: none;
 }
+
+/* ---------- 9.5 主题色切换的「潮汐」：新主题从中心扩散 ---------- */
+::view-transition-new(root) {
+  animation: hx-theme-tide 320ms var(--ease-out) both;
+}
+
+::view-transition-old(root) {
+  animation: none;
+}
+
+@keyframes hx-theme-tide {
+  from {
+    clip-path: circle(0 at 50% 50%);
+  }
+  to {
+    clip-path: circle(150% at 50% 50%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-new(root) {
+    animation: none;
+  }
+}
