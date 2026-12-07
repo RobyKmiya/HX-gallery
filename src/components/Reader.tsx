@@ -268,6 +268,7 @@ function ReaderThumbView({
       ref={buttonRef}
       type="button"
       className={`reader-thumb${active ? " is-active" : ""}`}
+      style={{ ["--i" as string]: Math.min(index, 20) } as React.CSSProperties}
       onClick={() => onSelect(index)}
       title={`第 ${index + 1} 页`}
       aria-current={active ? "page" : undefined}
@@ -473,7 +474,44 @@ export default function Reader({
   // 阅读 HUD（沉浸态的页码 + 2px 进度线）：追求极简沉浸的人可以关掉（设置 → 阅读）。
   const [showPageHud] = usePersistentFlag("huaxia.reader.showPageHud", true);
   // A16 翻页过渡（可选替换，默认关）：翻页时新页按方向轻滑入。
+  const peekTimerRef = useRef(0);
+  const [progressPeek, setProgressPeek] = useState<{ page: number; left: number } | null>(null);
   const [pageTransition] = usePersistentFlag("huaxia.reader.pageTransition", false);
+
+  /**
+   * M6.2：翻页动效三档 —— none（直接）/ slide（滑动）/ book（翻书）。
+   * 旧开关 huaxia.reader.pageTransition=true 时默认按 slide 处理。
+   */
+  const [pageMode, setPageMode] = useState<"none" | "slide" | "book">(() => {
+    try {
+      const raw = window.localStorage.getItem("huaxia.reader.pageMode");
+      if (raw === "none" || raw === "slide" || raw === "book") return raw;
+    } catch {
+      /* 读不到就走旧开关 */
+    }
+    return "none";
+  });
+  useEffect(() => {
+    const onMode = (event: Event) => {
+      const next = (event as CustomEvent<string>).detail;
+      if (next === "none" || next === "slide" || next === "book") setPageMode(next);
+    };
+    window.addEventListener("huaxia:reader-page-mode", onMode);
+    return () => window.removeEventListener("huaxia:reader-page-mode", onMode);
+  }, []);
+  const effectivePageMode = pageMode === "none" && pageTransition ? "slide" : pageMode;
+
+  /** M6.2 / M6.3：翻页方向（只给新页做进场，旧页立即卸载）。 */
+  const prevPageRef = useRef(0);
+  const [pageAnim, setPageAnim] = useState<"" | "is-next" | "is-prev">("");
+  useEffect(() => {
+    const prev = prevPageRef.current;
+    prevPageRef.current = page;
+    if (prev === page) return;
+    setPageAnim(page > prev ? "is-next" : "is-prev");
+    const timer = window.setTimeout(() => setPageAnim(""), 280);
+    return () => window.clearTimeout(timer);
+  }, [page]);
   const pageOpsOpen = panel === "pageops";
 
   // 画廊双击卡片进入时由 LibraryView 指定本次模式；不影响下次的默认记忆。
@@ -695,6 +733,7 @@ const archiveEpochRef = useRef(0);
   const playbackRef = useRef(playback);
   playbackRef.current = playback;
   const metaInflightRef = useRef<Set<number>>(new Set());
+  const panSamplesRef = useRef<Array<{ t: number; x: number; y: number }>>([]);
   const panRef = useRef<{
     pointerId: number;
     startX: number;
@@ -1597,8 +1636,18 @@ const archiveEpochRef = useRef(0);
     const onWheel = (event: WheelEvent) => {
       if (!event.ctrlKey) return;
       event.preventDefault();
-      const map = gesturesRef.current;
+            const map = gesturesRef.current;
+      // M6.4：以鼠标位置为锚点 —— 缩放后把光标下的那一点留在原地。
+      const rect = stage.getBoundingClientRect();
+      const px = rect.width > 0 ? (event.clientX - rect.left) / rect.width : 0.5;
+      const py = rect.height > 0 ? (event.clientY - rect.top) / rect.height : 0.5;
+      const offsetX = event.clientX - rect.left;
+      const offsetY = event.clientY - rect.top;
       runAction(event.deltaY < 0 ? map.ctrlWheelUp : map.ctrlWheelDown);
+      requestAnimationFrame(() => {
+        stage.scrollLeft = px * stage.scrollWidth - offsetX;
+        stage.scrollTop = py * stage.scrollHeight - offsetY;
+      });
     };
     stage.addEventListener("wheel", onWheel, { passive: false });
     return () => stage.removeEventListener("wheel", onWheel);
@@ -2019,7 +2068,12 @@ const archiveEpochRef = useRef(0);
       dragMovedRef.current = true;
     }
     stage.scrollLeft = pan.left - (event.clientX - pan.startX);
+        stage.scrollLeft = pan.left - (event.clientX - pan.startX);
     stage.scrollTop = pan.top - (event.clientY - pan.startY);
+    // M6.5：记最近 3 帧的指针位置，松手时算速度。
+    const samples = panSamplesRef.current;
+    samples.push({ t: performance.now(), x: event.clientX, y: event.clientY });
+    if (samples.length > 3) samples.shift();
   };
 
   /** 单击分区：按边界比例判断落在左/中/右，延后 220ms 给双击让路。 */
@@ -2099,9 +2153,31 @@ const archiveEpochRef = useRef(0);
 
   const handlePointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
     const stage = stageRef.current;
-    if (stage && panRef.current?.pointerId === event.pointerId) {
+    const pan = panRef.current;
+    if (stage && pan?.pointerId === event.pointerId) {
       stage.releasePointerCapture(event.pointerId);
+      // M6.5：松手后按最近几帧的速度滑行并衰减（rAF，不用 CSS 过渡）。
+      const samples = panSamplesRef.current;
+      if (samples.length >= 2) {
+        const first = samples[0];
+        const last = samples[samples.length - 1];
+        const dt = Math.max(1, last.t - first.t);
+        let vx = -(last.x - first.x) / dt;
+        let vy = -(last.y - first.y) / dt;
+        let prevT = performance.now();
+        const step = (now: number) => {
+          const frameDt = Math.min(34, now - prevT);
+          prevT = now;
+          stage.scrollLeft += vx * frameDt;
+          stage.scrollTop += vy * frameDt;
+          vx *= 0.94;
+          vy *= 0.94;
+          if (Math.abs(vx) + Math.abs(vy) > 0.02) requestAnimationFrame(step);
+        };
+        if (Math.abs(vx) + Math.abs(vy) > 0.05) requestAnimationFrame(step);
+      }
     }
+    panSamplesRef.current = [];
     panRef.current = null;
     setDragging(false);
   };
@@ -2652,8 +2728,23 @@ const archiveEpochRef = useRef(0);
           event.currentTarget.setPointerCapture(event.pointerId);
           seekTo(event);
         }}
-        onPointerMove={(event) => {
+                onPointerMove={(event) => {
           if (seekRef.current) seekTo(event);
+          // M6.10：hover 120ms 后浮出「第 N 页」预览（JS 延迟，避免快速划过时残留）。
+          const rect = event.currentTarget.getBoundingClientRect();
+          const fraction =
+            rect.width > 0
+              ? Math.min(Math.max((event.clientX - rect.left) / rect.width, 0), 0.999)
+              : 0;
+          const pageNo = Math.floor(fraction * Math.max(pageCount, 1)) + 1;
+          window.clearTimeout(peekTimerRef.current);
+          peekTimerRef.current = window.setTimeout(() => {
+            setProgressPeek({ page: pageNo, left: fraction * 100 });
+          }, 120);
+        }}
+        onPointerLeave={() => {
+          window.clearTimeout(peekTimerRef.current);
+          setProgressPeek(null);
         }}
         onPointerUp={(event) => {
           seekRef.current = false;
@@ -2662,7 +2753,12 @@ const archiveEpochRef = useRef(0);
           }
         }}
       >
-        <span style={{ width: `${progress}%` }} />
+                <span style={{ width: `${progress}%` }} />
+        {progressPeek && (
+          <em className="reader-progress-peek" style={{ left: `${progressPeek.left}%` }}>
+            第 {progressPeek.page} 页
+          </em>
+        )}
       </div>
 
       <div className="reader-body">
@@ -2773,7 +2869,7 @@ const archiveEpochRef = useRef(0);
 
         <div
           ref={stageRef}
-          className={`reader-stage is-${zoomMode}${spread ? " is-spread" : ""}${dragging ? " is-dragging" : ""}${pageTransition ? " page-anim" : ""}`}
+          className={`reader-stage is-${zoomMode}${spread ? " is-spread" : ""}${dragging ? " is-dragging" : ""}${pageTransition ? " page-anim" : ""} hx-page-${effectivePageMode}${pageAnim ? ` ${pageAnim}` : ""}`}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
@@ -3144,8 +3240,13 @@ const archiveEpochRef = useRef(0);
                 {pageLabel}
               </div>
               <div className="reader-immersive-bar" aria-hidden="true">
-                <span style={{ width: `${progress}%` }} />
-              </div>
+                        <span style={{ width: `${progress}%` }} />
+        {progressPeek && (
+          <em className="reader-progress-peek" style={{ left: `${progressPeek.left}%` }}>
+            第 {progressPeek.page} 页
+          </em>
+        )}
+      </div>
             </>
           )}
           {/* 无边框时的拖动热区：顶部 26px 拿来挪窗口（双击=最大化/还原）。 */}

@@ -1488,3 +1488,240 @@ html[data-motion="reduced"] .detail-cover img {
 html[data-motion="reduced"] .detail-cover {
   animation: none;
 }
+
+/* ========================================================================
+ * M6 阅读器（动效必须让位给图像）
+ * ====================================================================== */
+
+/* ---------- 6.2 翻页三档：none / slide / book（只给新页做进场） ---------- */
+@keyframes hx-page-slide-next {
+  from {
+    transform: translateX(6%);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+@keyframes hx-page-slide-prev {
+  from {
+    transform: translateX(-6%);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+.reader-stage.hx-page-slide.is-next > img,
+.reader-stage.hx-page-slide.is-next .reader-spread > img {
+  animation: hx-page-slide-next 160ms var(--ease-out) both;
+}
+
+.reader-stage.hx-page-slide.is-prev > img,
+.reader-stage.hx-page-slide.is-prev .reader-spread > img {
+  animation: hx-page-slide-prev 160ms var(--ease-out) both;
+}
+
+@keyframes hx-page-book-next {
+  from {
+    transform: rotateY(-12deg);
+    opacity: 0;
+  }
+  to {
+    transform: rotateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes hx-page-book-prev {
+  from {
+    transform: rotateY(12deg);
+    opacity: 0;
+  }
+  to {
+    transform: rotateY(0);
+    opacity: 1;
+  }
+}
+
+.reader-stage.hx-page-book {
+  perspective: 1600px;
+}
+
+.reader-stage.hx-page-book.is-next > img,
+.reader-stage.hx-page-book.is-next .reader-spread > img {
+  transform-origin: left center;
+  backface-visibility: hidden;
+  animation: hx-page-book-next 240ms var(--ease-out) both;
+}
+
+.reader-stage.hx-page-book.is-prev > img,
+.reader-stage.hx-page-book.is-prev .reader-spread > img {
+  transform-origin: right center;
+  backface-visibility: hidden;
+  animation: hx-page-book-prev 240ms var(--ease-out) both;
+}
+
+/* ---------- 6.3 「直接」档的方向暗示：60ms 的轻推 ---------- */
+@keyframes hx-page-nudge-next {
+  from {
+    transform: translateX(3%);
+    opacity: 0.6;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+@keyframes hx-page-nudge-prev {
+  from {
+    transform: translateX(-3%);
+    opacity: 0.6;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+.reader-stage.hx-page-none.is-next > img,
+.reader-stage.hx-page-none.is-next .reader-spread > img {
+  animation: hx-page-nudge-next 60ms var(--ease-out) both;
+}
+
+.reader-stage.hx-page-none.is-prev > img,
+.reader-stage.hx-page-none.is-prev .reader-spread > img {
+  animation: hx-page-nudge-prev 60ms var(--ease-out) both;
+}
+
+/* ---------- 6.6 单页 / 双页切换的「对折」 ---------- */
+@keyframes hx-spread-open {
+  from {
+    clip-path: inset(0 50% 0 0);
+  }
+  to {
+    clip-path: inset(0);
+  }
+}
+
+.reader-stage.is-spread .reader-spread {
+  animation: hx-spread-open 260ms var(--ease-out) both;
+}
+
+/* ---------- 6.9 缩略图栏滑出 + 缩略图依次淡入 ---------- */
+@keyframes hx-thumbs-in {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+.reader-thumbs {
+  animation: hx-thumbs-in var(--dur-base) var(--ease-out) both;
+}
+
+.reader-thumb {
+  animation: hx-fade-in 160ms var(--ease-out) both;
+  animation-delay: calc(var(--i, 0) * 12ms);
+}
+
+/* ---------- 6.10 进度线的预览浮出 ---------- */
+.reader-progress.is-seekable {
+  transition: transform var(--dur-fast) var(--ease-out);
+  transform-origin: top center;
+}
+
+.reader-progress.is-seekable:hover {
+  transform: scaleY(2);
+}
+
+.reader-progress-peek {
+  position: absolute;
+  top: 10px;
+  transform: translateX(-50%);
+  padding: 2px 8px;
+  border-radius: var(--rd-pill, 999px);
+  background: var(--surface-2, rgba(30, 30, 38, 0.92));
+  color: var(--text, #e8e8ee);
+  font-size: var(--fs-xs, 11px);
+  font-style: normal;
+  white-space: nowrap;
+  pointer-events: none;
+  animation: hx-fade-in 120ms var(--ease-out) both;
+}
+
+/* ---------- 6.14 图片渐进加载（仅「直接」档启用，避免和翻页动效抢同一个动画） ---------- */
+@keyframes hx-img-sharpen {
+  from {
+    filter: blur(8px);
+    opacity: 0.4;
+  }
+  to {
+    filter: blur(0);
+    opacity: 1;
+  }
+}
+
+.reader-stage.hx-page-none > img,
+.reader-stage.hx-page-none .reader-spread > img {
+  animation: hx-img-sharpen 200ms var(--ease-out) both;
+}
+
+/* ---------- 6.15 全屏切换的「膨胀」 ---------- */
+@keyframes hx-reframe {
+  from {
+    transform: scale(0.98);
+  }
+  to {
+    transform: scale(1);
+  }
+}
+
+.reader-stage.is-reframing {
+  animation: hx-reframe 180ms var(--ease-out) both;
+}
+
+/* ---------- 6.18 阅读中的「无操作静止」：负向条目 ----------
+   阅读页除翻页、工具栏显隐、加载外，不允许任何呼吸 / 浮动 / 粒子。
+   这里没有任何常驻动画，特此注明，防止后续有人加。 */
+
+@media (prefers-reduced-motion: reduce) {
+  .reader-stage.hx-page-slide.is-next > img,
+  .reader-stage.hx-page-slide.is-prev > img,
+  .reader-stage.hx-page-book.is-next > img,
+  .reader-stage.hx-page-book.is-prev > img,
+  .reader-stage.hx-page-none.is-next > img,
+  .reader-stage.hx-page-none.is-prev > img,
+  .reader-stage.is-spread .reader-spread,
+  .reader-thumbs,
+  .reader-thumb,
+  .reader-stage.is-reframing,
+  .reader-stage.hx-page-none > img,
+  .reader-stage.hx-page-none .reader-spread > img {
+    animation-name: hx-fade-in;
+    animation-delay: 0ms;
+  }
+}
+
+html[data-motion="reduced"] .reader-stage.hx-page-slide.is-next > img,
+html[data-motion="reduced"] .reader-stage.hx-page-slide.is-prev > img,
+html[data-motion="reduced"] .reader-stage.hx-page-book.is-next > img,
+html[data-motion="reduced"] .reader-stage.hx-page-book.is-prev > img,
+html[data-motion="reduced"] .reader-stage.hx-page-none.is-next > img,
+html[data-motion="reduced"] .reader-stage.hx-page-none.is-prev > img,
+html[data-motion="reduced"] .reader-stage.is-spread .reader-spread,
+html[data-motion="reduced"] .reader-thumbs,
+html[data-motion="reduced"] .reader-thumb,
+html[data-motion="reduced"] .reader-stage.is-reframing,
+html[data-motion="reduced"] .reader-stage.hx-page-none > img,
+html[data-motion="reduced"] .reader-stage.hx-page-none .reader-spread > img {
+  animation-name: hx-fade-in;
+  animation-delay: 0ms;
+}
