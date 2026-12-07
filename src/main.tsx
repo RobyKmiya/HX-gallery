@@ -17,6 +17,12 @@ installGlobalLogging();
 // M0.4：动效档位必须在首帧之前落到 <html data-motion>，否则首屏动画已经播完。
 applyMotionLevel();
 installMotionOrigin();
+// M9.9：窗口被呼回（老板键 / 拆窗合并）时内容从中心淡入，不硬切。
+window.addEventListener("focus", () => {
+  if (document.documentElement.dataset.motion === "off") return;
+  document.body.classList.add("is-boss-showing");
+  window.setTimeout(() => document.body.classList.remove("is-boss-showing"), 220);
+});
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
