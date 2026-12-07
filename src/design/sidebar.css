@@ -252,3 +252,50 @@
   outline: none;
   box-shadow: var(--focus-ring);
 }
+
+/* ---------- M2.7 侧栏选中：滑动指示条（transform，不用 top 过渡） ---------- */
+.nav-active-indicator {
+  top: 0;
+  transition: transform var(--dur-quick) var(--ease-out), opacity 120ms var(--ease-std);
+  will-change: transform;
+}
+
+.nav-active-indicator.is-hidden {
+  opacity: 0;
+}
+
+/* ---------- M2.6 侧栏折叠：先散字，再收边 ---------- */
+.app-shell {
+  transition: grid-template-columns var(--dur-base) var(--ease-out);
+}
+
+.sidebar .nav-label,
+.sidebar .nav-count,
+.sidebar .nav-caret {
+  transition: opacity 100ms var(--ease-std), transform 100ms var(--ease-std);
+}
+
+.sidebar.is-collapsing .nav-label,
+.sidebar.is-collapsing .nav-count,
+.sidebar.is-collapsing .nav-caret {
+  opacity: 0;
+  transform: translateX(-6px);
+}
+
+/* 展开：先宽后字 —— 字延迟 120ms 出现 */
+.sidebar:not(.is-collapsed):not(.is-collapsing) .nav-label,
+.sidebar:not(.is-collapsed):not(.is-collapsing) .nav-count {
+  animation: hx-fade-in 160ms var(--ease-std) 120ms both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-shell {
+    transition: none;
+  }
+  .sidebar .nav-label,
+  .sidebar .nav-count,
+  .sidebar .nav-caret {
+    animation: none;
+    transition: none;
+  }
+}
