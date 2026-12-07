@@ -778,7 +778,11 @@ export default function TagCenter({
 
         <div className="tag-center-list">
           {loading ? (
-            <p className="tag-center-hint">正在读取标签…</p>
+            <div className="skeleton-lines" aria-label="正在读取标签">
+              <span className="skeleton-line" />
+              <span className="skeleton-line" />
+              <span className="skeleton-line" />
+            </div>
           ) : tab === "categories" ? (
             <CategoryManager
               categories={categories}

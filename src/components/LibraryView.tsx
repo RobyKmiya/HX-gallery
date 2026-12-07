@@ -5756,7 +5756,7 @@ export default function LibraryView({
       )}
 
       {dragActive && !importOpen && (
-        <div className="drop-overlay" aria-hidden="true">
+        <div className="drop-overlay is-catching" aria-hidden="true">
           <div className="drop-card">
             <span className="drop-icon">
               <ImportIcon width={30} height={30} />

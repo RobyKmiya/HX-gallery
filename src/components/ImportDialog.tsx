@@ -269,13 +269,16 @@ const ImportDialog = forwardRef<ImportDialogHandle, ImportDialogProps>(
       passwordText,
     ]);
 
+    const [closing, setClosing] = useState(false);
     const requestClose = useCallback(() => {
       // 导入过程中关掉面板会让用户误以为任务被取消了，直接不给关。
       if (importing) {
         onNotify("正在导入，完成前请不要关闭面板", "info");
         return;
       }
-      onClose();
+      // M7.9：缩回触发点（120ms）再卸载，比进场快。
+      setClosing(true);
+      window.setTimeout(onClose, 120);
     }, [importing, onClose, onNotify]);
 
     useEffect(() => {
@@ -294,7 +297,7 @@ const ImportDialog = forwardRef<ImportDialogHandle, ImportDialogProps>(
     }, [requestClose]);
 
     return (
-      <div className="modal-backdrop" onClick={requestClose}>
+      <div className={`modal-backdrop${closing ? " is-closing" : ""}`} onClick={requestClose}>
         <section
           className={`modal import-dialog${dragActive ? " is-drop-target" : ""}`}
           role="dialog"

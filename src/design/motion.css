@@ -2360,3 +2360,85 @@ html[data-motion="off"] .video-detail-stage video {
   transform: none;
   transition: none;
 }
+
+/* ---------- 3.14 拖拽入库的「接住」 ---------- */
+.drop-overlay.is-catching .drop-card {
+  animation: hx-drop-catch 240ms var(--ease-spring) both;
+}
+
+@keyframes hx-drop-catch {
+  from {
+    opacity: 0;
+    transform: translateY(-12px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* ---------- 7.9 对话框关闭的反向生长 ---------- */
+.modal-backdrop.is-closing {
+  animation: hx-backdrop-out 120ms var(--ease-out) both;
+}
+
+.modal-backdrop.is-closing .modal {
+  animation: hx-panel-out 120ms var(--ease-out) both;
+  transform-origin: var(--hx-origin-x, 50%) var(--hx-origin-y, 50%);
+}
+
+@keyframes hx-backdrop-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes hx-panel-out {
+  to {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+/* ---------- 7.12 空对话框的「自我说明」：三行骨架 ---------- */
+.skeleton-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 4px;
+}
+
+.skeleton-line {
+  height: 14px;
+  border-radius: 6px;
+  background: linear-gradient(
+    90deg,
+    var(--surface-2) 0%,
+    var(--surface-3) 50%,
+    var(--surface-2) 100%
+  );
+  background-size: 200% 100%;
+  animation: hx-skeleton 1.2s linear infinite;
+}
+
+.skeleton-line:nth-child(2) {
+  width: 72%;
+}
+
+.skeleton-line:nth-child(3) {
+  width: 48%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .drop-overlay.is-catching .drop-card,
+  .modal-backdrop.is-closing,
+  .modal-backdrop.is-closing .modal,
+  .skeleton-line {
+    animation: none;
+  }
+}
+
+html[data-motion="reduced"] .skeleton-line,
+html[data-motion="off"] .skeleton-line {
+  animation: none;
+}
