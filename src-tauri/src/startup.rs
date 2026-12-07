@@ -41,7 +41,7 @@ pub const PHASE_READY: u8 = 4;
 
 /// 卡在 `setup` 之前的容忍时长。WebView2 冷启动在机械盘上偶尔要十几秒，
 /// 75 秒已经远超正常范围，只有真卡死才会撞上。
-const STUCK_AFTER_SECS: u64 = 75;
+const STUCK_AFTER_SECS: u64 = 30;
 
 /// 判断「上一次启动是否还在进行中」的窗口：超过这个时长仍未 ready 就算卡死。
 const STARTING_GRACE_MS: u64 = 90_000;
@@ -164,6 +164,17 @@ pub fn spawn_watchdog() {
                     note(&detail);
                     note_prev_stuck(phase_name(phase()), started.elapsed().as_millis() as u64);
                     crate::applog::error("startup", &detail);
+                    // 1.5.19：以前这里静默 exit(79)，用户看到的是「双击图标毫无反应」。
+                    // 卡死几乎都是 WebView2 的渲染进程起不来（安全软件拦截沙箱），
+                    // 必须在屏幕上讲清楚，否则只能靠任务管理器猜。
+                    alert(
+                        "影画匣启动失败",
+                        "WebView2 内核没能在 30 秒内初始化，窗口无法显示。\n\n\
+                         最常见原因：安全软件（火绒、360 等）拦截了 WebView2 的渲染进程。\n\
+                         处理办法：把安装目录下的 archive-gallery.exe 加入该软件的信任区，\
+                         然后重开影画匣。\n\n\
+                         详细时间线见 app.log（阶段停在 building 即为此故障）。",
+                    );
                     std::process::exit(79);
                 }
             }

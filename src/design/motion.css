@@ -1566,37 +1566,23 @@ html[data-motion="reduced"] .detail-cover {
   animation: hx-page-book-prev 240ms var(--ease-out) both;
 }
 
-/* ---------- 6.3 「直接」档的方向暗示：60ms 的轻推 ---------- */
-@keyframes hx-page-nudge-next {
-  from {
-    transform: translateX(3%);
-    opacity: 0.6;
-  }
-  to {
-    transform: translateX(0);
-    opacity: 1;
-  }
-}
-
-@keyframes hx-page-nudge-prev {
-  from {
-    transform: translateX(-3%);
-    opacity: 0.6;
-  }
-  to {
-    transform: translateX(0);
-    opacity: 1;
-  }
-}
-
+/* ---------- 6.3 「直接」档：**零动画**（1.5.19 主人反馈「每次换页都花屏闪烁」） ----------
+ *
+ * 这里原本是 60ms 的 3% 轻推 + 从 0.6 不透明度起步，叠在下面 6.14 的 blur 渐进上。
+ * 两段动画作用在同一个 <img> 上（img 的 key 带页号，每翻一页都会重新挂载，
+ * 于是动画必然重播）：
+ *   1. 新元素挂载 → hx-img-sharpen 从 blur(8px)/opacity .4 起跑 200ms；
+ *   2. 同元素的 is-next / is-prev 又叠一次位移。
+ * 漫画页在 blur(8px) 下就是一团色块，配合 40% 透明露出背景 —— 观感正是
+ * 「花屏 + 闪」。阅读时动效必须让位给图像，所以「直接」档一条动画都不留。
+ */
+.reader-stage.hx-page-none > img,
 .reader-stage.hx-page-none.is-next > img,
-.reader-stage.hx-page-none.is-next .reader-spread > img {
-  animation: hx-page-nudge-next 60ms var(--ease-out) both;
-}
-
 .reader-stage.hx-page-none.is-prev > img,
+.reader-stage.hx-page-none .reader-spread > img,
+.reader-stage.hx-page-none.is-next .reader-spread > img,
 .reader-stage.hx-page-none.is-prev .reader-spread > img {
-  animation: hx-page-nudge-prev 60ms var(--ease-out) both;
+  animation: none;
 }
 
 /* ---------- 6.6 单页 / 双页切换的「对折」 ---------- */
@@ -1657,22 +1643,14 @@ html[data-motion="reduced"] .detail-cover {
   animation: hx-fade-in 120ms var(--ease-out) both;
 }
 
-/* ---------- 6.14 图片渐进加载（仅「直接」档启用，避免和翻页动效抢同一个动画） ---------- */
-@keyframes hx-img-sharpen {
-  from {
-    filter: blur(8px);
-    opacity: 0.4;
-  }
-  to {
-    filter: blur(0);
-    opacity: 1;
-  }
-}
-
-.reader-stage.hx-page-none > img,
-.reader-stage.hx-page-none .reader-spread > img {
-  animation: hx-img-sharpen 200ms var(--ease-out) both;
-}
+/* ---------- 6.14 图片渐进加载：已停用（1.5.19） ----------
+ *
+ * 原来「直接」档每张图都从 blur(8px) + opacity .4 渐变到清晰，200ms。
+ * 问题是它和「换页」绑在一起：img 以页号做 key，翻一页就重挂载一次，
+ * 于是每次翻页都重播一遍模糊淡入 —— 主人说的「花屏闪烁」就是它。
+ * 真要看渐进效果应改在「首次进入某本」时做，而不是每次翻页；
+ * 当前版本一律硬切，翻页只保留 slide / book 两档可选。
+ */
 
 /* ---------- 6.15 全屏切换的「膨胀」 ---------- */
 @keyframes hx-reframe {
@@ -1697,14 +1675,10 @@ html[data-motion="reduced"] .detail-cover {
   .reader-stage.hx-page-slide.is-prev > img,
   .reader-stage.hx-page-book.is-next > img,
   .reader-stage.hx-page-book.is-prev > img,
-  .reader-stage.hx-page-none.is-next > img,
-  .reader-stage.hx-page-none.is-prev > img,
   .reader-stage.is-spread .reader-spread,
   .reader-thumbs,
   .reader-thumb,
-  .reader-stage.is-reframing,
-  .reader-stage.hx-page-none > img,
-  .reader-stage.hx-page-none .reader-spread > img {
+  .reader-stage.is-reframing {
     animation-name: hx-fade-in;
     animation-delay: 0ms;
   }
@@ -1714,14 +1688,10 @@ html[data-motion="reduced"] .reader-stage.hx-page-slide.is-next > img,
 html[data-motion="reduced"] .reader-stage.hx-page-slide.is-prev > img,
 html[data-motion="reduced"] .reader-stage.hx-page-book.is-next > img,
 html[data-motion="reduced"] .reader-stage.hx-page-book.is-prev > img,
-html[data-motion="reduced"] .reader-stage.hx-page-none.is-next > img,
-html[data-motion="reduced"] .reader-stage.hx-page-none.is-prev > img,
 html[data-motion="reduced"] .reader-stage.is-spread .reader-spread,
 html[data-motion="reduced"] .reader-thumbs,
 html[data-motion="reduced"] .reader-thumb,
-html[data-motion="reduced"] .reader-stage.is-reframing,
-html[data-motion="reduced"] .reader-stage.hx-page-none > img,
-html[data-motion="reduced"] .reader-stage.hx-page-none .reader-spread > img {
+html[data-motion="reduced"] .reader-stage.is-reframing {
   animation-name: hx-fade-in;
   animation-delay: 0ms;
 }

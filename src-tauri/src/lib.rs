@@ -2957,6 +2957,104 @@ fn persist_window_geometry_debounced(app: tauri::AppHandle) {
     });
 }
 
+/// 把上次落盘的窗口几何（**物理像素**）应用到主窗，并保证窗口**整体**落在
+/// 某一块显示器的工作区里。
+///
+/// ## 为什么要重写（1.5.19）
+///
+/// 1.5.18 之前这里用 `current_monitor()` 取显示器，并用 `monitor.size()` 做
+/// clamp。两个坑叠在一起：
+///
+/// 1. `current_monitor()` 在窗口还没 show 时经常返回 `None`，代码就退回
+///    `(1280, 820, 0, 0)` 这份假数据 —— 于是「屏幕多大」完全算错。
+/// 2. clamp 用 `mon_x` 当下界算 y（`y.clamp(mon_x, max_cy)`），且只夹「起点」，
+///    没有校验窗口和屏幕**到底有没有交集**。
+///
+/// 后果：主人把窗口拖到第二块屏（或显示器换过、拔过外接屏）之后，`window.json`
+/// 里留着 `y=1326`，而当前屏只有 1440 高 —— 恢复时算出来的上限又是错的，
+/// 窗口整个落到屏幕下方，只露一条 114px 的边。用户看到的就是「双击图标没反应」
+/// 「应用打不开」。
+///
+/// 现在：拿**所有**显示器的工作区（含任务栏扣减）逐一算交集面积，选交集最大的
+/// 那块；交集为 0 说明保存位置已经没有任何屏幕承载它，直接在主屏居中。
+fn restore_window_geometry<R: tauri::Runtime>(
+    window: &tauri::WebviewWindow<R>,
+    value: &serde_json::Value,
+) {
+    if value["maximized"].as_bool().unwrap_or(false) {
+        let _ = window.maximize();
+        return;
+    }
+    let (Some(w), Some(h)) = (value["width"].as_f64(), value["height"].as_f64()) else {
+        return;
+    };
+    if w < 400.0 || h < 300.0 {
+        return;
+    }
+
+    // 保存的坐标先过一遍「明显是垃圾」的安检（最小化时 Windows 会把窗口挪到 -32000）。
+    let saved = match (value["x"].as_f64(), value["y"].as_f64()) {
+        (Some(x), Some(y))
+            if x > -10000.0 && x < 20000.0 && y > -10000.0 && y < 20000.0 =>
+        {
+            Some((x, y))
+        }
+        _ => None,
+    };
+
+    let monitors = window.available_monitors().unwrap_or_default();
+    if monitors.is_empty() {
+        return;
+    }
+
+    // 交集面积：保存的窗口矩形与某块屏工作区的重叠部分。
+    let overlap = |monitor: &tauri::Monitor| -> f64 {
+        let Some((x, y)) = saved else { return 0.0 };
+        let wa = monitor.work_area();
+        let (ax, ay) = (wa.position.x as f64, wa.position.y as f64);
+        let (bx, by) = (ax + wa.size.width as f64, ay + wa.size.height as f64);
+        let ix = (x + w).min(bx) - x.max(ax);
+        let iy = (y + h).min(by) - y.max(ay);
+        if ix > 0.0 && iy > 0.0 { ix * iy } else { 0.0 }
+    };
+
+    // 没有保存坐标时按主屏（原点所在那块）算。
+    let target = monitors
+        .iter()
+        .max_by(|a, b| {
+            overlap(a)
+                .partial_cmp(&overlap(b))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
+        .cloned()
+        .unwrap_or_else(|| monitors[0].clone());
+
+    let wa = target.work_area();
+    let (ax, ay) = (wa.position.x as f64, wa.position.y as f64);
+    let (aw, ah) = (wa.size.width as f64, wa.size.height as f64);
+
+    // 尺寸夹到工作区（95% 留出边距，避免贴着任务栏和屏幕边缘）。
+    let width = w.min(aw * 0.95).max(640.0).min(aw);
+    let height = h.min(ah * 0.95).max(460.0).min(ah);
+    let _ = window.set_size(tauri::PhysicalSize::new(
+        width.round() as u32,
+        height.round() as u32,
+    ));
+
+    // 位置：和某块屏真有交集才沿用（并夹进工作区），否则居中。
+    let (cx, cy) = match saved {
+        Some((x, y)) if overlap(&target) > 0.0 => (
+            x.clamp(ax, (ax + aw - width).max(ax)),
+            y.clamp(ay, (ay + ah - height).max(ay)),
+        ),
+        _ => (ax + (aw - width) / 2.0, ay + (ah - height) / 2.0),
+    };
+    let _ = window.set_position(tauri::PhysicalPosition::new(
+        cx.round() as i32,
+        cy.round() as i32,
+    ));
+}
+
 // ---------- 合集（连载盒子） ----------
 
 #[tauri::command]
@@ -3402,64 +3500,14 @@ pub fn run() {
                     release::log_close_timing(app.handle(), &format!("注册老板键失败: {error}"), std::time::Duration::ZERO);
                 }
             }
-            // 恢复上次窗口几何（管理员 11-22：窗口大小要灵活，重启保持）
+            // 恢复上次窗口几何（管理员 11-22：窗口大小要灵活，重启保持）。
+            // 1.5.19：换屏/拔外接屏后旧的离屏坐标会把整窗丢到屏幕外，见
+            // restore_window_geometry 的注释。
             if let Some(window) = app.get_webview_window("main") {
                 if let Ok(config_dir) = app.path().app_config_dir() {
                     if let Ok(text) = std::fs::read_to_string(config_dir.join("window.json")) {
                         if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
-                            if value["maximized"].as_bool().unwrap_or(false) {
-                                let _ = window.maximize();
-                            } else if let (Some(w), Some(h)) =
-                                (value["width"].as_f64(), value["height"].as_f64())
-                            {
-                                // 恢复也要过安检：离屏坐标 / 零尺寸的垃圾几何直接丢弃，
-                                // 保留 Tauri 默认（居中 1280x820）。
-                                let on_screen = value["x"].as_f64().map_or(true, |x| {
-                                    x > -10000.0 && x < 20000.0
-                                }) && value["y"].as_f64().map_or(true, |y| {
-                                    y > -10000.0 && y < 20000.0
-                                });
-                                if w >= 400.0 && h >= 300.0 && on_screen {
-                                    // 落盘的是**物理像素**（见 write_window_geometry），这里必须用
-                                    // Physical 还原：以前用 Logical，150% 缩放下尺寸和坐标被放大 1.5 倍，
-                                    // 于是「一开就特别大、位置也记不对」。
-                                    // 再按当前显示器 clamp，换屏/改缩放后也不会超出屏幕。
-                                    let monitor = window.current_monitor().ok().flatten();
-                                    let (max_w, max_h, mon_x, mon_y) = monitor
-                                        .map(|monitor| {
-                                            let size = monitor.size();
-                                            let position = monitor.position();
-                                            (
-                                                size.width as f64,
-                                                size.height as f64,
-                                                position.x as f64,
-                                                position.y as f64,
-                                            )
-                                        })
-                                        .unwrap_or((1280.0, 820.0, 0.0, 0.0));
-                                    let width = w.min(max_w * 0.95).max(640.0);
-                                    let height = h.min(max_h * 0.95).max(460.0);
-                                    let _ = window.set_size(tauri::PhysicalSize::new(
-                                        width.round() as u32,
-                                        height.round() as u32,
-                                    ));
-                                    if let (Some(x), Some(y)) =
-                                        (value["x"].as_f64(), value["y"].as_f64())
-                                    {
-                                        // 窗口必须**整体**落在屏幕工作区里：上限 = 屏幕右下 - 窗口尺寸。
-                                        // 以前只限制「起点别太靠下」，size 大时下半截仍在屏外，
-                                        // 表现为窗口跑到屏幕最底下、只剩一条黑边拖不动（1.1.54 事故）。
-                                        let max_cx = (mon_x + max_w - width).max(mon_x);
-                                        let max_cy = (mon_y + max_h - height).max(mon_y);
-                                        let cx = x.clamp(mon_x, max_cx);
-                                        let cy = y.clamp(mon_y, max_cy);
-                                        let _ = window.set_position(tauri::PhysicalPosition::new(
-                                            cx.round() as i32,
-                                            cy.round() as i32,
-                                        ));
-                                    }
-                                }
-                            }
+                            restore_window_geometry(&window, &value);
                         }
                     }
                 }
