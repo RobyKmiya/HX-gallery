@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -172,6 +173,42 @@ export default function DetailDrawer({
   const [newCollectionName, setNewCollectionName] = useState("");
   const [creatingCollection, setCreatingCollection] = useState(false);
   const [noteDraft, setNoteDraft] = useState(card.note ?? "");
+
+  /** M5.12：向上滚动时行动条升起，向下滚动时沉下（scroll 节流 100ms）。 */
+  const [actionsHidden, setActionsHidden] = useState(false);
+  useEffect(() => {
+    const scroller = document.querySelector<HTMLElement>(".detail-drawer");
+    if (!scroller) return;
+    let last = scroller.scrollTop;
+    let timer = 0;
+    const onScroll = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        const now = scroller.scrollTop;
+        const atBottom = now + scroller.clientHeight >= scroller.scrollHeight - 8;
+        setActionsHidden(now > last + 4 && !atBottom);
+        last = now;
+      }, 100);
+    };
+    scroller.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      window.clearTimeout(timer);
+      scroller.removeEventListener("scroll", onScroll);
+    };
+  }, [card.id]);
+
+  /**
+   * M5.1：抽屉里的封面在挂载期间持有 view-transition-name，
+   * 这样打开时它就是共享元素转场的「新状态」；关闭时它是「旧状态」。
+   */
+  useLayoutEffect(() => {
+    const img = document.querySelector<HTMLElement>(".detail-cover img");
+    if (!img) return;
+    img.style.viewTransitionName = "hx-cover";
+    return () => {
+      img.style.viewTransitionName = "";
+    };
+  }, [card.id]);
   const [noteBusy, setNoteBusy] = useState(false);
   const [noteState, setNoteState] = useState<"idle" | "saved" | "error">(
     "idle",
@@ -1486,7 +1523,7 @@ export default function DetailDrawer({
           </div>
         </dl>
 
-        <div className="drawer-actions">
+        <div className={`drawer-actions${actionsHidden ? " is-hidden" : ""}`}>
           {!embeddedInReader && (
             <button
               className="btn btn-primary"

@@ -18,7 +18,7 @@ import { LibraryActionsContext } from "../libraryActions";
 import { usePersistentFlag, usePersistentSize } from "../layout";
 import { formatBytes } from "../format";
 import { captureRects, playFlip, sameIdSet, type RectMap } from "../flip";
-import { motionIsOff } from "../motion";
+import { motionIsOff, startViewTransition } from "../motion";
 import { rangeSelection } from "../selection";
 import { tagMatchesKeyword } from "../tags";
 import { isOutsideWindow, resolveDropTarget, type DropTarget } from "../card-drag";
@@ -399,6 +399,45 @@ export default function LibraryView({
   const [importSeedPaths, setImportSeedPaths] = useState<string[]>([]);
   const importDialogRef = useRef<ImportDialogHandle>(null);
   const [selected, setSelected] = useState<ArchiveCardData | null>(null);
+  const selectedRef = useRef<ArchiveCardData | null>(null);
+  selectedRef.current = selected;
+
+  /**
+   * M5.1 / M5.8：卡片 ⇄ 抽屉封面的共享元素转场。
+   * 打开时源是网格里的封面，关闭时源是抽屉里的封面，飞回原卡片。
+   * 两边都只在转场期间持有 view-transition-name，避免重名导致转场被浏览器放弃。
+   */
+  const detailTransition = useCallback((next: ArchiveCardData | null) => {
+    const clearAll = () => {
+      for (const el of Array.from(
+        document.querySelectorAll<HTMLElement>(".archive-cover img, .detail-cover img"),
+      )) {
+        el.style.viewTransitionName = "";
+      }
+    };
+    if (motionIsOff()) {
+      setSelected(next);
+      return;
+    }
+    // 打开前先把抽屉里可能残留的名字清掉（连着换详情时）。
+    const drawerImg = document.querySelector<HTMLElement>(".detail-cover img");
+    if (drawerImg) drawerImg.style.viewTransitionName = "";
+    const source = next
+      ? document.querySelector<HTMLElement>(`[data-card-id="${next.id}"] .archive-cover img`)
+      : drawerImg;
+    if (source) source.style.viewTransitionName = "hx-cover";
+    const flyBackId = next ? null : selectedRef.current?.id ?? null;
+    void startViewTransition(() => {
+      if (source) source.style.viewTransitionName = "";
+      setSelected(next);
+      if (flyBackId !== null) {
+        const target = document.querySelector<HTMLElement>(
+          `[data-card-id="${flyBackId}"] .archive-cover img`,
+        );
+        if (target) target.style.viewTransitionName = "hx-cover";
+      }
+    }).then(clearAll, clearAll);
+  }, []);
   const [readerCard, setReaderCard] = useState<ArchiveCardData | null>(null);
 
   /**
@@ -2993,14 +3032,14 @@ export default function LibraryView({
       if (!archiveId) return;
       const hit = items.find((item) => item.id === archiveId);
       if (hit) {
-        setSelected(hit);
+        detailTransition(hit);
         return;
       }
       void api
         .queryArchives({ archiveIds: [archiveId], pageSize: 1 })
         .then((page) => {
           const card = page.items.find((item) => item.id === archiveId) ?? page.items[0];
-          if (card) setSelected(card);
+          if (card) detailTransition(card);
         })
         .catch(() => {});
     };
@@ -5367,7 +5406,7 @@ export default function LibraryView({
                 onDockChange={setDetailDock}
                 card={selected}
                 collections={collections}
-                onClose={() => setSelected(null)}
+                onClose={() => detailTransition(null)}
                 onRead={() => {
                   if (selected) openReader(selected);
                   setSelected(null);
@@ -5656,7 +5695,7 @@ export default function LibraryView({
           collections={collections}
           onClose={() => setQuickEditCard(null)}
           onOpenDetail={() => {
-            setSelected(quickEditCard);
+            detailTransition(quickEditCard);
             setQuickEditCard(null);
           }}
           onChanged={refreshCollectionsAfterEdit}
@@ -5726,7 +5765,7 @@ export default function LibraryView({
               <button
                 type="button"
                 onClick={() => {
-                  setSelected(cardMenu.card);
+                  detailTransition(cardMenu.card);
                   closeCardMenu();
                 }}
               >

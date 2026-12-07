@@ -1312,3 +1312,179 @@ html[data-motion="reduced"] .select-check.is-on svg path,
 html[data-motion="reduced"] .archive-queue-controls {
   animation-name: hx-fade-in;
 }
+
+/* ========================================================================
+ * M5 详情抽屉
+ * ====================================================================== */
+
+/* ---------- 5.2 抽屉进入的「脱层」：阴影与圆角一起长出来 ---------- */
+@keyframes hx-drawer-in {
+  from {
+    transform: translateX(40px);
+    opacity: 0.4;
+    border-radius: 0;
+    box-shadow: var(--sh-rest, -8px 0 24px -16px rgba(0, 0, 0, 0.6));
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+    border-radius: var(--rd-lg, 14px);
+    box-shadow: -30px 0 80px -30px rgba(0, 0, 0, 0.9);
+  }
+}
+
+.detail-drawer {
+  animation: hx-drawer-in var(--dur-slow) var(--ease-out) both;
+}
+
+/* ---------- 5.3 抽屉内信息的三拍：封面+标题 / 数字条 / 标签与操作 ---------- */
+.detail-drawer > * {
+  animation: hx-rise-in 240ms var(--ease-out) both;
+}
+
+.detail-drawer > *:nth-child(1),
+.detail-drawer > *:nth-child(2) {
+  animation-delay: 0ms;
+}
+
+.detail-drawer > *:nth-child(3) {
+  animation-delay: 60ms;
+}
+
+.detail-drawer > *:nth-child(n + 4) {
+  animation-delay: 140ms;
+}
+
+/* ---------- 5.4 评分预览与落定（当前是滑杆 + 预设钮，按钮做预览与落定） ---------- */
+.rating-preset {
+  transition: transform var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-std);
+}
+
+.rating-preset:hover {
+  transform: scale(1.08);
+}
+
+.rating-preset:active {
+  transform: scale(0.94);
+}
+
+/* ---------- 5.5 标签 chip 的增删 ---------- */
+.tag-chip {
+  animation: hx-chip-in 200ms var(--ease-spring) both;
+}
+
+.tag-list {
+  transition: transform 180ms var(--ease-out);
+}
+
+/* ---------- 5.6 换封面：光晕脉冲 ---------- */
+@keyframes hx-halo {
+  from {
+    box-shadow: 0 0 0 0 var(--accent-40, rgba(232, 163, 92, 0.4));
+  }
+  to {
+    box-shadow: 0 0 0 12px transparent;
+  }
+}
+
+.detail-cover img {
+  animation: hx-fade-in 200ms var(--ease-std) both;
+}
+
+.detail-cover.is-halo {
+  animation: hx-halo 600ms var(--ease-out) 1 both;
+}
+
+/* ---------- 5.7 备注编辑的展开：边框亮起主题色 ---------- */
+.note-input {
+  transition: border-color var(--dur-base) var(--ease-std), box-shadow var(--dur-base) var(--ease-std);
+}
+
+.note-input:focus {
+  border-color: var(--accent-40, rgba(232, 163, 92, 0.4));
+  box-shadow: 0 0 0 3px var(--accent-04, rgba(232, 163, 92, 0.04));
+}
+
+/* ---------- 5.9 抽屉滚动时的头部压缩（scroll-driven，零主线程开销） ---------- */
+@supports (animation-timeline: scroll()) {
+  .detail-cover {
+    animation: hx-cover-compress linear both;
+    animation-timeline: scroll(nearest block);
+    animation-range: 0 180px;
+    transform-origin: top center;
+  }
+}
+
+@keyframes hx-cover-compress {
+  to {
+    transform: scale(0.72);
+    opacity: 0.85;
+  }
+}
+
+/* ---------- 5.10 dock / float 切换：脱层 ---------- */
+.detail-drawer {
+  transition: transform var(--dur-base) var(--ease-out), border-radius var(--dur-base) var(--ease-out),
+    box-shadow var(--dur-base) var(--ease-std);
+}
+
+.detail-drawer.is-docked {
+  transform: translateX(0);
+  border-radius: 0;
+}
+
+.detail-drawer:not(.is-docked) {
+  transform: translateX(-8px);
+  border-radius: var(--rd-lg, 14px);
+}
+
+/* ---------- 5.11 抽屉内的分组折叠 ---------- */
+.tag-group {
+  transition: transform 180ms var(--ease-out), opacity 180ms var(--ease-std);
+}
+
+.tag-group.is-collapsed {
+  opacity: 0.6;
+}
+
+/* ---------- 5.12 抽屉底部的行动条 ---------- */
+.drawer-actions {
+  transition: transform var(--dur-base) var(--ease-out), opacity var(--dur-base) var(--ease-std);
+}
+
+.drawer-actions.is-hidden {
+  transform: translateY(100%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* ---------- 5.13 抽屉与网格的「焦点让位」：网格退后一点，不重排 ---------- */
+.app-shell:has(.drawer-backdrop.is-docked) .archive-grid {
+  transform: translateX(-8px) scale(0.995);
+  transition: transform 180ms var(--ease-out);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .detail-drawer,
+  .detail-drawer > *,
+  .tag-chip,
+  .detail-cover img {
+    animation-name: hx-fade-in;
+    animation-delay: 0ms;
+  }
+  .detail-cover {
+    animation: none;
+  }
+}
+
+html[data-motion="reduced"] .detail-drawer,
+html[data-motion="reduced"] .detail-drawer > *,
+html[data-motion="reduced"] .tag-chip,
+html[data-motion="reduced"] .detail-cover img {
+  animation-name: hx-fade-in;
+  animation-delay: 0ms;
+}
+
+html[data-motion="reduced"] .detail-cover {
+  animation: none;
+}
