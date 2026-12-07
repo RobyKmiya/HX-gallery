@@ -429,9 +429,13 @@ export default function Reader({
       return;
     }
     const onMove = (event: MouseEvent) => {
-      const nearEdge =
-        event.clientY <= 60 || event.clientY >= window.innerHeight - 60;
-      if (nearEdge) {
+      // 1.5.19（主人 2026-12-07）：热区改成「下边缘整条 + 上边缘只有右侧 1/4」。
+      // 原来上下两条都是整条 60px：鼠标往上一扫就冒顶栏，画面被打断；
+      // 而看漫画时手基本在画面中下部活动，上边缘只有想找右上角那簇按钮时才去碰。
+      const nearBottom = event.clientY >= window.innerHeight - 60;
+      const nearTop =
+        event.clientY <= 60 && event.clientX >= window.innerWidth * 0.75;
+      if (nearBottom || nearTop) {
         setBarVisible(true);
         if (barTimerRef.current !== null) {
           window.clearTimeout(barTimerRef.current);
@@ -1600,6 +1604,9 @@ const archiveEpochRef = useRef(0);
           break;
         case "toggleImmersive":
           setImmersive(!immersive);
+          break;
+        case "toggleFullscreen":
+          void toggleWindowFullscreen();
           break;
         case "togglePlayback":
           togglePlayback();

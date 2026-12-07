@@ -5455,6 +5455,21 @@ body.is-splitting {
   padding: 0;
 }
 
+/* 1.5.19（主人 2026-12-07）：阅读器里双击画面，浏览器会顺手选中顶栏标题 / 页码
+   这类文本，双击后画面蒙一层蓝色选区，接着连点还会把选区拖起来。
+   看图界面本来就不需要选字，整块禁掉；只有输入类控件放开。 */
+.reader {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.reader input,
+.reader textarea,
+.reader [contenteditable="true"] {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
 /* 侧栏（缩略图/书签）也贴着画面，不再被 padding 挤出一条缝 */
 .reader.is-immersive .reader-body {
   height: 100%;

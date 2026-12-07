@@ -18,6 +18,7 @@ export type ShortcutAction =
   | "fitWidth"
   | "toggleSpread"
   | "toggleImmersive"
+  | "toggleFullscreen"
   | "togglePlayback"
   | "toggleBookmark"
   | "openBookmarks"
@@ -46,6 +47,7 @@ export const SHORTCUT_LABELS: Record<ShortcutAction, string> = {
   fitWidth: "适应宽度",
   toggleSpread: "双页开合",
   toggleImmersive: "沉浸模式",
+  toggleFullscreen: "窗口全屏/还原",
   togglePlayback: "GIF 播放",
   toggleBookmark: "添加/移除书签",
   openBookmarks: "书签列表",
@@ -75,6 +77,8 @@ export const DEFAULT_SHORTCUTS: Record<ShortcutAction, string> = {
   fitWidth: "",
   toggleSpread: "D",
   toggleImmersive: "F",
+  // 1.5.19：F11 给窗口全屏（原来没有这个动作，双击画面只能切沉浸）。
+  toggleFullscreen: "F11",
   togglePlayback: "Shift+P",
   toggleBookmark: "B",
   openBookmarks: "L",

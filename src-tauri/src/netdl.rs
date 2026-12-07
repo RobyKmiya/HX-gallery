@@ -1425,7 +1425,7 @@ fn site_of_url(url: &str) -> String {
 fn fetch_nhentai_v2(app: &AppHandle, id: &str) -> Result<serde_json::Value, String> {
     let raw = fetch_text(app, &format!("https://nhentai.net/api/v2/galleries/{id}"))?;
     let value: serde_json::Value = serde_json::from_str(&raw).map_err(|e| {
-        format!("nhentai v2 接口返回不是 JSON（可能被验证页拦截）：{e}；原文：{}", &raw[..raw.len().min(120)])
+        format!("nhentai v2 接口返回不是 JSON（可能被验证页拦截）：{e}；原文：{}", window_after(&raw, 0, 120))
     })?;
     if value.get("error").is_some() {
         return Err(format!(
@@ -1555,7 +1555,10 @@ fn parse_cover(html: &str, page_url: &str) -> String {
     }
     for marker in ["id=\"gdt\"", "class=\"cover", "class=\"thumb", "id=\"cover\""] {
         if let Some(pos) = html.find(marker) {
-            let tail = &html[pos..(pos + 20000).min(html.len())];
+            // 现场（2026-12-07 19:23:06）：`&html[pos..(pos + 20000)]` 切在中文
+            // 字节中间 → panic → panic=abort → 整个应用闪退。主人报的
+            // 「下载会直接闪退」就是这一行。
+            let tail = window_after(html, pos, 20000);
             collect_img_src(tail, &mut candidates);
         }
     }
@@ -1572,11 +1575,42 @@ fn parse_cover(html: &str, page_url: &str) -> String {
     String::new()
 }
 
+/// 把下标退到最近的**字符边界**（不越过 `index`）。
+///
+/// 为什么必须有这个：本 crate 的 profile 是 `panic = "abort"`，任何一次 panic
+/// 都会让整个进程直接死掉 —— 用户看到的就是「闪退」，连窗口都来不及报错。
+/// 而 `&text[..n]` / `&text[n..m]` 在中文、日文、emoji 页面上极容易切在多字节
+/// 字符中间，触发 `byte index is not a char boundary`。
+fn boundary_at_or_before(text: &str, index: usize) -> usize {
+    let mut at = index.min(text.len());
+    while at > 0 && !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    at
+}
+
+/// 从 `start` 起取最多 `max_bytes` 字节，两端都落在字符边界上。
+fn window_after(text: &str, start: usize, max_bytes: usize) -> &str {
+    if start >= text.len() {
+        return "";
+    }
+    let start = boundary_at_or_before(text, start);
+    let mut end = boundary_at_or_before(text, (start + max_bytes).min(text.len()));
+    // 首字节若正好是某个多字节字符的中间（start 被退过界），宁可往前退一格。
+    while end > start && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[start..end]
+}
+
 fn collect_img_src(html: &str, out: &mut Vec<String>) {
     let mut rest = html;
     while let Some(pos) = rest.find("<img") {
         let tag = &rest[pos..];
-        let end = tag.find('>').unwrap_or(tag.len()).min(1200);
+        let end = boundary_at_or_before(
+            tag,
+            tag.find('>').unwrap_or(tag.len()).min(1200),
+        );
         let tag = &tag[..end];
         for attr in ["data-src", "data-original", "src"] {
             let needle = format!("{attr}=");

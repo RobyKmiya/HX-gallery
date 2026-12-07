@@ -145,6 +145,11 @@ export function startViewTransition(fn: () => void, opts: TransitionOptions = {}
     return Promise.resolve();
   }
 
+  // ready 会在「起转场之后窗口尺寸变化 / 又起了新转场」时拒掉：
+  // InvalidStateError: Transition was aborted because of invalid state. Viewport size changed
+  // 不接住它就会变成 unhandledrejection，在控制台里刷一片红（1.5.18 日志实证）。
+  transition.ready.catch(() => {});
+
   const cleanup = () => {
     root.classList.remove("hx-vt-root", "hx-theme-tide");
     for (const { el } of named) el.style.viewTransitionName = "";

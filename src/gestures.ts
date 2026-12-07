@@ -31,13 +31,23 @@ export const DEFAULT_GESTURES: Record<GestureSlot, GestureAction> = {
   clickLeft: "prevPage",
   clickCenter: "toggleThumbs",
   clickRight: "nextPage",
-  doubleClick: "toggleImmersive",
+  // 1.5.19（主人 2026-12-07）：双击画面改回看图器的通用语义 —— 全屏放大。
+  // 原来绑的是 toggleImmersive（只收起工具栏），跟「双击想放大」的直觉不符。
+  doubleClick: "toggleFullscreen",
   ctrlWheelUp: "zoomIn",
   ctrlWheelDown: "zoomOut",
 };
 
 const STORAGE_KEY = "huaxia.gestures";
 export const GESTURES_CHANGED_EVENT = "huaxia:gestures-changed";
+
+/**
+ * 旧默认值的迁移表：落盘里还是这些值时，说明主人没主动改过，跟着新默认走。
+ * （现在迁移的是 doubleClick: toggleImmersive → toggleFullscreen。）
+ */
+const MIGRATE_FROM: Partial<Record<GestureSlot, GestureAction>> = {
+  doubleClick: "toggleImmersive",
+};
 
 export function loadGestures(): Record<GestureSlot, GestureAction> {
   try {
@@ -46,7 +56,10 @@ export function loadGestures(): Record<GestureSlot, GestureAction> {
     if (!raw) return merged;
     const parsed = JSON.parse(raw) as Partial<Record<GestureSlot, GestureAction>>;
     for (const slot of Object.keys(DEFAULT_GESTURES) as GestureSlot[]) {
-      if (typeof parsed[slot] === "string") merged[slot] = parsed[slot];
+      if (typeof parsed[slot] !== "string") continue;
+      const value = parsed[slot] as GestureAction;
+      // 旧默认值当作「没设过」，直接落到新默认，免得老用户永远停在旧行为上。
+      merged[slot] = value === MIGRATE_FROM[slot] ? DEFAULT_GESTURES[slot] : value;
     }
     return merged;
   } catch {

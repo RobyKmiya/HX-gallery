@@ -1557,6 +1557,14 @@ export default function WorkspaceTabs({
             挤成一条缝，用户点空白处拖不动窗口（2026-11-28 反馈）。 */}
         <div
           data-tauri-drag-region
+          /* 1.5.19（主人 2026-12-07）：顶栏空白处双击要能最大化/还原，
+             跟系统标题栏一致。原来只有 drag region，双击什么都不发生。 */
+          onDoubleClick={(event) => {
+            const target = event.target as HTMLElement;
+            if (target.closest("button, input, select, textarea, a, [role='tab']")) return;
+            event.preventDefault();
+            void getCurrentWindow().toggleMaximize();
+          }}
           style={{ flex: "1 1 80px", minWidth: 24, height: "100%", minHeight: 24, cursor: "default" }}
         />
         {/* 合并预览条：常驻 DOM，由 move effect 直接切 is-visible（零重渲染）。
