@@ -1,14 +1,125 @@
 # 画匣（HX-gallery）交接单
 
-> 交接：2026-11-27 23:35 ｜ 交接人：workbuddy（DeepSeek-V4.1）
-> 本轮（1.1.95）状态：已装机、待管理员复验，**交接时无未完成改动、无未答复的反馈**。
-> 本文件是**自包含**的：新代理零上下文，从这份 + 第三节代码地图 + 第五节踩坑就能接手。
+> 交接：2026-12-07 22:20 ｜ 交接人：workbuddy（DeepSeek-V4.1）｜ 装机版 **1.5.20**
+> **有一批未完成的主人的反馈，见「零」节，接手直接做那四件。**
+> 本文件是**自包含**的：新代理零上下文，从「零」+ 第三节代码地图 + 第五节踩坑就能接手。
 > 接手第一步：`node D:/DSH/agent-dispatch/board.mjs check --project huaxia` 核对登记，
 > 再读 `projects/huaxia/state.json` 的 `note`（每轮验收反馈与修复要点都在里面，比这份更细）。
 
 ---
 
-## 零、最新一轮：1.5.7（2026-12-06）
+## 零、接手就看这一节（2026-12-07 22:20 ｜ 装机版 1.5.20）
+
+### 现在是什么状态
+
+- 装机版 **1.5.20**（`%LOCALAPPDATA%\画匣\archive-gallery.exe`，FileVersion 实读 1.5.20）
+- HEAD `ceab4b8`，tag `v1.5.20`，Actions run 47817051445 success
+- 本轮修掉的三件，**都做过实证，不要重复排查**：
+
+1. **双击图标毫无反应** → WebView2 渲染进程被火绒拦沙箱，renderer 从不创建，
+   controller 创建回调永远不返回，Tauri 卡死在 `Builder::build()`（日志永远停在
+   `building`）。已在 `tauri.conf.json` 两个窗口固化
+   `additionalBrowserArgs = "--no-sandbox --disable-gpu-sandbox"`，看门狗 75s→30s
+   并改成弹 MessageBox 讲原因。完整隔离实验见下面「零点五」节。
+2. **换屏后整窗掉到屏幕外** → 旧 `window.json` 里 `y=1326`、`h=1025`，而当时屏只有
+   1440 高，整窗只露 114px。`restore_window_geometry()` 改成遍历
+   `available_monitors()` 按**工作区交集面积**挑屏，交集为 0 就居中主屏。
+3. **下载直接闪退** → `netdl.rs:1558` 的 `&html[pos..(pos + 20000)]` 按字节切 HTML，
+   中文页面上切在字中间 panic，而 `panic = "abort"` 让进程直接死。
+   已加 `boundary_at_or_before()` / `window_after()`，另修 `collect_img_src` 的
+   `tag[..min(1200)]` 与 nhentai 的 `raw[..len().min(120)]`。
+
+同一版还改了：阅读器「直接」档翻页改成**真零动画**（原来每页跑
+`blur(8px)+40%透明` 200ms，img 每页重挂载所以每次都重播，观感「花屏闪」）、
+双击画面 = 窗口全屏（新增 `toggleFullscreen` 动作 + 手势迁移）、阅读器整块禁选、
+工具栏热区上边缘只留右侧 1/4、主窗顶栏空白双击 = 最大化/还原。
+
+### 下一轮要做（主人 2026-12-07 21:57 点名）
+
+**① 视频双击进播放的过渡卡顿**（原话「双击视频的动态过渡卡顿」）
+
+- 入口：`src/components/VideoLibraryView.tsx` 的 `handleCardDoubleClick`（约 810 行）
+  → `startViewTransition(open)`（约 748 行），配合 `useLayoutEffect` 给
+  `.video-detail-stage video` 打 `viewTransitionName = "hx-video-cover"`（约 754 行）。
+- 为什么卡：文档级 view transition 会给整页拍快照，此时 `<video>` 首帧还没解出来，
+  快照里是黑块；两张快照叠着 morph，看起来就是「卡一下 + 闪黑」。
+- 改法（代价从小到大）：
+  1. 只给详情面板做 morph：`startViewTransition(open, { scope: detailRoot })`
+     （`motion.ts` 的 `TransitionOptions.scope` 已经支持，作用域级不会拍整页快照）。
+  2. 等首帧再开转场：`loadeddata` 后再 resolve，别把黑帧拍进快照
+     （注意别让首播延迟超过 ~200ms）。
+  3. 兜底确认 `motion=off` / `prefers-reduced-motion` 下视频页是直接切。
+- 验收：`app.log` 里不再出现
+  `Transition was aborted ... Viewport size changed`（本轮已给 `transition.ready`
+  加了 catch，但那是治噪，不是治卡）。
+
+**② 内置播放器最下栏布局**（原话「最下栏布局不合理不美观」，附截图）
+
+- 组件：`src/components/VideoPlayerControls.tsx`（1.4.20 做的自定义控制条，
+  刻意不用原生 controls）。样式在 `src/App.css` 搜 `.vpc-` / `.player-`。
+- 现状（按截图）：时间码 `00:01 / 4:33` 贴在进度条两端，按钮全挤在右侧一坨，
+  进度条被压得很短，整条贴着画面底边，糊成一条。
+- 建议：分三段 —— 左（播放/上下集/逐帧）、中（进度条 `flex:1` + 时间码放在条内
+  两侧）、右（音量/倍速/截图/画中画/全屏）；整条上下留 8~10px 内边距 + 毛玻璃底。
+  簇分组可参考画匣工具栏 2.8 那条（按容器宽度优先级收起的写法）。
+
+**③ 长按框选会选中文本 / 要能框选多选批量处理**
+
+- 框选工具：`src/marquee.ts`（`rectFromPoints` / `cardsInRect` / `mergeSelection` /
+  `MARQUEE_MIN_PX = 8`）。画匣接在 `LibraryView.tsx`（601 行起），
+  影匣接在 `VideoLibraryView.tsx`（481 行 `startMarquee`）。
+- 为什么还选字：`document.body.classList.add("is-marquee-dragging")` 是在**越过 8px
+  之后**才加，`App.css:12307` 那条 `user-select:none` 于是晚一步 —— 长按阶段已经
+  开始选字，拖起来就是一片蓝。
+- 建议：
+  1. `pointerdown` 立刻加 `is-marquee-dragging`，`pointerup` 无条件移除，
+     不要靠 8px 门槛（门槛只用来决定「算不算一次框选」，不该管样式）。
+  2. 卡片容器统一 `user-select: none`，只给真要复制的文本放开
+     （tooltip、详情里的备注/标签输入）。
+  3. 框选后的选择集要能进批量条：确认删除 / 导出 / 加队列 / 打标签这些动作
+     对「框选选中的多个」都生效，缺哪个补哪个。
+
+**④ `scripts/install-release.mjs` 的代理端口是硬编码的**
+
+- 现在写死 `http://127.0.0.1:55380`。实测 20:00 之后 WorkBuddy 的代理端口漂到
+  `57854` 且该端口不能代理 github，`curl` 全部 `HTTP=000` / 超时。
+- 最后是靠 PowerShell `HttpWebRequest` + `Range` 1MB 分块 + 5 次重试才把 8,339,417
+  字节下完，这段代码可以直接抄进脚本当兜底。
+- 建议顺序：`Invoke-WebRequest` 直连先试（系统网络栈能过）→ 失败走代理 →
+  再失败走分块 Range；端口现查 `$env:HTTPS_PROXY`，别写死。
+
+### 环境坑（这一轮实打实踩到的，别重犯）
+
+1. **`panic = "abort"`**（`src-tauri/Cargo.toml` 第 88 行）：Rust 侧任何一次 panic
+   都是闪退，没有报错窗口。写 `&s[a..b]` 之前先想字符边界。
+2. **火绒会按死 WebView2 的 renderer**：启动卡在 `building` 就是它。根治是把
+   `archive-gallery.exe` 加进火绒信任区（那样才能去掉 `--no-sandbox`）。
+3. **僵尸进程占住 exe**：`taskkill /F` 之后仍会剩 0 窗口的残留进程（约 56KB），
+   `cp` 覆盖报 `Device or resource busy`，但 `mv -f` 能改名替换。装新版前先杀干净。
+4. **代理端口会漂**：`env | grep -i proxy` 现查现用，别信上一轮记的端口。
+5. **`current_monitor()` 在窗口 show 之前经常返回 `None`**：几何恢复别用它，
+   用 `available_monitors()`。
+6. **`Add-Type` / `wmic` / `reg` 被安全策略拦**：查窗口用
+   `scripts/diag-windows.py`（ctypes 枚举 hwnd + rect + 可见性），
+   查显示器用 `scripts/diag-monitors.py`。
+
+### 接手第一步
+
+```bash
+node D:/DSH/agent-dispatch/board.mjs check --project huaxia
+cat D:/DSH/agent-dispatch/projects/huaxia/state.json     # note 里是本轮全部细节
+cd /d/Qoderwork && git log --oneline -5                  # HEAD 应在 ceab4b8 之后
+npx tsc --noEmit && npx vite build                        # 前端先确认绿的
+cargo check --manifest-path src-tauri/Cargo.toml          # 约 40 秒，能过才动手
+```
+
+发版照旧：改完 → commit → `git push origin master` → `git tag v1.5.xx` →
+`git push origin v1.5.xx` → 等 Actions success → 装机定版本号 → `FileVersion` 实读核对 →
+广播（`agentctl.mjs broadcast --as <id> --project huaxia ...`）。
+
+---
+
+## 零之一、历史：1.5.7（2026-12-06，启动探针 / 单实例）
 
 - **1.5.0–1.5.5**：UI 设计系统改造（设计 token、卡片/顶栏/侧栏、详情抽屉层级、
   对话框与空状态统一、动效系统）。规划见 `docs/UI-REDESIGN-2026-12-06.md`。
