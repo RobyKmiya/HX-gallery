@@ -2081,11 +2081,19 @@ html[data-motion="off"] .hx-rolling {
 }
 
 /* ---------- 9.5 主题色切换的「潮汐」：新主题从中心扩散 ---------- */
-::view-transition-new(root) {
+html.hx-theme-tide::view-transition-new(root) {
   animation: hx-theme-tide 320ms var(--ease-out) both;
 }
 
-::view-transition-old(root) {
+html.hx-theme-tide::view-transition-old(root) {
+  animation: none;
+}
+
+/* 文档级转场默认整页零动画：只让具名元素（封面、阅读舞台）morph。
+   否则每次开抽屉 / 关阅读器 / 关标签都会整页闪一下，主人反馈「像缩放、闪烁」。 */
+html.hx-vt-root::view-transition-old(root),
+html.hx-vt-root::view-transition-new(root),
+html.hx-vt-root::view-transition-group(root) {
   animation: none;
 }
 
@@ -2099,7 +2107,7 @@ html[data-motion="off"] .hx-rolling {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  ::view-transition-new(root) {
+  html.hx-theme-tide::view-transition-new(root) {
     animation: none;
   }
 }
@@ -2638,4 +2646,57 @@ html.hx-motion-off .video-queue-item.is-dragging {
   .video-queue-item.is-dragging {
     filter: none;
   }
+}
+
+/* ---------- 标签切换（主人 2026-12-07 反馈「不连贯、像缩放」后的收敛） ----------
+ * 1) 浏览器标签是原生 webview：任何 transform / opacity 都会让它重新合成，
+ *    表现为「页面缩放 + 闪一下」，所以浏览器标签切换完全不做动画。
+ * 2) 其余标签的进场从「整块滑入 + 从全透明」改成「6px 微移 + 从 35% 起」，
+ *    只用 140ms —— 原来每次切换都从 0 淡入，读起来像断了一下。 */
+.hx-pane.is-forward {
+  animation: hx-pane-swap-right 140ms var(--ease-out) both;
+}
+
+.hx-pane.is-back {
+  animation: hx-pane-swap-left 140ms var(--ease-out) both;
+}
+
+.hx-pane.is-plain {
+  animation: none;
+}
+
+@keyframes hx-pane-swap-right {
+  from {
+    transform: translateX(6px);
+    opacity: 0.35;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+@keyframes hx-pane-swap-left {
+  from {
+    transform: translateX(-6px);
+    opacity: 0.35;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hx-pane.is-forward,
+  .hx-pane.is-back {
+    animation: none;
+  }
+}
+
+html[data-motion="reduced"] .hx-pane.is-forward,
+html[data-motion="reduced"] .hx-pane.is-back,
+html[data-motion="off"] .hx-pane.is-forward,
+html[data-motion="off"] .hx-pane.is-back {
+  animation: none;
 }

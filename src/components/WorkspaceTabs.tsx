@@ -1659,7 +1659,7 @@ export default function WorkspaceTabs({
         />
       )}
       <div
-        className={`hx-pane ${paneDir}`}
+        className={`hx-pane ${activeTab?.kind === "browser" ? "is-plain" : paneDir}`}
         style={{ position: "relative", flex: "1 1 auto", minHeight: 0, overflow: "hidden" }}
       >
         {/* 非浏览器标签共用一份 LibraryView：切标签只换 activeKind，状态不丢。 */}

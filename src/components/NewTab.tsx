@@ -107,9 +107,12 @@ function NewTabSettings({ onClose }: { onClose: () => void }) {
       await api.browserSettingsSet(form);
       const color = form.themeAccent;
       if (typeof color === "string" && /^#[\da-fA-F]{3,8}$/.test(color)) {
-        void startViewTransition(() => {
-      document.documentElement.style.setProperty("--accent", color);
-    });
+        void startViewTransition(
+          () => {
+            document.documentElement.style.setProperty("--accent", color);
+          },
+          { tide: true },
+        );
       }
       onClose();
     } finally {

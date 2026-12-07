@@ -97,6 +97,8 @@ export interface TransitionOptions {
   /** 转场作用域；不给则退回文档级，再不给则直接同步执行。 */
   scope?: HTMLElement | null;
   /** 本次转场要参与 morph 的元素与名字（同一时刻一个名字只能有一个持有者）。 */
+  /** 只有主题色切换才允许整页「潮汐」；其余转场整页必须零动画，否则会闪一下/像缩放。 */
+  tide?: boolean;
   names?: Array<{ el: HTMLElement; name: string }>;
 }
 
@@ -119,6 +121,12 @@ export function startViewTransition(fn: () => void, opts: TransitionOptions = {}
   }
 
   const named = opts.names ?? [];
+  // 文档级转场会给整页拍快照：默认把 root 的动画关掉（只让具名元素 morph），
+  // 否则每次开抽屉/关阅读器都会整页闪一下，主人反馈「像缩放、闪烁」。
+  const root = document.documentElement;
+  const docLevel = !opts.scope;
+  root.classList.toggle("hx-vt-root", docLevel);
+  root.classList.toggle("hx-theme-tide", docLevel && opts.tide === true);
   for (const { el, name } of named) {
     el.style.viewTransitionName = name;
   }
@@ -138,6 +146,7 @@ export function startViewTransition(fn: () => void, opts: TransitionOptions = {}
   }
 
   const cleanup = () => {
+    root.classList.remove("hx-vt-root", "hx-theme-tide");
     for (const { el } of named) el.style.viewTransitionName = "";
   };
 
