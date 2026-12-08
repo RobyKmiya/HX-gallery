@@ -99,3 +99,5 @@ src-tauri/target/debug/galleryctl.exe --library "F:/Hthings/BENZI" stats
 - 2026-12-08 1.5.21：主人 8 条反馈逐条修（自动加载 / 卡面自动加载 / 去框去折叠键 / 侧栏文字 / 播放器底栏三栏+播放模式+设为封面 / 选中态+一键合并 / 影匣卡片拖拽 / 交接单四件）。日志见 docs/logs/2026-12-08-1.5.21-owner-eight-fixes.md
 
 - 2026-12-08 1.5.22：主人第二轮七条（选中态内框+角标、去掉未选压暗、播放器全图标+i 键、合并视频转码兜底+入库、卡面 22s 重抽、启动小圆圈、壁纸锁拖拽条）。日志 docs/logs/2026-12-08-1.5.22-owner-round2.md
+
+- 2026-12-08 1.5.23：主人补充「卡片悬浮的查看详情按钮巨大无比」——删掉 ArchiveCard 里的 .archive-quick.is-details 按钮（open 入口已够多：单击/双击/右键菜单/键盘），同时清掉 cards.css 里 is-details 的全部样式（含 reduced-motion 分支，顺手修回被正则删掉的 media 闭合括号）。
