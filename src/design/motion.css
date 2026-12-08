@@ -2670,3 +2670,74 @@ html[data-motion="off"] .hx-pane.is-forward,
 html[data-motion="off"] .hx-pane.is-back {
   animation: none;
 }
+
+/* ---------- 1.5.21 影匣播放器底栏：三栏网格，播放键恒居中 ---------- */
+.vp-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+
+.vp-row .vp-left {
+  justify-self: start;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.vp-row .vp-center {
+  justify-self: center;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.vp-row .vp-right {
+  justify-self: end;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+.vp-row .vp-main,
+.vp-row .vp-spacer {
+  display: none;
+}
+
+.vp-btn.is-play {
+  min-width: 44px;
+  height: 34px;
+  font-size: 15px;
+}
+
+.vp-modes {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.vp-btn.vp-mode {
+  padding: 3px 8px;
+  font-size: 12px;
+  border-radius: 6px;
+  color: var(--faint);
+}
+
+.vp-btn.vp-mode.is-active {
+  background: var(--accent-20, rgba(255, 255, 255, 0.16));
+  color: var(--text);
+}
+
+.vp-btn.vp-cover {
+  padding: 3px 10px;
+  font-size: 12px;
+  border-radius: 6px;
+}

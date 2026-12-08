@@ -42,11 +42,16 @@ export default function VideoPlayerControls({
   onNotify,
   videoId,
   onCoverChanged,
+  playMode = "queue",
+  onPlayModeChange,
 }: {
   videoRef: React.RefObject<HTMLVideoElement | null>;
   /** 1.4.28：视频 id —— 有它才显示「设为封面」。 */
   videoId?: number;
   /** 封面写好后通知外层（列表刷新用）。 */
+  /** 1.5.21：播放模式 —— 队列 / 循环 / 随机。 */
+  playMode?: "queue" | "loop" | "shuffle";
+  onPlayModeChange?: (mode: "queue" | "loop" | "shuffle") => void;
   onCoverChanged?: () => void;
   /** 队列里还有下一个时传，显示「下一集」。 */
   onNext?: () => void;
@@ -305,26 +310,15 @@ export default function VideoPlayerControls({
         ) : null}
       </div>
 
+      {/* 1.5.21（主人 2026-12-08）：底栏改成三栏网格 —— 左时间 / 中传输键（播放键恒居中）/ 右工具。 */}
       <div className="vp-row">
-        {/*
-          1.4.21（管理员点名「视频播放，左下角的 ui 设计不美观，暂停播放后面是上下集，
-          应该暂停播放在中间，两边是上下级比较合适，上下级前后再加个前进后退 15s」）：
+        <div className="vp-left">
+          <span className="vp-time">
+            {fmt(current)} / {fmt(duration)}
+          </span>
+        </div>
 
-          三段式布局，左右两组等宽（flex:1），播放键夹在正中：
-            左组：-15s | 上一集
-            正中：播放/暂停
-            右组：下一集 | +15s
-          这样不管两侧按钮多少，播放键永远在几何中心。
-        */}
-        <div className="vp-main is-left">
-          <button
-            type="button"
-            className="vp-btn"
-            onClick={() => seekBy(-15)}
-            title="后退 15 秒"
-          >
-            ⟲15
-          </button>
+        <div className="vp-center">
           <button
             type="button"
             className="vp-btn"
@@ -334,9 +328,9 @@ export default function VideoPlayerControls({
           >
             ⏮
           </button>
-        </div>
-
-        <div className="vp-center">
+          <button type="button" className="vp-btn" onClick={() => seekBy(-15)} title="后退 15 秒">
+            ⟲15
+          </button>
           <button
             type="button"
             className="vp-btn is-play"
@@ -345,9 +339,9 @@ export default function VideoPlayerControls({
           >
             {playing ? "❚❚" : "▶"}
           </button>
-        </div>
-
-        <div className="vp-main is-right">
+          <button type="button" className="vp-btn" onClick={() => seekBy(15)} title="前进 15 秒">
+            15⟳
+          </button>
           <button
             type="button"
             className="vp-btn"
@@ -357,93 +351,92 @@ export default function VideoPlayerControls({
           >
             ⏭
           </button>
-          <button
-            type="button"
-            className="vp-btn"
-            onClick={() => seekBy(15)}
-            title="前进 15 秒"
-          >
-            15⟳
-          </button>
         </div>
 
-        <span className="vp-time">
-          {fmt(current)} / {fmt(duration)}
-        </span>
+        <div className="vp-right">
+          <div className="vp-modes" role="group" aria-label="播放模式">
+            {(
+              [
+                ["queue", "队列"],
+                ["loop", "循环"],
+                ["shuffle", "随机"],
+              ] as const
+            ).map(([mode, label]) => (
+              <button
+                key={mode}
+                type="button"
+                className={`vp-btn vp-mode${playMode === mode ? " is-active" : ""}`}
+                onClick={() => onPlayModeChange?.(mode)}
+                title={
+                  mode === "queue"
+                    ? "队列播放：按顺序播到最后一个就停"
+                    : mode === "loop"
+                      ? "循环播放：播完回到第一个继续"
+                      : "随机播放：播完随机挑一个继续"
+                }
+              >
+                {label}
+              </button>
+            ))}
+          </div>
 
-        <span className="vp-spacer" />
+          {videoId ? (
+            <button
+              type="button"
+              className="vp-btn vp-cover"
+              onClick={() => void captureCover()}
+              title="用当前帧作为视频卡片封面（只写画匣封面缓存，不改源视频）"
+            >
+              设为封面
+            </button>
+          ) : null}
 
-        {/* 1.4.21：逐帧挪到右侧工具区（主行留给播放/上下集/±15s）。 */}
-        <button
-          type="button"
-          className="vp-btn"
-          onClick={() => stepFrame(-1)}
-          title="上一帧（暂停时精确）"
-        >
-          ◀|
-        </button>
-        <button
-          type="button"
-          className="vp-btn"
-          onClick={() => stepFrame(1)}
-          title="下一帧（暂停时精确）"
-        >
-          |▶
-        </button>
-        <button type="button" className="vp-btn" onClick={cycleSpeed} title="切换倍速">
-          {speed}x
-        </button>
-        <button
-          type="button"
-          className="vp-btn"
-          onClick={() => {
-            const video = videoRef.current;
-            if (!video) return;
-            video.muted = !video.muted;
-          }}
-          title="静音"
-        >
-          {muted || volume === 0 ? "🔇" : "🔊"}
-        </button>
-        <input
-          className="vp-volume"
-          type="range"
-          min={0}
-          max={1}
-          step={0.05}
-          value={muted ? 0 : volume}
-          onChange={(event) => {
-            const video = videoRef.current;
-            if (!video) return;
-            video.volume = Number(event.target.value);
-            video.muted = Number(event.target.value) === 0;
-          }}
-          title="音量"
-        />
-        <button type="button" className="vp-btn" onClick={snapshot} title="截图当前帧到剪贴板">
-          ⛶
-        </button>
-        {videoId ? (
+          <button type="button" className="vp-btn" onClick={() => stepFrame(-1)} title="上一帧（暂停时精确）">
+            ◀|
+          </button>
+          <button type="button" className="vp-btn" onClick={() => stepFrame(1)} title="下一帧（暂停时精确）">
+            |▶
+          </button>
+          <button type="button" className="vp-btn" onClick={cycleSpeed} title="切换倍速">
+            {speed}x
+          </button>
           <button
             type="button"
             className="vp-btn"
-            onClick={() => void captureCover()}
-            title="用当前帧作为视频卡面（画匣封面缓存，不改源视频）"
+            onClick={() => {
+              const video = videoRef.current;
+              if (!video) return;
+              video.muted = !video.muted;
+            }}
+            title="静音"
           >
-            ▣
+            {muted || volume === 0 ? "🔇" : "🔊"}
           </button>
-        ) : null}
-        <button type="button" className="vp-btn" onClick={() => void togglePip()} title="画中画">
-          ⧉
-        </button>
-        <button
-          type="button"
-          className="vp-btn"
-          onClick={() => void toggleFullscreen()}
-          title="全屏"
-        >
-          ⛶⛶
-        </button>
+          <input
+            className="vp-volume"
+            type="range"
+            min={0}
+            max={1}
+            step={0.05}
+            value={muted ? 0 : volume}
+            onChange={(event) => {
+              const video = videoRef.current;
+              if (!video) return;
+              video.volume = Number(event.target.value);
+              video.muted = Number(event.target.value) === 0;
+            }}
+            title="音量"
+          />
+          <button type="button" className="vp-btn" onClick={snapshot} title="截图当前帧到剪贴板">
+            ⛶
+          </button>
+          <button type="button" className="vp-btn" onClick={() => void togglePip()} title="画中画">
+            ⧉
+          </button>
+          <button type="button" className="vp-btn" onClick={() => void toggleFullscreen()} title="全屏">
+            ⛶⛶
+          </button>
+        </div>
       </div>
     </div>
     </>

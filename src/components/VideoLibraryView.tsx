@@ -233,6 +233,18 @@ export default function VideoLibraryView({
    */
   const [playQueue, setPlayQueue] = useState<number[]>([]);
   const [queueIndex, setQueueIndex] = useState(0);
+  /** 1.5.21：播放模式（队列 / 循环 / 随机），记忆在 localStorage。 */
+  const [playMode, setPlayMode] = useState<"queue" | "loop" | "shuffle">(() => {
+    try {
+      const saved = window.localStorage.getItem("huaxia.video.playMode");
+      if (saved === "loop" || saved === "shuffle") return saved;
+    } catch { /* 读不到就用默认 */ }
+    return "queue";
+  });
+  const changePlayMode = useCallback((mode: "queue" | "loop" | "shuffle") => {
+    setPlayMode(mode);
+    try { window.localStorage.setItem("huaxia.video.playMode", mode); } catch { /* 写不了就算了 */ }
+  }, []);
   /** 1.4.0：首次加载（含外接盘唤醒）与「加载更多」分开显示，文案不一样。 */
   const [firstLoad, setFirstLoad] = useState(true);
   const pageSize = 48;
@@ -1188,25 +1200,46 @@ export default function VideoLibraryView({
               ? { index: queueIndex + 1, total: playQueue.length }
               : null
           }
+          /* 1.5.21：下一个按播放模式算 —— 队列到头就停；循环回到开头；随机挑一个。 */
           onQueueNext={
-            playQueue.length > 1 && queueIndex + 1 < playQueue.length
-              ? () => {
-                  const next = queueIndex + 1;
-                  setQueueIndex(next);
-                  setDetailTarget({ id: playQueue[next], autoPlay: true });
-                }
-              : undefined
+            playQueue.length === 0
+              ? undefined
+              : playMode === "shuffle" && playQueue.length > 1
+                ? () => {
+                    let next = queueIndex;
+                    while (next === queueIndex) {
+                      next = Math.floor(Math.random() * playQueue.length);
+                    }
+                    setQueueIndex(next);
+                    setDetailTarget({ id: playQueue[next], autoPlay: true });
+                  }
+                : playMode === "loop"
+                  ? () => {
+                      const next = (queueIndex + 1) % playQueue.length;
+                      setQueueIndex(next);
+                      setDetailTarget({ id: playQueue[next], autoPlay: true });
+                    }
+                  : queueIndex + 1 < playQueue.length
+                    ? () => {
+                        const next = queueIndex + 1;
+                        setQueueIndex(next);
+                        setDetailTarget({ id: playQueue[next], autoPlay: true });
+                      }
+                    : undefined
           }
-          /* 1.4.21：队列里的上一个。 */
+          /* 1.4.21：队列里的上一个（循环模式下从头绕回末尾）。 */
           onQueuePrev={
-            playQueue.length > 1 && queueIndex > 0
+            playQueue.length > 1 && (queueIndex > 0 || playMode === "loop")
               ? () => {
-                  const prev = queueIndex - 1;
+                  const prev =
+                    queueIndex > 0 ? queueIndex - 1 : playQueue.length - 1;
                   setQueueIndex(prev);
                   setDetailTarget({ id: playQueue[prev], autoPlay: true });
                 }
               : undefined
           }
+          playMode={playMode}
+          onPlayModeChange={changePlayMode}
         />
       ) : null}
     </div>

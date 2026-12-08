@@ -123,6 +123,8 @@ export default function VideoDetailPanel({
   onQueueNext,
   onQueuePrev,
   onChanged,
+  playMode = "queue",
+  onPlayModeChange,
 }: {
   id: number;
   onClose: () => void;
@@ -141,6 +143,9 @@ export default function VideoDetailPanel({
   /** 1.4.21：切到队列里的上一个（队列开头时为 undefined）。 */
   onQueuePrev?: () => void;
   /** 1.4.28：评分/收藏夹/回收站改动后通知列表刷新。 */
+  /** 1.5.21：播放模式（队列 / 循环 / 随机）。 */
+  playMode?: "queue" | "loop" | "shuffle";
+  onPlayModeChange?: (mode: "queue" | "loop" | "shuffle") => void;
   onChanged?: () => void;
 }) {
   const [detail, setDetail] = useState<VideoDetailData | null>(null);
@@ -650,6 +655,8 @@ export default function VideoDetailPanel({
                   onNext={onQueueNext}
                   onPrev={onQueuePrev}
                   onNotify={onNotify}
+                  playMode={playMode}
+                  onPlayModeChange={onPlayModeChange}
                 />
                 {/*
                   1.4.21（管理员点名「视频播放，里程条未应用，反而给画廊应用了，
