@@ -95,3 +95,5 @@ src-tauri/target/debug/galleryctl.exe --library "F:/Hthings/BENZI" stats
 - [2026-11-18 · 单实例守卫与更新不生效根因](logs/2026-11-18-single-instance-and-update-flow.md)
 - [2026-11-18 · 一键发布脚本（自动抬版本+打包+安装）](logs/2026-11-18-one-command-release.md)
 - [2026-11-23 · ExHentai 标签整理器（粘贴→解析→整理→复制，可从画集详情页确认导入）](logs/2026-11-23-exhentai-tag-sorter.md)
+
+- 2026-12-08 1.5.21：主人 8 条反馈逐条修（自动加载 / 卡面自动加载 / 去框去折叠键 / 侧栏文字 / 播放器底栏三栏+播放模式+设为封面 / 选中态+一键合并 / 影匣卡片拖拽 / 交接单四件）。日志见 docs/logs/2026-12-08-1.5.21-owner-eight-fixes.md
