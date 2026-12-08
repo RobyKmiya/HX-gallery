@@ -530,6 +530,18 @@ export const api = {
     invoke<number>("video_set_trashed", { ids, trashed }),
   videoCaptureCover: (id: number, seconds: number) =>
     invoke<string>("video_capture_cover", { id, seconds }),
+  /**
+   * 1.5.24：收藏夹内手工排序（影匣卡片拖拽落位）。
+   * 传的是「当前已加载列表的新顺序」，后端按夹内槽位对调，不动文件。
+   */
+  videoReorderCollection: (collectionId: number, ids: number[]) =>
+    invoke<void>("video_reorder_collection", { collectionId, ids }),
+  /**
+   * 1.5.24：记一次观看（次数 / 最近观看 / 进度 / 历史）。
+   * 以前只有影匣自己的播放器写这三列，画匣内置播放器播完什么都不留。
+   */
+  videoRecordWatch: (id: number, progress: number, duration: number, completed: boolean) =>
+    invoke<void>("video_record_watch", { id, progress, duration, completed }),
 
   /** 1.4.12：读应用日志尾部（设置页「查看最近日志」）。 */
   readAppLog: (lines?: number) =>
@@ -600,6 +612,11 @@ export const api = {
       collectionIds: number[];
       /** 内置播放器能不能直接播（WebView2 只认 mp4/webm/ogv 这一族）。 */
       playable: boolean;
+      /** 1.5.24：影匣整理编号（所在编号夹 / 夹内序号）。 */
+      folderNo: number;
+      slotNo: number;
+      /** 1.5.24：文件 mtime（秒）。 */
+      mtime: number;
     }>("video_detail", { id }),
 
   /** 1.3.2 M7-B：库管理概览（总量 + 最近入库，只读）。 */

@@ -2074,7 +2074,8 @@ export default function LibraryView({
           }
           commitPage(cached, targetPage);
           prefetchAround(targetPage, cached.total);
-          return;
+          // 1.5.24：把这一页的结果交回去，调用方（回收站刷新）要判断「这页是不是空了」。
+          return cached;
         }
         loadingRef.current = true;
         setLoading(true);
@@ -2103,6 +2104,7 @@ export default function LibraryView({
           commitPage(result, targetPage);
           void preloadCoverImages(result.items);
           prefetchAround(targetPage, result.total);
+          return result;
         } else {
           setGroupCounts(
             result.groups
@@ -2127,6 +2129,7 @@ export default function LibraryView({
           });
           setTotal(result.total);
           setPage(targetPage);
+          return result;
         }
       } catch (error) {
         if (requestId === requestIdRef.current) {
@@ -2757,7 +2760,20 @@ export default function LibraryView({
     await onLibraryChanged();
     await loadCollections();
     await loadTags();
-    await loadPage(1, true, true);
+    /*
+      1.5.24（主人 2026-12-08「移入回收站后会自动翻页到最顶了，不方便继续修改」）：
+      以前这里写死 loadPage(1, true, true)，删一本就把画廊打回第 1 页——
+      连着整理第 3 页的一排画集时，每删一本都得重新翻回来。
+
+      现在只重载**当前页**：页码不动、滚动位置不动，删掉的那一格的空位由
+      下一页顶上来的画集自动补（后端 LIMIT/OFFSET 会顺延）。
+      只有当「当前页被删空且不是第一页」时才退一页，避免停在一张空页上。
+    */
+    const current = Math.max(1, pageRef.current);
+    const result = await loadPage(current, true, true);
+    if (result && result.items.length === 0 && current > 1) {
+      await loadPage(current - 1, true, true);
+    }
     /*
       1.4.16：广播「回收站变了」。
       回收站面板是常驻挂载的（`<div hidden={activeKind !== "trash"}>`），

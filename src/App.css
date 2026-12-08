@@ -13276,3 +13276,483 @@ body.is-marquee-dragging {
   border-color: var(--accent); color: var(--accent);
   background: rgba(232, 163, 92, .14);
 }
+
+/* ============================================================
+   1.5.24：影匣卡片拖拽（主人：「卡片拖拽完全没有实现」）
+   ------------------------------------------------------------
+   旧版只有幽灵小标签：原地没有虚线框、落点不亮、拖到卡片上没反应，
+   看起来就跟没做一样。这里把三段状态补齐。
+   ============================================================ */
+.vl-drop-hint {
+  align-self: center; font-size: 11px; color: var(--faint);
+}
+.vl-drop-hint.is-sort { color: var(--accent); }
+.vl-drop-chip.is-trash {
+  border-color: rgba(226, 112, 95, .4); color: rgba(255, 150, 150, .9);
+}
+.vl-drop-chip.is-trash.is-drop-hover {
+  border-color: #e2705f; color: #ffc0b3; background: rgba(226, 112, 95, .18);
+}
+
+/* 原地虚线框，虚线顺时针流动——和画匣卡片同一套观感。 */
+.vl-card.is-drag-origin {
+  opacity: .45;
+  border: 2px dashed transparent;
+  background-image:
+    repeating-linear-gradient(90deg, var(--accent) 0 8px, transparent 8px 16px),
+    repeating-linear-gradient(180deg, var(--accent) 0 8px, transparent 8px 16px),
+    repeating-linear-gradient(90deg, var(--accent) 0 8px, transparent 8px 16px),
+    repeating-linear-gradient(180deg, var(--accent) 0 8px, transparent 8px 16px);
+  background-size: 100% 2px, 2px 100%, 100% 2px, 2px 100%;
+  background-position: 0 0, 100% 0, 0 100%, 0 0;
+  background-repeat: no-repeat;
+  animation: hx-dash-flow 1.2s linear infinite;
+}
+
+/* 拖动中：禁选字、收起悬停预览（不然拖过卡片会弹一堆视频预览）。 */
+body.is-card-dragging { cursor: grabbing; user-select: none; -webkit-user-select: none; }
+body.is-card-dragging .vl-hover-preview { opacity: 0 !important; pointer-events: none; }
+
+/* 卡间插入线：拖到另一张卡左右半边时出现在那道缝隙上。 */
+.vl-insert-line {
+  position: fixed; width: 3px; border-radius: 2px;
+  background: var(--accent);
+  box-shadow: 0 0 14px var(--accent), 0 0 0 1px rgba(0, 0, 0, .45);
+  z-index: 9998; pointer-events: none;
+}
+
+/* 拖动幽灵卡片在排序态：换成竖向手柄的边框色，和「加入收藏夹」区分。 */
+.card-drag-ghost.is-sorting {
+  border-color: var(--accent);
+  border-style: dashed;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vl-card.is-drag-origin { animation: none; }
+}
+
+/* ============================================================
+   1.5.24：影匣详情 —— 双击播放去卡顿 / 引导线信息区 / 评分动效
+   ------------------------------------------------------------
+   主人反馈：
+   ① 双击播放的过渡动画依然卡；
+   ② 详情里展开的文字介绍重叠部分过多，可以用引导线拉到更远；
+   ③ 视频评分的交互反馈差，按键要做更多动效；
+   ④ 详情页评分、收藏的展示不完整；
+   ⑤ 部分视频根本没有统计观看次数、最近观看。
+   ============================================================ */
+
+/* ① 整屏 backdrop-filter 是 WebView2 上最贵的一笔（背后是几千张卡片的封面），
+   双击播放时它和视频解码抢同一帧，就是「卡一下」。视频详情不用模糊，用实色压暗。 */
+.modal-backdrop.is-video-backdrop {
+  backdrop-filter: none;
+  background: rgba(4, 5, 8, 0.88);
+  animation: fade-in 0.12s ease;
+}
+
+/* 从卡片位置展开：只动 transform / opacity，不拍整页快照。 */
+.video-detail.is-entering {
+  animation: vd-enter 0.26s cubic-bezier(0.22, 0.8, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+@keyframes vd-enter {
+  from {
+    opacity: 0;
+    transform: translate(var(--vd-dx, 0px), var(--vd-dy, 0px)) scale(var(--vd-scale, 0.92));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+/* 沉浸态是整屏，位移缩放会变成「从角落拉一张满屏图」，只做轻微压入。 */
+.video-detail.is-immersive.is-entering-immersive {
+  animation: vd-enter-immersive 0.2s ease-out both;
+}
+@keyframes vd-enter-immersive {
+  from { opacity: 0; transform: scale(0.972); }
+  to { opacity: 1; transform: none; }
+}
+
+/* 海报垫底：视频首帧没解出来之前看到的是它，不再是黑块。 */
+.video-detail-stage {
+  position: relative;
+}
+.video-detail-stage-poster {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  filter: saturate(0.92) brightness(0.82);
+  pointer-events: none;
+}
+.video-detail-player {
+  opacity: 0;
+  transition: opacity 0.22s ease;
+  position: relative;
+  z-index: 1;
+}
+.video-detail-player.is-frame-ready {
+  opacity: 1;
+}
+.video-detail-preparing {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  z-index: 1;
+}
+.video-detail-preparing-ring {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.18);
+  border-top-color: var(--accent);
+  animation: vl-spin 0.8s linear infinite;
+}
+
+/* ② 交互区：评分 / 收藏 / 收藏夹 */
+.vd-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.035), rgba(255, 255, 255, 0.012));
+}
+.vd-hero-rating {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.vd-hero-label {
+  font-size: 11px;
+  color: var(--muted);
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+.vd-stars {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  outline: none;
+  border-radius: 8px;
+}
+.vd-stars:focus-visible {
+  box-shadow: 0 0 0 2px rgba(232, 163, 92, 0.4);
+}
+.vd-star {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  background: none;
+  cursor: pointer;
+  color: var(--faint);
+  transition: color 0.12s ease, transform 0.12s ease;
+}
+.vd-star svg {
+  fill: transparent;
+  transition: fill 0.12s ease, transform 0.12s ease, filter 0.12s ease;
+}
+.vd-star:hover {
+  transform: translateY(-1px) scale(1.08);
+}
+.vd-star.is-on {
+  color: var(--accent);
+}
+.vd-star.is-on svg {
+  fill: currentColor;
+  filter: drop-shadow(0 0 5px rgba(232, 163, 92, 0.45));
+}
+.vd-star.is-bursting svg {
+  animation: vd-star-pop 0.34s var(--hx-ease-spring, cubic-bezier(0.34, 1.56, 0.64, 1));
+}
+@keyframes vd-star-pop {
+  0% { transform: scale(1); }
+  35% { transform: scale(1.42) rotate(-8deg); }
+  70% { transform: scale(0.94) rotate(3deg); }
+  100% { transform: scale(1); }
+}
+.vd-stars.is-busy .vd-star {
+  cursor: progress;
+}
+.vd-rating-num {
+  margin-left: 8px;
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  transition: color 0.15s ease;
+}
+.vd-rating-num em {
+  font-style: normal;
+  font-size: 10px;
+  color: var(--faint);
+}
+.vd-rating-num.is-preview {
+  color: var(--accent);
+}
+.vd-rating-word {
+  margin-left: 2px;
+  font-size: 10.5px;
+  color: var(--faint);
+  min-width: 42px;
+}
+.vd-rating-burst,
+.vd-fav-burst {
+  position: absolute;
+  left: 50%;
+  top: 40%;
+  pointer-events: none;
+}
+.vd-rating-burst > span,
+.vd-fav-burst > span {
+  position: absolute;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: vd-particle 0.5s ease-out forwards;
+}
+@keyframes vd-particle {
+  from { opacity: 1; transform: translate(0, 0) scale(1); }
+  to { opacity: 0; transform: translate(var(--sx), var(--sy)) scale(0.4); }
+}
+.vd-burst-sink {
+  position: absolute;
+  width: 0;
+  height: 0;
+  animation: vd-burst-tick 0.5s linear forwards;
+}
+
+.vd-hero-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.vd-fav {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 13px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease,
+    transform 0.12s ease;
+}
+.vd-fav svg { fill: transparent; transition: fill 0.15s ease; }
+.vd-fav:hover { transform: translateY(-1px); color: var(--text); }
+.vd-fav.is-on {
+  color: #f0788f;
+  border-color: rgba(240, 120, 143, 0.45);
+  background: rgba(240, 120, 143, 0.12);
+}
+.vd-fav.is-on svg {
+  fill: currentColor;
+  animation: vd-heart-beat 0.45s var(--hx-ease-spring, cubic-bezier(0.34, 1.56, 0.64, 1));
+}
+@keyframes vd-heart-beat {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.32); }
+  100% { transform: scale(1); }
+}
+.vd-collections {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  max-width: 320px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px dashed var(--border);
+  background: none;
+  color: var(--text-soft, var(--text));
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vd-collections:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.vd-collections em {
+  font-style: normal;
+  color: var(--faint);
+  font-size: 10px;
+}
+.vd-collections:hover em { color: var(--accent); }
+
+/* ② 统计条 */
+.vd-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.vd-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.022);
+}
+.vd-stat-label {
+  font-size: 10px;
+  color: var(--faint);
+  letter-spacing: 0.04em;
+}
+.vd-stat strong {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vd-stat strong.is-empty {
+  color: var(--faint);
+  font-weight: 500;
+}
+.vd-stat em {
+  font-style: normal;
+  font-size: 9.5px;
+  color: var(--faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vd-stat-bar {
+  position: relative;
+  display: block;
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.09);
+  overflow: hidden;
+  margin-top: 3px;
+}
+.vd-stat-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--accent), var(--accent-strong, #e8a35c));
+  transition: width 0.3s ease;
+}
+
+/* ③ 元信息：标签 —— 引导线 —— 值拉到右端 */
+.video-detail-meta {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 26px;
+  margin: 0;
+}
+.video-detail-meta .vd-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+}
+.video-detail-meta .vd-row.is-wide {
+  grid-column: 1 / -1;
+}
+.video-detail-meta .vd-row dt {
+  flex: 0 0 auto;
+  font-size: 10.5px;
+  color: var(--faint);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+.video-detail-meta .vd-leader {
+  flex: 1 1 auto;
+  min-width: 14px;
+  height: 0;
+  align-self: center;
+  border-bottom: 1px dotted color-mix(in srgb, var(--faint) 55%, transparent);
+}
+.video-detail-meta .vd-row dd {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin: 0;
+  text-align: right;
+  font-size: 12px;
+  color: var(--text-soft, var(--text));
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+}
+.video-detail-meta .vd-row dd.is-path {
+  font-family: "Cascadia Code", Consolas, monospace;
+  font-size: 10.5px;
+  color: var(--muted);
+  text-align: right;
+}
+
+/* 沉浸态只留画面：交互区与统计条一起收起来。 */
+.video-detail.is-immersive .vd-hero,
+.video-detail.is-immersive .vd-stats {
+  display: none;
+}
+
+/* 窄窗口：单列，引导线还在，只是不再并排。 */
+@media (max-width: 720px) {
+  .video-detail-meta { grid-template-columns: minmax(0, 1fr); }
+  .vd-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* ④ 卡片角标不再叠：已看完在左上，★ 在右上，时长在右下。 */
+.vl-badge.is-fav {
+  left: auto;
+  right: 6px;
+  top: 6px;
+  bottom: auto;
+  padding: 0 5px;
+  line-height: 1.5;
+}
+.vl-card .vl-meta { line-height: 1.45; }
+.vl-card .vl-tags { max-height: 38px; align-content: flex-start; }
+
+@media (prefers-reduced-motion: reduce) {
+  .video-detail.is-entering,
+  .video-detail.is-entering-immersive,
+  .vd-star.is-bursting svg,
+  .vd-fav.is-on svg,
+  .vd-rating-burst > span,
+  .vd-fav-burst > span {
+    animation: none;
+  }
+}
+
+/* 1.5.24 收口：dl 的旧规则是纵向排列，这里显式改回横向（否则 dt/线/dd 会竖着叠）。 */
+.video-detail-meta .vd-row {
+  flex-direction: row;
+}
+@keyframes vd-burst-tick {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}

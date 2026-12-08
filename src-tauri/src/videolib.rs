@@ -506,10 +506,20 @@ fn video_library_page_blocking(app: AppHandle, query: VideoQuery) -> Result<Vide
         where_sql.push_str(" AND v.favorite = 1");
     }
     let order = match query.sort.as_str() {
-        "duration" => "v.duration_sec DESC",
-        "rating" => "v.rating DESC, v.added_at DESC",
-        "name" => "v.file_name COLLATE NOCASE ASC",
-        _ => "v.added_at DESC, v.id DESC",
+        "duration" => "v.duration_sec DESC".to_string(),
+        "rating" => "v.rating DESC, v.added_at DESC".to_string(),
+        "name" => "v.file_name COLLATE NOCASE ASC".to_string(),
+        // 1.5.24：收藏夹内「整理顺序」——拖过的那批按 position 排，没拖过的
+        // （position 还是 0）接在后面按入库时间。没有选中收藏夹时退回入库时间。
+        "manual" if query.collection > 0 => format!(
+            "CASE WHEN COALESCE((SELECT cv.position FROM collection_videos cv \
+             WHERE cv.collection_id = {} AND cv.video_id = v.id), 0) > 0 THEN 0 ELSE 1 END ASC, \
+             COALESCE((SELECT cv.position FROM collection_videos cv \
+             WHERE cv.collection_id = {} AND cv.video_id = v.id), 0) ASC, \
+             v.added_at DESC, v.id DESC",
+            query.collection, query.collection
+        ),
+        _ => "v.added_at DESC, v.id DESC".to_string(),
     };
 
     let stats_key = format!("{where_sql}|{params:?}");
@@ -657,6 +667,11 @@ pub struct VideoDetail {
     pub collection_ids: Vec<i64>,
     /// 能不能用内置播放器直接播（WebView2 只认 mp4/webm/ogv 这一族）。
     pub playable: bool,
+    /// 1.5.24：影匣的整理编号（所在编号夹 / 夹内序号），详情里补齐「详细信息」。
+    pub folder_no: i64,
+    pub slot_no: i64,
+    /// 1.5.24：文件 mtime（秒），和入库时间一起判断「这片最近有没有动过」。
+    pub mtime: i64,
 }
 
 /// WebView2 内置 `<video>` 能直接解的容器。其余（mkv/avi/wmv/flv…）
@@ -692,7 +707,7 @@ fn video_detail_blocking(app: AppHandle, id: i64) -> Result<VideoDetail, String>
              v.mtime, v.container, v.codec_video, v.codec_audio, v.last_watched_at, v.watch_count, \
              v.source_url, v.source_author, v.source_site, \
              (SELECT c.path FROM video_covers c WHERE c.video_id = v.id LIMIT 1) AS cover, \
-             v.contact_sheet \
+             v.contact_sheet, v.folder_no, v.slot_no \
              FROM videos v WHERE v.id = ?1",
         )
         .map_err(|error| format!("准备视频详情查询失败：{error}"))?;
@@ -746,6 +761,9 @@ fn video_detail_blocking(app: AppHandle, id: i64) -> Result<VideoDetail, String>
                 source_site: row.get(22)?,
                 collections: Vec::new(),
                 collection_ids: Vec::new(),
+                folder_no: row.get(25)?,
+                slot_no: row.get(26)?,
+                mtime,
             })
         })
         .map_err(|error| format!("视频不存在或读取失败：{error}"))?;
@@ -1243,6 +1261,117 @@ pub async fn video_add_to_collection(id: i64, collection_id: i64) -> Result<(), 
     .await
 }
 
+/// 1.5.24：收藏夹内手工排序（影匣卡片拖拽落位）。
+///
+/// 主人点名「影匣的卡片拖拽完全没有实现」——拖到另一张卡上要能改顺序。
+/// 影匣库本来就有 `collection_videos.position` 这一列（影匣自己建夹内排序
+/// 用的），以前画匣写进去的一直是 0。这里只补「把位次写对」这一步：
+///
+/// - 传进来的是**当前已加载列表的新顺序**（拖完那一刻用户看到的顺序）；
+/// - 数据库里的全局顺序 = 现有位次（position>0 的按位次，其余按 added_at）；
+/// - 把传入这批 id 占用的**槽位**按升序取出来，依次填上新的先后——
+///   这样「第 1 页里把第 40 张拖到第 1 位」不会把这张卡扔到整个收藏夹的
+///   第 1 位（那是跨页误伤），只是在本页占用的这几个槽位里对调；
+/// - 只写 `collection_videos.position`，不动 videos 表、不动文件、不动 tags。
+#[tauri::command]
+pub async fn video_reorder_collection(collection_id: i64, ids: Vec<i64>) -> Result<(), String> {
+    run_write(move || {
+        if ids.is_empty() || collection_id <= 0 {
+            return Ok(());
+        }
+        let (mut conn, _) = open_db_rw()?;
+        let tx = conn
+            .transaction()
+            .map_err(|error| format!("开启事务失败：{error}"))?;
+        let current: Vec<i64> = {
+            let mut statement = tx
+                .prepare(
+                    "SELECT video_id FROM collection_videos WHERE collection_id = ?1 \
+                     ORDER BY CASE WHEN position > 0 THEN 0 ELSE 1 END, position ASC, added_at DESC",
+                )
+                .map_err(|error| format!("准备夹内顺序查询失败：{error}"))?;
+            let rows = statement
+                .query_map([collection_id], |row| row.get::<_, i64>(0))
+                .map_err(|error| format!("读取夹内顺序失败：{error}"))?;
+            rows.collect::<Result<Vec<i64>, _>>()
+                .map_err(|error| format!("解析夹内顺序失败：{error}"))?
+        };
+        // 取出这批视频在全局顺序里占的槽位（升序），按新顺序填回去。
+        let mut slots: Vec<usize> = ids
+            .iter()
+            .filter_map(|id| current.iter().position(|entry| entry == id))
+            .collect();
+        slots.sort_unstable();
+        for (slot, id) in slots.iter().zip(ids.iter()) {
+            tx.execute(
+                "UPDATE collection_videos SET position = ?1 WHERE collection_id = ?2 AND video_id = ?3",
+                rusqlite::params![(*slot as i64) + 1, collection_id, id],
+            )
+            .map_err(|error| format!("写入夹内位次失败：{error}"))?;
+        }
+        tx.commit().map_err(|error| format!("提交失败：{error}"))?;
+        Ok(())
+    })
+    .await
+}
+
+/// 1.5.24：记一次观看（管理员点名「影匣部分视频根本没有统计观看次数、
+/// 最近观看，详细信息都没导入」）。
+///
+/// 实测根因（不是字段缺失）：vault.db 里 `watch_count / last_watched_at /
+/// progress_sec` 三列一直都在，但**只有影匣自己的播放器会写**；在画匣里用
+/// 内置播放器看完，回到详情还是「— / 0 次」。2041 条在库视频里只有 124 条
+/// 有观看记录，全是影匣那边点出来的。
+///
+/// 这里补一条受控写入，语义与影匣 `db::videos::record_watch` 完全一致：
+/// - 会话去重：进度没前进（反复 seek / 重开同一个位置）不虚增次数；
+/// - 看完（≥95% 或显式 completed）置 completed；
+/// - 顺带写 watch_history，影匣那边的「历史」也能看到；
+/// - 不动路径、不动 tag、不做物理操作。
+#[tauri::command]
+pub async fn video_record_watch(
+    id: i64,
+    progress: f64,
+    duration: f64,
+    completed: bool,
+) -> Result<(), String> {
+    run_write(move || {
+        let (conn, _) = open_db_rw()?;
+        let current: (f64, i64, f64) = conn
+            .query_row(
+                "SELECT progress_sec, watch_count, duration_sec FROM videos WHERE id = ?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .map_err(|error| format!("读取观看进度失败：{error}"))?;
+        let duration = if duration > 0.0 { duration } else { current.2 };
+        // 播放器上报的进度偶尔会略微超过时长（最后一帧），夹一下免得写出脏值。
+        let progress = if duration > 0.0 {
+            progress.max(0.0).min(duration + 1.0)
+        } else {
+            progress.max(0.0)
+        };
+        let finished = completed || (duration > 0.0 && progress >= duration * 0.95);
+        // 只有真正前进了才算新的观看会话（与影匣同一条判定）。
+        let new_session = current.1 == 0 || progress < current.0 * 0.5 || progress <= 1.0;
+        let count = current.1 + i64::from(new_session);
+        conn.execute(
+            "UPDATE videos SET progress_sec = ?2, watch_count = ?3, last_watched_at = ?4, \
+             completed = CASE WHEN ?5 = 1 THEN 1 ELSE completed END WHERE id = ?1",
+            rusqlite::params![id, progress, count, now_secs(), i64::from(finished)],
+        )
+        .map_err(|error| format!("写入观看记录失败：{error}"))?;
+        // 历史表由影匣建，个别老库可能没有：写不进去不影响主记录。
+        let _ = conn.execute(
+            "INSERT INTO watch_history (video_id, watched_at, from_sec, to_sec, finished) \
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            rusqlite::params![id, now_secs(), current.0, progress, i64::from(finished)],
+        );
+        Ok(())
+    })
+    .await
+}
+
 /// 回收站：软删 / 还原（影匣的 trashed 字段）。
 #[tauri::command]
 pub async fn video_set_trashed(ids: Vec<i64>, trashed: bool) -> Result<usize, String> {
@@ -1301,6 +1430,14 @@ fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|value| value.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+/// 影匣库里 `added_at / last_watched_at` 都是**秒**，写的时候别混进毫秒。
+fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|value| value.as_secs() as i64)
         .unwrap_or(0)
 }
 

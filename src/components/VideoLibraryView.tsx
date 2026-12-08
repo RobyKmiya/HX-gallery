@@ -16,10 +16,15 @@ import { useLayoutEffect, useCallback, useEffect, useMemo, useRef, useState } fr
 import { assetUrl, api, vcoverUrl, vhumbUrl } from "../api";
 import { motionIsOff, startViewTransition } from "../motion";
 import { startHoverPreview, stopHoverPreview } from "./VideoHoverPreview";
+import { attachDragFollow } from "../card-drag";
 import { dragRegionProps } from "../window-drag";
 import ContextMenu, { SEP, item as menuItem } from "./ContextMenu";
 import { holoActiveFor, readHoloStrength } from "./PersonalizeSettings";
-import VideoDetailPanel from "./VideoDetailPanel";
+import VideoDetailPanel, {
+  prefetchVideoDetail,
+  type OriginRect,
+  type VideoSeed,
+} from "./VideoDetailPanel";
 import { CloseIcon, DownloadIcon, SearchIcon } from "./Icons";
 
 /**
@@ -210,6 +215,19 @@ function coverSrc(item: VideoItem): string {
   return "";
 }
 
+/**
+ * 1.5.24：悬停 200ms 就先把详情查进缓存。
+ *
+ * 主人在列表上「看一眼 → 双击」，从悬停到双击一般 400ms 以上，
+ * 这段时间足够把 open DB + 25 列查完。真正打开时命中缓存，
+ * 双击的那一帧只做「画面板」，不再等磁盘 —— 这是去卡顿的第一段。
+ */
+let preloadTimer = 0;
+function schedulePrefetch(id: number): void {
+  window.clearTimeout(preloadTimer);
+  preloadTimer = window.setTimeout(() => prefetchVideoDetail(id), 200);
+}
+
 export default function VideoLibraryView({
   active,
   initialCollection = 0,
@@ -288,15 +306,30 @@ export default function VideoLibraryView({
     setCollectionState(id);
     onCollectionChange?.(id);
   };
+  /**
+   * 1.5.24：离开收藏夹后「整理顺序」自动退回最近入库——
+   * 全部视频没有稳定的手工位次，留着这个选项只会查出一个奇怪的顺序。
+   */
+  useEffect(() => {
+    if (collection === 0 && sort === "manual") setSort("added");
+  }, [collection, sort]);
   const [collections, setCollections] = useState<
     { id: number; name: string; group: string; count: number }[]
   >([]);
   const [page, setPage] = useState(1);
+  /** 1.5.24：已加载到第几页（回调里要读，state 会滞后一拍）。 */
+  const pageRef = useRef(1);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [ctx, setCtx] = useState<{ x: number; y: number; item: VideoItem } | null>(null);
   /** 1.4.11：详情面板目标（autoPlay = 双击进来的，直接进沉浸播放）。 */
-  const [detailTarget, setDetailTarget] = useState<{ id: number; autoPlay: boolean } | null>(null);
+  const [detailTarget, setDetailTarget] = useState<{
+    id: number;
+    autoPlay: boolean;
+    /** 1.5.24：列表字段 + 卡片矩形，用来秒开与展开动画。 */
+    seed?: VideoSeed | null;
+    originRect?: OriginRect | null;
+  } | null>(null);
   /**
    * 1.4.20（管理员点名「影匣的框选播放没有排序队列，无法按需开始播放多个视频，
    * 只能一个一个放」）：
@@ -329,6 +362,8 @@ export default function VideoLibraryView({
   const loadingRef = useRef(false);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const gridRef = useRef<HTMLDivElement | null>(null);
+  /** 1.5.24：最外层滚动容器（刷新后要把滚动位置还原，不许跳回顶部）。 */
+  const wrapRef = useRef<HTMLDivElement | null>(null);
   /** 当前查询条件（切条件时重置分页，避免旧结果拼进新结果）。 */
   const queryKeyRef = useRef("");
 
@@ -386,8 +421,19 @@ export default function VideoLibraryView({
         setRoot(data.root);
         setTagged(data.tagged);
         setWithThumb(data.with_thumb);
-        setItems((prev) => (replace ? data.items : [...prev, ...data.items]));
+        setItems((prev) => {
+          if (replace) return data.items;
+          /*
+            1.5.24：续载时去重。
+            回收站是「就地摘掉」，被删的条目从列表里消失后，后端每页的 OFFSET
+            会整体前移一格，下一页的开头会把人已经看过的条目再带回来一次。
+            这里按 id 去重，滚动续载不会出现重影。
+          */
+          const seen = new Set(prev.map((entry) => entry.id));
+          return [...prev, ...data.items.filter((entry) => !seen.has(entry.id))];
+        });
         setPage(nextPage);
+        pageRef.current = nextPage;
         // 1.4.20：第一页写进缓存，下次切回来先用它瞬间渲染。
         if (replace && nextPage === 1) {
           rememberVideoList(
@@ -440,6 +486,114 @@ export default function VideoLibraryView({
     },
     [search, sort, collection, favoriteOnly],
   );
+
+  /** 当前查询条件的前缀（PAGE_CACHE 的 key 由它 + 页码组成）。 */
+  const cachePrefix = `${search}|${sort}|${collection}|${favoriteOnly}|`;
+
+  /**
+   * 1.5.24（主人 2026-12-08「移入回收站后会自动翻页到最顶了，不方便继续修改」）：
+   *
+   * 以前移入回收站、改评分、加收藏之后统一走 `load(1, true)`——
+   * items 被换成第 1 页那 48 条，已加载的 2~3 屏全丢，滚动条被夹回顶部，
+   * 连着整理一排视频时每点一次就得重新滚回来。
+   *
+   * 现在分两条路：
+   * - `dropFromList`：软删/移出之后**就地摘掉**这几张卡，页数与滚动位置都不动；
+   * - `refreshWindow`：其它改动（评分/收藏/收藏夹）重新拉**已加载的那几页**，
+   *   拉完把滚动位置还原（列表高度基本不变，不会跳）。
+   */
+  const dropFromList = useCallback((ids: number[]) => {
+    if (ids.length === 0) return;
+    const gone = new Set(ids);
+    setItems((prev) => prev.filter((entry) => !gone.has(entry.id)));
+    setTotal((prev) => Math.max(0, prev - ids.length));
+    setSelectedIds((prev) => prev.filter((id) => !gone.has(id)));
+    // 缓存里也摘掉，否则「加载更多」会把已经删掉的条目再拼回来。
+    for (const key of [...PAGE_CACHE.keys()]) {
+      if (!key.startsWith(cachePrefix)) continue;
+      const hit = PAGE_CACHE.get(key);
+      if (!hit) continue;
+      PAGE_CACHE.set(key, {
+        at: hit.at,
+        data: {
+          ...hit.data,
+          total: Math.max(0, hit.data.total - ids.length),
+          items: hit.data.items.filter((entry) => !gone.has(entry.id)),
+        },
+      });
+    }
+  }, [cachePrefix]);
+
+  const refreshWindow = useCallback(async () => {
+    const pageCount = Math.max(1, pageRef.current);
+    const scroller = wrapRef.current;
+    const top = scroller?.scrollTop ?? 0;
+    loadingRef.current = true;
+    try {
+      const pages: VideoPageData[] = [];
+      for (let index = 1; index <= pageCount; index += 1) {
+        const data = await api.videoLibraryPage({
+          search,
+          sort,
+          collection,
+          favorite_only: favoriteOnly,
+          page: index,
+          pageSize,
+        });
+        pages.push(data);
+        PAGE_CACHE.set(pageKey(search, sort, collection, favoriteOnly, index), {
+          at: Date.now(),
+          data,
+        });
+      }
+      const first = pages[0];
+      if (!first) return;
+      const seen = new Set<number>();
+      const merged = pages
+        .flatMap((entry) => entry.items)
+        .filter((entry) => {
+          if (seen.has(entry.id)) return false;
+          seen.add(entry.id);
+          return true;
+        });
+      setTotal(first.total);
+      setRoot(first.root);
+      setTagged(first.tagged);
+      setWithThumb(first.with_thumb);
+      setItems(merged);
+      setPage(pageCount);
+      pageRef.current = pageCount;
+      rememberVideoList(`${search}|${sort}|${collection}|${favoriteOnly}`, {
+        items: first.items,
+        total: first.total,
+        root: first.root,
+        tagged: first.tagged,
+        withThumb: first.with_thumb,
+        at: Date.now(),
+      });
+      // 位置还原放到下一帧：刚换完 items 时高度还没算出来。
+      window.requestAnimationFrame(() => {
+        if (scroller) scroller.scrollTop = top;
+      });
+    } catch {
+      // 刷新失败不动现状：列表还是原来那份，不把用户的位置弄丢。
+    } finally {
+      loadingRef.current = false;
+    }
+  }, [collection, favoriteOnly, search, sort]);
+
+  /**
+   * 1.5.24：详情里连点几颗星会连发几次刷新——合并成一次（350ms 内多次只跑一遍），
+   * 免得列表被反复重排、封面闪。
+   */
+  const changeTimerRef = useRef(0);
+  const scheduleWindowRefresh = useCallback(() => {
+    window.clearTimeout(changeTimerRef.current);
+    changeTimerRef.current = window.setTimeout(() => {
+      void refreshWindow();
+    }, 350);
+  }, [refreshWindow]);
+  useEffect(() => () => window.clearTimeout(changeTimerRef.current), []);
 
   useEffect(() => {
     if (!active) return;
@@ -686,31 +840,66 @@ export default function VideoLibraryView({
   );
 
   /**
-   * 1.4.21：影匣卡片拖拽（管理员点名第 4 项「影匣拖拽内容跟进，效仿画匣拖拽」）。
+   * 1.5.24：影匣卡片拖拽**重做**（主人 2026-12-08 点名「影匣的卡片拖拽完全
+   * 没有实现，这个是要做的」）。
    *
-   * 和画匣同一套纪律：
-   * - 12px / 120ms 双门槛，单击/双击/拖拽不打架；
-   * - 拖动中只改幽灵卡片的 transform，不 setState；
-   * - 落点用 elementFromPoint + data-drop-* 属性；
-   * - 拖出窗口 → 用系统播放器打开（影匣没有「新窗口阅读」的概念）。
+   * 上一版（1.4.21/1.5.21）的问题不是「落点少」，是**手感根本看不出来**：
+   * - 幽灵卡片在 pointerdown 就挂出来，点一下也会闪一下，拖起来却只有一个小标签；
+   * - 原地没有虚线框（CSS 只写了 `.archive-card.is-drag-origin`，影匣卡片是
+   *   `.vl-card`，一条规则都没命中）；
+   * - 落点元素从不加 `is-drop-hover`，拖到收藏夹/回收站上界面毫无反应；
+   * - 拖到另一张卡片上什么都不会发生（不能排序）；
+   * - 移入回收站之后统一 `load(1, true)`，把列表打回第一页。
+   *
+   * 现在按画匣同一套骨架重写，并且把「拖到卡片上 = 调整整理顺序」做出来：
+   * 1. 12px / 120ms 双门槛，过了门槛才挂幽灵（单击、双击不再闪）；
+   * 2. 阻尼跟随（`attachDragFollow`，rAF 插值），原地虚线框顺时针流动；
+   * 3. 落点用 `data-drop-*` 表 + `elementFromPoint`，命中的元素真的点亮；
+   * 4. 收藏夹视图 + 「整理顺序」时，拖到卡片左右半边出现插入线，松手落位；
+   * 5. 拖到回收站 = 软删，**就地摘卡**，不再跳回第一页；
+   * 6. 拖出窗口 = 系统播放器打开；拖到标签条 = 新标签播放；Esc 取消。
    */
   const startVideoDrag = useCallback(
     (item: VideoItem, event: React.PointerEvent) => {
       if (event.button !== 0) return;
-      if ((event.target as HTMLElement).closest("button")) return;
+      if ((event.target as HTMLElement).closest("button, input, select, textarea, a")) return;
       const startX = event.clientX;
       const startY = event.clientY;
       const startedAt = performance.now();
       const originEl = event.currentTarget as HTMLElement;
-      let moved = false;
-
-      const ghost = document.createElement("div");
-      ghost.className = "card-drag-ghost";
+      /** 多选状态下拖一张 = 拖整批。 */
       const dragIds = selectedIds.includes(item.id) ? [...selectedIds] : [item.id];
-      ghost.textContent = dragIds.length > 1 ? `${dragIds.length} 个视频` : item.name;
-      ghost.style.left = `${startX}px`;
-      ghost.style.top = `${startY}px`;
-      document.body.appendChild(ghost);
+      /** 只有「收藏夹 + 整理顺序」才有稳定的手工位次，才允许卡间排序。 */
+      const manualSort = sort === "manual" && collection > 0;
+
+      let moved = false;
+      let ghost: HTMLDivElement | null = null;
+      let follow: { move: (x: number, y: number) => void; cleanup: () => void } | null = null;
+      let lastHost: HTMLElement | null = null;
+      /** 松手时插到哪张卡的前/后（null = 不排序）。 */
+      let insertAnchor: { id: number; before: boolean } | null = null;
+
+      /*
+        插入线：拖动中只改 style（不 setState），和框选矩形同一套做法。
+        挂在 body 上，position: fixed，跟着目标卡的边缘走。
+      */
+      const line = document.createElement("div");
+      line.className = "vl-insert-line";
+      line.style.display = "none";
+      document.body.appendChild(line);
+
+      const cleanupLine = () => {
+        line.remove();
+        originEl.classList.remove("is-drag-origin");
+        document.body.classList.remove("is-card-dragging");
+      };
+
+      const highlight = (host: HTMLElement | null) => {
+        if (lastHost === host) return;
+        lastHost?.classList.remove("is-drop-hover");
+        host?.classList.add("is-drop-hover");
+        lastHost = host;
+      };
 
       const onMove = (moveEvent: PointerEvent) => {
         const dx = moveEvent.clientX - startX;
@@ -720,21 +909,58 @@ export default function VideoLibraryView({
           if (performance.now() - startedAt < 120) return;
           moved = true;
           originEl.classList.add("is-drag-origin");
+          document.body.classList.add("is-card-dragging");
+          ghost = document.createElement("div");
+          ghost.className = "card-drag-ghost";
+          ghost.textContent = dragIds.length > 1 ? `${dragIds.length} 个视频` : item.name;
+          ghost.style.left = `${startX}px`;
+          ghost.style.top = `${startY}px`;
+          document.body.appendChild(ghost);
+          follow = attachDragFollow(ghost, startX, startY);
+          // 真进拖拽态：把卡片上还没落地的单击定时器清掉，拖完不弹详情。
           window.dispatchEvent(new CustomEvent("huaxia:cancel-card-click"));
         }
-        ghost.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+        follow?.move(moveEvent.clientX, moveEvent.clientY);
+
         const under = document.elementFromPoint(moveEvent.clientX, moveEvent.clientY);
-        const host = under?.closest<HTMLElement>("[data-drop-action]");
-        ghost.dataset.dropLabel = host?.dataset.dropLabel ?? "";
-        ghost.classList.toggle("has-target", Boolean(host));
+        const host = under?.closest<HTMLElement>("[data-drop-action]") ?? null;
+        highlight(host);
+
+        // 没有落在显式落点上时，看是不是落在另一张卡片上（卡间插入排序）。
+        insertAnchor = null;
+        const cardEl =
+          host ? null : (under?.closest<HTMLElement>("[data-card-id]") ?? null);
+        if (manualSort && cardEl) {
+          const anchorId = Number(cardEl.dataset.cardId ?? 0);
+          if (anchorId > 0 && !dragIds.includes(anchorId)) {
+            const rect = cardEl.getBoundingClientRect();
+            const before = moveEvent.clientX < rect.left + rect.width / 2;
+            insertAnchor = { id: anchorId, before };
+            line.style.display = "block";
+            line.style.left = `${before ? rect.left - 4 : rect.right + 2}px`;
+            line.style.top = `${rect.top}px`;
+            line.style.height = `${rect.height}px`;
+          }
+        }
+        if (!insertAnchor) line.style.display = "none";
+
+        if (ghost) {
+          const label = host?.dataset.dropLabel ?? "";
+          ghost.dataset.dropLabel = label;
+          ghost.classList.toggle("has-target", Boolean(host) || Boolean(insertAnchor));
+          ghost.classList.toggle("is-sorting", Boolean(insertAnchor));
+        }
       };
 
       const finish = (upEvent: PointerEvent) => {
         window.removeEventListener("pointermove", onMove, true);
         window.removeEventListener("pointerup", finish, true);
-        originEl.classList.remove("is-drag-origin");
-        ghost.remove();
-        // 1.4.21：拖拽松手后同样屏蔽补发的 click，否则详情当场弹出来。
+        window.removeEventListener("keydown", onKey, true);
+        follow?.cleanup();
+        ghost?.remove();
+        cleanupLine();
+        highlight(null);
+        // 拖拽松手后屏蔽浏览器补发的 click，否则详情当场弹出来。
         if (moved) suppressCardClickRef.current = performance.now();
         if (!moved) return;
 
@@ -753,42 +979,103 @@ export default function VideoLibraryView({
           .elementFromPoint(upEvent.clientX, upEvent.clientY)
           ?.closest<HTMLElement>("[data-drop-action]");
         const action = host?.dataset.dropAction;
+
         if (action === "trash") {
-          // 1.4.28：影画匣合并后允许受控写入——拖进回收站 = 软删（可还原）。
+          // 受控写入：拖进回收站 = 软删（可还原）。删完**就地摘卡**。
           void api
             .videoSetTrashed(dragIds, true)
             .then(() => {
-              onNotify?.("已移入影匣回收站", "success");
-              void load(1, true);
+              onNotify?.(
+                dragIds.length > 1
+                  ? `已把 ${dragIds.length} 个视频移入回收站`
+                  : "已移入影匣回收站",
+                "success",
+              );
+              dropFromList(dragIds);
             })
             .catch((e) => setError(String(e)));
           return;
         }
+
         if (action === "collection") {
           const collectionId = Number(host?.dataset.dropId ?? 0);
           if (collectionId > 0) {
-            void Promise.all(dragIds.map((id) => api.videoAddToCollection(id, collectionId)))
+            void Promise.all(
+              dragIds.map((id) => api.videoAddToCollection(id, collectionId)),
+            )
               .then(() => {
                 onNotify?.(
-                  `已把 ${dragIds.length} 个视频加入「${host?.dataset.dropLabel ?? "收藏夹"}」`,
+                  dragIds.length > 1
+                    ? `已把 ${dragIds.length} 个视频加入「${host?.dataset.dropLabel ?? "收藏夹"}」`
+                    : `已加入「${host?.dataset.dropLabel ?? "收藏夹"}」`,
                   "success",
                 );
-                void load(1, true);
+                // 只刷新侧栏计数，不动列表位置。
+                void api
+                  .videoCollections()
+                  .then((data) => setCollections(data.items))
+                  .catch(() => {});
               })
               .catch((e) => setError(String(e)));
           }
           return;
         }
+
         if (action === "newtab") {
           openDetail(item, true);
           return;
         }
+
+        // 卡间插入排序：本地先落位（立刻看到结果），再写收藏夹位次。
+        if (manualSort && insertAnchor) {
+          const anchor = insertAnchor as { id: number; before: boolean };
+          const list = items;
+          const moving = list.filter((entry) => dragIds.includes(entry.id));
+          const rest = list.filter((entry) => !dragIds.includes(entry.id));
+          const anchorAt = rest.findIndex((entry) => entry.id === anchor.id);
+          if (anchorAt >= 0 && moving.length > 0) {
+            const at = anchor.before ? anchorAt : anchorAt + 1;
+            const next = [...rest.slice(0, at), ...moving, ...rest.slice(at)];
+            setItems(next);
+            // 旧顺序的缓存必须清掉，否则「加载更多」会把老页拼回来。
+            for (const key of [...PAGE_CACHE.keys()]) {
+              if (key.startsWith(cachePrefix)) PAGE_CACHE.delete(key);
+            }
+            void api
+              .videoReorderCollection(
+                collection,
+                next.map((entry) => entry.id),
+              )
+              .catch((e) => setError(String(e)));
+            onNotify?.("整理顺序已保存", "success");
+          }
+          return;
+        }
+      };
+
+      const onKey = (keyEvent: KeyboardEvent) => {
+        if (keyEvent.key !== "Escape") return;
+        keyEvent.preventDefault();
+        moved = false;
+        follow?.cleanup();
+        ghost?.remove();
+        cleanupLine();
+        highlight(null);
+        window.removeEventListener("pointermove", onMove, true);
+        window.removeEventListener("pointerup", finish, true);
+        window.removeEventListener("keydown", onKey, true);
       };
 
       window.addEventListener("pointermove", onMove, true);
       window.addEventListener("pointerup", finish, true);
+      window.addEventListener("keydown", onKey, true);
     },
-    [onNotify, selectedIds],
+    /*
+      openDetail 在本组件里声明在下面（同一作用域、运行时才取值），
+      放进依赖数组会在创建期读到 TDZ，所以不列它。
+    */
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [onNotify, selectedIds, sort, collection, items, dropFromList, cachePrefix],
   );
 
   /**
@@ -842,13 +1129,36 @@ export default function VideoLibraryView({
     (item: VideoItem, autoPlay: boolean, source?: HTMLElement | null) => {
       // M8.6：卡面 → 详情头部大图的共享元素转场（与图片详情同一套空间逻辑）。
       const thumb = source?.querySelector<HTMLElement>(".vl-thumb") ?? null;
+      // 1.5.24：列表字段先当种子，面板第一帧就能画出海报/标题（不再转圈）。
+      const seed: VideoSeed = {
+        id: item.id,
+        path: item.path,
+        name: item.name,
+        duration: item.duration,
+        width: item.width,
+        height: item.height,
+        bytes: item.bytes,
+        rating: item.rating,
+        progress: item.progress,
+        completed: item.completed,
+        favorite: item.favorite,
+        note: item.note,
+        tags: item.tags,
+        thumb: item.thumb,
+        cover: item.cover,
+        addedAt: item.added_at,
+      };
+      const rect = thumb?.getBoundingClientRect() ?? null;
+      const originRect: OriginRect | null = rect
+        ? { left: rect.left, top: rect.top, width: rect.width, height: rect.height }
+        : null;
       const clear = () => {
         if (thumb) thumb.style.viewTransitionName = "";
       };
       if (thumb && !motionIsOff()) thumb.style.viewTransitionName = "hx-video-cover";
       const open = () => {
         clear();
-        setDetailTarget({ id: item.id, autoPlay });
+        setDetailTarget({ id: item.id, autoPlay, seed, originRect });
       };
       if (!thumb) {
         open();
@@ -874,17 +1184,17 @@ export default function VideoLibraryView({
     };
   }, [detailTarget]);
 
-  const handleCardClick = (item: VideoItem) => {
+  const handleCardClick = (item: VideoItem, source?: HTMLElement | null) => {
     clearClickTimer();
     clickTimerRef.current = window.setTimeout(() => {
       clickTimerRef.current = null;
-      openDetail(item, false);
+      openDetail(item, false, source);
     }, 240);
   };
 
-  const handleCardDoubleClick = (item: VideoItem) => {
+  const handleCardDoubleClick = (item: VideoItem, source?: HTMLElement | null) => {
     clearClickTimer();
-    openDetail(item, true);
+    openDetail(item, true, source);
   };
 
   const cards = useMemo(
@@ -915,6 +1225,7 @@ export default function VideoLibraryView({
                 : undefined
             }
             onPointerDown={(event) => startVideoDrag(item, event)}
+            onPointerEnter={() => schedulePrefetch(item.id)}
             onClick={(event) => {
               // 1.4.21：刚框选/刚拖拽完，浏览器补发的 click 不算「点卡片」。
               if (performance.now() - suppressCardClickRef.current < 300) return;
@@ -924,11 +1235,11 @@ export default function VideoLibraryView({
                 toggleSelect(item.id, event);
                 return;
               }
-              handleCardClick(item);
+              handleCardClick(item, event.currentTarget);
             }}
-            onDoubleClick={() => {
+            onDoubleClick={(event) => {
               if (performance.now() - suppressCardClickRef.current < 300) return;
-              handleCardDoubleClick(item);
+              handleCardDoubleClick(item, event.currentTarget);
             }}
             onContextMenu={(event) => {
               event.preventDefault();
@@ -986,7 +1297,7 @@ export default function VideoLibraryView({
   );
 
   return (
-    <div className="vl-wrap">
+    <div className="vl-wrap" ref={wrapRef}>
       {/* 1.4.14：框选矩形（与画匣同一套，拖动中只改 style）。 */}
       <div
         ref={marqueeRef}
@@ -1072,6 +1383,8 @@ export default function VideoLibraryView({
               <option value="duration">时长</option>
               <option value="rating">评分</option>
               <option value="name">文件名</option>
+              {/* 1.5.24：只有选了收藏夹才有稳定的手工位次，拖动排序才存得住。 */}
+              {collection > 0 ? <option value="manual">整理顺序（可拖动）</option> : null}
             </select>
           </label>
           {/* 1.4.5：只看收藏——同步影匣的 favorite 字段。 */}
@@ -1138,16 +1451,21 @@ export default function VideoLibraryView({
         </div>
       ) : null}
 
-      {/* 1.4.28：影匣收藏夹落点行——把视频卡拖到 chip 上即可加入。 */}
-      {collections.length > 0 ? (
-        <div className="vl-drop-chips" aria-label="收藏夹落点">
+      {/*
+        1.5.24：拖拽落点行——收藏夹 + 回收站都放成 chip。
+        以前回收站只有侧栏那一行能接（工作台标签形态根本没有侧栏），
+        拖到手边没地方落，看起来就是「拖拽没实现」。
+      */}
+      {(
+        <div className="vl-drop-chips" aria-label="拖拽落点">
+          <span className="vl-drop-hint">拖卡片到这里：</span>
           {collections.slice(0, 14).map((entry) => (
             <span
               key={entry.id}
               className="vl-drop-chip"
               data-drop-action="collection"
               data-drop-id={entry.id}
-              data-drop-label={entry.name}
+              data-drop-label={`加入「${entry.name}」`}
               title={`拖视频到这里 → 加入「${entry.name}」`}
             >
               {entry.group ? `${entry.group} / ` : ""}
@@ -1155,8 +1473,19 @@ export default function VideoLibraryView({
               <em>{entry.count}</em>
             </span>
           ))}
+          <span
+            className="vl-drop-chip is-trash"
+            data-drop-action="trash"
+            data-drop-label="移入回收站"
+            title="拖视频到这里 → 移入影匣回收站（软删，可在回收站还原）"
+          >
+            回收站
+          </span>
+          {sort === "manual" && collection > 0 ? (
+            <span className="vl-drop-hint is-sort">拖到另一张卡片上可调整顺序</span>
+          ) : null}
         </div>
-      ) : null}
+      )}
 
       <div
         className={`vl-grid${selectedIds.length > 0 ? " has-selection" : ""}`}
@@ -1292,13 +1621,24 @@ export default function VideoLibraryView({
         <VideoDetailPanel
           id={detailTarget.id}
           autoPlay={detailTarget.autoPlay}
+          seed={detailTarget.seed}
+          originRect={detailTarget.originRect}
           onClose={() => {
             setDetailTarget(null);
             setPlayQueue([]);
             setQueueIndex(0);
           }}
           onNotify={onNotify}
-          onChanged={() => void load(1, true)}
+          /* 1.5.24：改评分/收藏/收藏夹只重拉已加载的那几页并还原滚动位置；
+             移入回收站只摘掉这一张卡，两者都不许把列表打回第一页。 */
+          onChanged={scheduleWindowRefresh}
+          onTrashed={(trashedId) => {
+            dropFromList([trashedId]);
+            void api
+              .videoCollections()
+              .then((data) => setCollections(data.items))
+              .catch(() => {});
+          }}
           /* 1.4.20：队列播放——播完自动接下一个。 */
           queuePosition={
             playQueue.length > 1
