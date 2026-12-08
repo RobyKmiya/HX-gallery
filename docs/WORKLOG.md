@@ -103,3 +103,5 @@ src-tauri/target/debug/galleryctl.exe --library "F:/Hthings/BENZI" stats
 - 2026-12-08 1.5.23：主人补充「卡片悬浮的查看详情按钮巨大无比」——删掉 ArchiveCard 里的 .archive-quick.is-details 按钮（open 入口已够多：单击/双击/右键菜单/键盘），同时清掉 cards.css 里 is-details 的全部样式（含 reduced-motion 分支，顺手修回被正则删掉的 media 闭合括号）。
 
 - 2026-12-08 1.5.24：主人第三轮反馈两条——①「移入回收站后自动翻页到最顶」根治：画匣改重载当前页（删空才退页），影匣拆成 `dropFromList` 就地摘卡 + `refreshWindow` 只刷已加载窗口并还原滚动，续载按 id 去重；②**影匣卡片拖拽重做**：门槛后才挂幽灵、阻尼跟随、原地虚线（补 `.vl-card` 规则）、落点 `is-drop-hover` 真点亮、新增回收站 chip、多选整批拖、Esc 取消、拖出窗口用系统播放器，并新增「卡间插入排序」——收藏夹 + 整理顺序下拖到卡片左右半边出插入线，落位写 `collection_videos.position`（新命令 `video_reorder_collection`，槽位对齐不跨页误伤）。同时收尾上一轮未提交的 1.5.24 详情改造（seed 秒开 + hover 预热、入场从卡片矩形展开、`video_record_watch` 观看记录回写、编号夹/位次/mtime 详细信息、评分与收藏粒子动效）。日志 docs/logs/2026-12-08-1.5.24-owner-round3.md
+
+- 2026-12-08 1.5.25：补一条影匣卡片的 memo 依赖 —— `cards = useMemo(..., [items, showCardInfo])` 把 `selectedIds` 和 `startVideoDrag`/`handleCardClick` 全挡在外面，于是 ctrl 多选后高亮不刷新、拖拽回调还是旧闭包（多选只拖得动一张）。补齐依赖后选中态与整批拖拽都按最新状态走。安装包 sha256 `ea856a14…b9a9`（与 Release 资产摘要一致），FileVersion 实读 1.5.25，启动 Responding。
