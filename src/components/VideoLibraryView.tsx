@@ -1293,7 +1293,22 @@ export default function VideoLibraryView({
           </div>
         );
       }),
-    [items, showCardInfo],
+    /*
+      1.5.24：这里以前只依赖 [items, showCardInfo]。
+      于是 setSelectedIds 之后卡片用的是**旧闭包**：选中高亮不刷新、
+      onPointerDown 里的 startVideoDrag 还拿着旧的 selectedIds（多选拖拽只拖得动一张）。
+      把用到的 state 与回调全列上，别再让 memo 挡住更新。
+    */
+    [
+      items,
+      showCardInfo,
+      selectedIds,
+      holoOn,
+      holoStrength,
+      startVideoDrag,
+      handleCardClick,
+      handleCardDoubleClick,
+    ],
   );
 
   return (
