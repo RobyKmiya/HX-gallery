@@ -356,30 +356,8 @@
   transition-delay: 0s;
 }
 
-/* 「查看详情」保留居中定位，但现在是第三个可聚焦快捷按钮。 */
-.archive-quick.is-details {
-  /* App.css 的旧 .archive-hover-hint 带 pointer-events:none；升级成真实按钮后
-   * 必须恢复命中，否则按钮可见却点不到。 */
-  pointer-events: auto;
-  right: auto;
-  left: 50%;
-  bottom: 34%;
-  width: auto;
-  height: auto;
-  padding: 6px 14px;
-  border-radius: var(--rd-pill);
-  transform: translate(-50%, 8px) scale(0.9);
-}
 
-.archive-card:hover .archive-quick.is-details,
-.archive-card:focus-within .archive-quick.is-details,
-.archive-quick.is-details:focus-visible {
-  transform: translate(-50%, 0) scale(1);
-}
 
-.archive-quick.is-details:active {
-  transform: translate(-50%, 0) scale(0.94);
-}
 
 .archive-quick:hover {
   background: var(--accent);
@@ -622,24 +600,5 @@
     transform: none;
     transition: opacity 1ms linear;
     transition-delay: 0s;
-  }
-
-  .archive-quick.is-details,
-  .archive-card:hover .archive-quick.is-details,
-  .archive-card:focus-within .archive-quick.is-details,
-  .archive-quick.is-details:focus-visible {
-    transform: translate(-50%, 0);
-  }
-
-  .archive-quick.is-receipting > svg,
-  .rating-badge.is-receipting > svg,
-  .archive-receipt-particle,
-  .archive-receipt-flash {
-    animation: none;
-  }
-
-  .archive-receipt,
-  .archive-receipt-flash {
-    display: none;
   }
 }

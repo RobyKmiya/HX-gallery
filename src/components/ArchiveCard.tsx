@@ -479,22 +479,7 @@ function ArchiveCard({
           </span>
         )}
 
-        {!selectionMode && (
-          <button
-            type="button"
-            className="archive-quick is-details archive-hover-hint"
-            style={{ ["--i" as string]: 2 } as React.CSSProperties}
-            title="查看详情"
-            aria-label={`查看 ${card.title} 的详情`}
-            onClick={(event) => {
-              event.stopPropagation();
-              onOpen(card);
-            }}
-            onKeyDown={(event) => event.stopPropagation()}
-          >
-            查看详情
-          </button>
-        )}
+
 
         {!selectionMode && onRead && (
           <button
