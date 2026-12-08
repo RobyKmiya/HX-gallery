@@ -52,3 +52,10 @@ scripts/debug-start.bat
 
 # 动效实验台截帧产物（node scripts/motion-capture.mjs）
 out/
+
+# 本地临时：下载/等待脚本与 release 探测结果
+.dl*.cjs
+.dl*.mjs
+.wait-rel.mjs
+.rel.json
+release-out/
