@@ -96,6 +96,8 @@ export default function VideoPlayerControls({
   const [muted, setMuted] = useState(false);
   const [speed, setSpeed] = useState(1);
   const [hoverAt, setHoverAt] = useState<number | null>(null);
+  /** 1.5.22（主人）：i 键开关 —— 所有按钮上方实时弹出文字说明，鼠标离开控制条回收。 */
+  const [hints, setHints] = useState(false);
   const barRef = useRef<HTMLDivElement | null>(null);
   /** 1.4.28：把当前帧设为视频卡面。 */
   const captureCover = useCallback(async () => {
@@ -249,7 +251,11 @@ export default function VideoPlayerControls({
           <span className="vp-osd-value">{osd}</span>
         </div>
       )}
-      <div className="vp-bar" onClick={(event) => event.stopPropagation()}>
+      <div
+        className={`vp-bar${hints ? " is-hints" : ""}`}
+        onPointerLeave={() => setHints(false)}
+        onClick={(event) => event.stopPropagation()}
+      >
       {/* 进度条：点哪跳哪，悬停显示目标时间。 */}
       <div
         className="vp-progress"
@@ -319,96 +325,66 @@ export default function VideoPlayerControls({
         </div>
 
         <div className="vp-center">
-          <button
-            type="button"
-            className="vp-btn"
-            onClick={() => onPrev?.()}
-            disabled={!onPrev}
-            title={onPrev ? "队列里的上一个" : "已经是第一个"}
-          >
+          <button type="button" className="vp-btn" data-hint="上一个（队列）" onClick={() => onPrev?.()} disabled={!onPrev}>
             ⏮
           </button>
-          <button type="button" className="vp-btn" onClick={() => seekBy(-15)} title="后退 15 秒">
-            ⟲15
+          <button type="button" className="vp-btn" data-hint="后退 15 秒" onClick={() => seekBy(-15)}>
+            ↺
           </button>
-          <button
-            type="button"
-            className="vp-btn is-play"
-            onClick={togglePlay}
-            title="播放 / 暂停（空格）"
-          >
+          <button type="button" className="vp-btn is-play" data-hint={playing ? "暂停（空格）" : "播放（空格）"} onClick={togglePlay}>
             {playing ? "❚❚" : "▶"}
           </button>
-          <button type="button" className="vp-btn" onClick={() => seekBy(15)} title="前进 15 秒">
-            15⟳
+          <button type="button" className="vp-btn" data-hint="前进 15 秒" onClick={() => seekBy(15)}>
+            ↻
           </button>
-          <button
-            type="button"
-            className="vp-btn"
-            onClick={() => onNext?.()}
-            disabled={!onNext}
-            title={onNext ? "队列里的下一个" : "已经是最后一个"}
-          >
+          <button type="button" className="vp-btn" data-hint="下一个（队列）" onClick={() => onNext?.()} disabled={!onNext}>
             ⏭
           </button>
         </div>
 
         <div className="vp-right">
           <div className="vp-modes" role="group" aria-label="播放模式">
-            {(
-              [
-                ["queue", "队列"],
-                ["loop", "循环"],
-                ["shuffle", "随机"],
-              ] as const
-            ).map(([mode, label]) => (
+            {([
+              ["queue", "☰", "队列播放：按顺序播到最后一个就停"],
+              ["loop", "⟳", "循环播放：播完回到第一个继续"],
+              ["shuffle", "⇄", "随机播放：播完随机挑一个继续"],
+            ] as const).map(([mode, icon, hint]) => (
               <button
                 key={mode}
                 type="button"
                 className={`vp-btn vp-mode${playMode === mode ? " is-active" : ""}`}
+                data-hint={hint}
                 onClick={() => onPlayModeChange?.(mode)}
-                title={
-                  mode === "queue"
-                    ? "队列播放：按顺序播到最后一个就停"
-                    : mode === "loop"
-                      ? "循环播放：播完回到第一个继续"
-                      : "随机播放：播完随机挑一个继续"
-                }
               >
-                {label}
+                {icon}
               </button>
             ))}
           </div>
 
           {videoId ? (
-            <button
-              type="button"
-              className="vp-btn vp-cover"
-              onClick={() => void captureCover()}
-              title="用当前帧作为视频卡片封面（只写画匣封面缓存，不改源视频）"
-            >
-              设为封面
+            <button type="button" className="vp-btn" data-hint="用当前帧设为视频卡片封面" onClick={() => void captureCover()}>
+              ▣
             </button>
           ) : null}
 
-          <button type="button" className="vp-btn" onClick={() => stepFrame(-1)} title="上一帧（暂停时精确）">
+          <button type="button" className="vp-btn" data-hint="上一帧" onClick={() => stepFrame(-1)}>
             ◀|
           </button>
-          <button type="button" className="vp-btn" onClick={() => stepFrame(1)} title="下一帧（暂停时精确）">
+          <button type="button" className="vp-btn" data-hint="下一帧" onClick={() => stepFrame(1)}>
             |▶
           </button>
-          <button type="button" className="vp-btn" onClick={cycleSpeed} title="切换倍速">
+          <button type="button" className="vp-btn vp-speed" data-hint={`切换倍速（当前 ${speed}x）`} onClick={cycleSpeed}>
             {speed}x
           </button>
           <button
             type="button"
             className="vp-btn"
+            data-hint={muted || volume === 0 ? "取消静音" : "静音"}
             onClick={() => {
               const video = videoRef.current;
               if (!video) return;
               video.muted = !video.muted;
             }}
-            title="静音"
           >
             {muted || volume === 0 ? "🔇" : "🔊"}
           </button>
@@ -419,22 +395,30 @@ export default function VideoPlayerControls({
             max={1}
             step={0.05}
             value={muted ? 0 : volume}
+            data-hint="音量"
             onChange={(event) => {
               const video = videoRef.current;
               if (!video) return;
               video.volume = Number(event.target.value);
               video.muted = Number(event.target.value) === 0;
             }}
-            title="音量"
           />
-          <button type="button" className="vp-btn" onClick={snapshot} title="截图当前帧到剪贴板">
-            ⛶
+          <button type="button" className="vp-btn" data-hint="截图当前帧" onClick={snapshot}>
+            ◫
           </button>
-          <button type="button" className="vp-btn" onClick={() => void togglePip()} title="画中画">
+          <button type="button" className="vp-btn" data-hint="画中画" onClick={() => void togglePip()}>
             ⧉
           </button>
-          <button type="button" className="vp-btn" onClick={() => void toggleFullscreen()} title="全屏">
-            ⛶⛶
+          <button type="button" className="vp-btn" data-hint="全屏" onClick={() => void toggleFullscreen()}>
+            ⛶
+          </button>
+          <button
+            type="button"
+            className={`vp-btn vp-info${hints ? " is-active" : ""}`}
+            data-hint="显示 / 隐藏按钮说明"
+            onClick={() => setHints((value) => !value)}
+          >
+            i
           </button>
         </div>
       </div>

@@ -149,13 +149,33 @@ function CoverImage({ item }: { item: VideoItem }) {
   useEffect(() => {
     if (src) return;
     let cancelled = false;
-    const timers = [1200, 3500, 8000, 15000].map((ms) =>
+    const timers = [1200, 3500, 8000, 15000, 22000].map((ms) =>
       window.setTimeout(() => {
         void api
           .videoCoverFile(item.id)
           .then((name) => {
-            if (cancelled || !name) return;
-            setSrc(vcoverUrl(name));
+            if (cancelled) return;
+            if (name) {
+              setSrc(vcoverUrl(name));
+              return;
+            }
+            // 1.5.22（主人：「影匣部分视频卡片壁纸不会加载」）：
+            // 22 秒还没抽出来，说明后台抽帧没成功（时长探不到 / 首帧黑）。
+            // 这里主动要求按 10% 位置重抽一次，抽完再问一次结果。
+            if (ms < 22000 || !(item.duration > 0)) return;
+            void api
+              .videoCaptureCover(item.id, Math.min(30, Math.max(1, item.duration * 0.1)))
+              .then(() => {
+                window.setTimeout(() => {
+                  void api
+                    .videoCoverFile(item.id)
+                    .then((again) => {
+                      if (!cancelled && again) setSrc(vcoverUrl(again));
+                    })
+                    .catch(() => {});
+                }, 2500);
+              })
+              .catch(() => {});
           })
           .catch(() => {});
       }, ms),

@@ -139,6 +139,21 @@ export default function WallpaperLock({
 
   return (
     <div className="wallpaper-lock">
+      {/*
+        1.5.22（主人：「壁纸锁顶部无法拖拽缩放」）：锁屏盖住整窗，顶栏的拖拽区被它垫住。
+        这里补一条顶部拖拽区（Tauri 原生 data-tauri-drag-region），双击最大化 / 还原。
+      */}
+      <div
+        className="wallpaper-lock-drag"
+        data-tauri-drag-region
+        onDoubleClick={() => {
+          const api = (window as unknown as { __TAURI__?: { window?: { getCurrentWindow?: () => any } } })
+            .__TAURI__?.window;
+          const win = api?.getCurrentWindow?.();
+          void win?.toggleMaximize?.();
+        }}
+        aria-hidden="true"
+      />
       {outgoing && !loadFailed && (
         <img
           className="wallpaper-lock-img"

@@ -2617,7 +2617,9 @@ fn video_cover_file(app: tauri::AppHandle, video_id: i64) -> String {
     String::new()
 }
 
-/// 1.5.21：一键合并选中的视频（ffmpeg concat demuxer，流拷贝，不转码）。
+/// 1.5.22（主人：「合并视频实际根本不起作用，也不会实时刷新出合并的新视频」）：
+/// 先试流拷贝（快）；编码参数不一致时自动退化成重编码（慢但能成）。
+/// 成功后再把成品登记进影匣库，列表刷新就能看到。
 #[tauri::command]
 fn video_merge(paths: Vec<String>) -> Result<String, String> {
     if paths.len() < 2 {
@@ -2626,7 +2628,10 @@ fn video_merge(paths: Vec<String>) -> Result<String, String> {
     let ffmpeg = crate::vcover::find_tool("ffmpeg")
         .ok_or_else(|| "没找到 ffmpeg（设置 → 工具路径里指定）".to_string())?;
     let first = std::path::PathBuf::from(&paths[0]);
-    let dir = first.parent().ok_or_else(|| "第一个视频的路径无效".to_string())?;
+    let dir = first
+        .parent()
+        .ok_or_else(|| "第一个视频的路径无效".to_string())?
+        .to_path_buf();
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -2639,22 +2644,51 @@ fn video_merge(paths: Vec<String>) -> Result<String, String> {
         body.push_str(&format!("file '{escaped}'\n"));
     }
     std::fs::write(&list, body).map_err(|e| format!("写合并清单失败：{e}"))?;
-    let status = std::process::Command::new(&ffmpeg)
-        .arg("-y")
-        .arg("-f")
-        .arg("concat")
-        .arg("-safe")
-        .arg("0")
-        .arg("-i")
-        .arg(&list)
-        .arg("-c")
-        .arg("copy")
-        .arg(&out)
-        .status()
-        .map_err(|e| format!("调用 ffmpeg 失败：{e}"))?;
+
+    let run = |mode: &[&str]| -> bool {
+        let mut command = std::process::Command::new(&ffmpeg);
+        command
+            .arg("-y")
+            .arg("-f")
+            .arg("concat")
+            .arg("-safe")
+            .arg("0")
+            .arg("-i")
+            .arg(&list);
+        for flag in mode {
+            command.arg(flag);
+        }
+        command.arg(&out);
+        matches!(command.output(), Ok(result) if result.status.success()) && out.is_file()
+    };
+
+    let copied = run(&["-c", "copy", "-movflags", "+faststart"]);
+    let encoded = if copied {
+        true
+    } else {
+        let _ = std::fs::remove_file(&out);
+        run(&[
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "20",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "160k",
+            "-movflags",
+            "+faststart",
+        ])
+    };
     let _ = std::fs::remove_file(&list);
-    if !status.success() || !out.is_file() {
-        return Err("ffmpeg 合并失败（编码参数不一致时需要转码，暂不支持）".to_string());
+    if !encoded {
+        return Err("ffmpeg 合并失败（源文件编码差异过大或文件损坏）".to_string());
+    }
+
+    if let Err(error) = crate::videolib::import_downloaded_video(&out, "合并视频", "", &[], 0) {
+        return Err(format!("合并成功但登记入库失败：{error}（文件在 {}）", out.display()));
     }
     Ok(out.to_string_lossy().to_string())
 }

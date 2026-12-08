@@ -32,7 +32,7 @@ export default function BootScreen({
   walls: WallpaperSource[];
   progress?: number;
 }) {
-  const fillRef = useRef<HTMLSpanElement | null>(null);
+  const fillRef = useRef<HTMLDivElement | null>(null);
   const targetRef = useRef(0);
   const currentRef = useRef(0);
   const startRef2 = useRef(performance.now());
@@ -55,7 +55,8 @@ export default function BootScreen({
       currentRef.current += (target - currentRef.current) * k;
       const v = Math.min(1, Math.max(0, currentRef.current));
       if (fillRef.current) {
-        fillRef.current.style.transform = `scaleX(${v.toFixed(4)})`;
+        // 1.5.22（主人：「更小的加载图标，一个圆圈，圆周就是加载条」）。
+        fillRef.current.style.setProperty("--boot-p", v.toFixed(4));
       }
       raf = requestAnimationFrame(tick);
     };
@@ -125,11 +126,8 @@ export default function BootScreen({
       <div className="boot-core">
         <span className="boot-mark" aria-hidden="true" />
         <p className="boot-brand">影画匣</p>
-        <div className="boot-bar" role="progressbar" aria-label="启动进度">
-          <span className="boot-bar-fill" ref={fillRef} aria-hidden="true" />
-          <span className="boot-bar-breath" />
-          <span className="boot-bar-sweep" />
-          <span className="boot-bar-gloss" />
+        <div className="boot-ring" role="progressbar" aria-label="启动进度" ref={fillRef}>
+          <span className="boot-ring-dot" aria-hidden="true" />
         </div>
         <p className="boot-stage">{STAGES[stage]}</p>
         {stage >= 1 && (
