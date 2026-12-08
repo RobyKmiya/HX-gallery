@@ -19,7 +19,8 @@ import path from "node:path";
 import process from "node:process";
 
 const REPO = "RobyKmiya/HX-gallery";
-const PROXY = process.env.HTTPS_PROXY || process.env.https_proxy || "http://127.0.0.1:55380";
+// 1.5.21：不再写死代理端口（端口会漂，写死就会全量超时）。只用环境变量现查。
+const PROXY = process.env.HTTPS_PROXY || process.env.https_proxy || "";
 const ROOT = path.resolve(import.meta.dirname, "..");
 const OUT = path.join(ROOT, "release-out");
 const INSTALL_DIR = path.join(process.env.LOCALAPPDATA, "画匣");
@@ -57,12 +58,50 @@ async function download(release) {
     return target;
   }
   console.log(`下载 ${release.name}（${(release.size / 1024 / 1024).toFixed(1)} MB）…`);
-  // 本机 curl 直连 github 会 TLS 握手失败（exit 35），必须显式走本地代理。
-  execFileSync(
-    "curl",
-    ["-k", "-L", "--proxy", PROXY, "--retry", "3", "-o", target, release.url],
-    { stdio: "inherit" },
-  );
+  // 1.5.21：三级兜底 —— 直连 → 环境变量里的代理 → PowerShell 分块 Range。
+  // 以前写死 http://127.0.0.1:55380，端口一漂就 HTTP=000 全超时。
+  const attempts = [["-k", "-L", "--retry", "3", "-o", target, release.url]];
+  if (PROXY) {
+    attempts.push(["-k", "-L", "--proxy", PROXY, "--retry", "3", "-o", target, release.url]);
+  }
+  let ok = false;
+  for (const args of attempts) {
+    const result = spawnSync("curl", args, { stdio: "inherit" });
+    if (result.status === 0 && fs.existsSync(target) && fs.statSync(target).size === release.size) {
+      ok = true;
+      break;
+    }
+  }
+  if (!ok) {
+    console.log("curl 两条路都不通，改用 PowerShell 分块下载…");
+    const ps = `
+$ErrorActionPreference = 'Stop'
+$url = '${release.url}'
+$out = '${target.replace(/'/g, "''")}'
+$req = [System.Net.HttpWebRequest]::Create($url)
+$req.UserAgent = 'Mozilla/5.0'
+$req.Timeout = 60000
+$resp = $req.GetResponse()
+$total = $resp.ContentLength
+$resp.Close()
+$fs = [System.IO.File]::Open($out, 'Create', 'Write')
+$chunk = 1048576
+$pos = 0
+while ($pos -lt $total) {
+  $r = [System.Net.HttpWebRequest]::Create($url)
+  $r.UserAgent = 'Mozilla/5.0'
+  $r.Timeout = 60000
+  $r.AddRange($pos, [Math]::Min($pos + $chunk - 1, $total - 1))
+  $rs = $r.GetResponse().GetResponseStream()
+  $buf = New-Object byte[] 65536
+  while (($n = $rs.Read($buf, 0, $buf.Length)) -gt 0) { $fs.Write($buf, 0, $n) }
+  $rs.Close()
+  $pos += $chunk
+}
+$fs.Close()
+`;
+    sh("powershell", ["-NoProfile", "-Command", ps]);
+  }
   const got = fs.statSync(target).size;
   if (got !== release.size) throw new Error(`下载不完整：${got} != ${release.size}`);
   return target;

@@ -686,7 +686,8 @@ export default function VideoLibraryView({
 
       const ghost = document.createElement("div");
       ghost.className = "card-drag-ghost";
-      ghost.textContent = item.name;
+      const dragIds = selectedIds.includes(item.id) ? [...selectedIds] : [item.id];
+      ghost.textContent = dragIds.length > 1 ? `${dragIds.length} 个视频` : item.name;
       ghost.style.left = `${startX}px`;
       ghost.style.top = `${startY}px`;
       document.body.appendChild(ghost);
@@ -735,7 +736,7 @@ export default function VideoLibraryView({
         if (action === "trash") {
           // 1.4.28：影画匣合并后允许受控写入——拖进回收站 = 软删（可还原）。
           void api
-            .videoSetTrashed([item.id], true)
+            .videoSetTrashed(dragIds, true)
             .then(() => {
               onNotify?.("已移入影匣回收站", "success");
               void load(1, true);
@@ -746,10 +747,12 @@ export default function VideoLibraryView({
         if (action === "collection") {
           const collectionId = Number(host?.dataset.dropId ?? 0);
           if (collectionId > 0) {
-            void api
-              .videoAddToCollection(item.id, collectionId)
+            void Promise.all(dragIds.map((id) => api.videoAddToCollection(id, collectionId)))
               .then(() => {
-                onNotify?.(`已加入「${host?.dataset.dropLabel ?? "收藏夹"}」`, "success");
+                onNotify?.(
+                  `已把 ${dragIds.length} 个视频加入「${host?.dataset.dropLabel ?? "收藏夹"}」`,
+                  "success",
+                );
                 void load(1, true);
               })
               .catch((e) => setError(String(e)));
@@ -765,7 +768,7 @@ export default function VideoLibraryView({
       window.addEventListener("pointermove", onMove, true);
       window.addEventListener("pointerup", finish, true);
     },
-    [onNotify],
+    [onNotify, selectedIds],
   );
 
   /**
@@ -828,6 +831,12 @@ export default function VideoLibraryView({
         setDetailTarget({ id: item.id, autoPlay });
       };
       if (!thumb) {
+        open();
+        return;
+      }
+      // 1.5.21：双击直接播放时不做文档级转场 —— 整页快照会把还没解出首帧的 <video>
+      // 拍成黑块，两张快照叠着 morph 就是「卡一下 + 闪黑」。直接打开。
+      if (autoPlay) {
         open();
         return;
       }

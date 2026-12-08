@@ -3593,6 +3593,9 @@ export default function LibraryView({
                         type="button"
                         className={`nav-item${videoCollection === entry.id ? " is-active" : ""}`}
                         onClick={() => setVideoCollection(entry.id)}
+                        data-drop-action="collection"
+                        data-drop-id={entry.id}
+                        data-drop-label={entry.name}
                         title={`${entry.group ? `${entry.group} / ` : ""}${entry.name}（${entry.count}）`}
                       >
                         <CollectionGlyph icon="heart" color={undefined} size={18} />
@@ -3656,6 +3659,9 @@ export default function LibraryView({
                         type="button"
                         className={`nav-item${videoCollection === entry.id ? " is-active" : ""}`}
                         onClick={() => setVideoCollection(entry.id)}
+                        data-drop-action="collection"
+                        data-drop-id={entry.id}
+                        data-drop-label={entry.name}
                         title={`${entry.path || entry.name}\n${entry.count} 个视频`}
                       >
                         <FolderIcon width={16} height={16} />
@@ -3706,6 +3712,8 @@ export default function LibraryView({
                 type="button"
                 className="nav-item"
                 onClick={() => setVideoTrashOpen(true)}
+                data-drop-action="trash"
+                data-drop-label="影匣回收站"
                 title="影匣回收站：查看已删除的视频（恢复与彻底删除由影匣负责）"
               >
                 <TrashIcon width={16} height={16} />
