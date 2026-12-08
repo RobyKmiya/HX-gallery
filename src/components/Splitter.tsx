@@ -16,6 +16,14 @@ interface SplitterProps {
    * 拖动方向：1 = 往右拖变大（左侧面板）；-1 = 往右拖变小（右侧抽屉）。
    */
   direction?: 1 | -1;
+  /**
+   * 1.5.26：拖动过程中的「预览」回调。
+   *
+   * 侧栏宽度以前每 move 一次就 setState，LibraryView 整棵树（侧栏 + 几百张卡）
+   * 跟着重渲染，拖起来一卡一卡的。现在拖动只调 onPreview（调用方写 CSS 变量），
+   * 真正的 setState 只在松手时发生一次。
+   */
+  onPreview?: (next: number) => void;
   label: string;
 }
 
@@ -35,6 +43,7 @@ export default function Splitter({
   toggleTitle,
   direction = 1,
   label,
+  onPreview,
 }: SplitterProps) {
   const dragRef = useRef<{ startX: number; startValue: number } | null>(null);
   const clamp = (next: number) => Math.min(max, Math.max(min, Math.round(next)));
@@ -46,17 +55,36 @@ export default function Splitter({
     document.body.classList.add("is-splitting");
   };
 
+  /** rAF 合并：一帧最多一次预览，move 事件多快都不怕。 */
+  const rafRef = useRef(0);
+  const pendingRef = useRef<number>(Number.NaN);
+
   const handlePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     const state = dragRef.current;
     if (!state) return;
     const delta = (event.clientX - state.startX) * direction;
     const next = clamp(state.startValue + delta);
-    if (next !== value) onChange(next);
+    pendingRef.current = next;
+    if (rafRef.current) return;
+    rafRef.current = window.requestAnimationFrame(() => {
+      rafRef.current = 0;
+      const want = pendingRef.current;
+      if (!Number.isFinite(want)) return;
+      if (onPreview) onPreview(want);
+      else if (want !== value) onChange(want);
+    });
   };
 
   const endDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (!dragRef.current) return;
     dragRef.current = null;
+    if (rafRef.current) {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = 0;
+    }
+    const committed = pendingRef.current;
+    pendingRef.current = Number.NaN;
+    if (Number.isFinite(committed) && committed !== value) onChange(committed);
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }

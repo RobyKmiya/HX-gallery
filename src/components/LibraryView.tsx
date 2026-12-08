@@ -23,7 +23,14 @@ import RollingNumber from "./RollingNumber";
 import Hint from "./Hint";
 import { rangeSelection } from "../selection";
 import { tagMatchesKeyword } from "../tags";
-import { isOutsideWindow, resolveDropTarget, type DropTarget } from "../card-drag";
+import {
+  createCardGhost,
+  findDropHostAt,
+  followCardGhost,
+  isOutsideWindow,
+  resolveDropTarget,
+  type DropTarget,
+} from "../card-drag";
 import { dragRegionProps } from "../window-drag";
 import {
   CARD_SIZE_EVENT,
@@ -558,6 +565,12 @@ export default function LibraryView({
     62,
     420,
   );
+  /* 1.5.26：侧栏宽度以 CSS 变量为准（拖动时由 onPreview 直接写，不重渲染）。 */
+  useEffect(() => {
+    document.documentElement.style.setProperty("--hx-sidebar-w", `${sidebarWidth}px`);
+  }, [sidebarWidth]);
+
+
   const [drawerWidth, setDrawerWidth, resetDrawerWidth] = usePersistentSize(
     "huaxia.layout.drawer",
     430,
@@ -1331,6 +1344,16 @@ export default function LibraryView({
       event.preventDefault();
       event.stopPropagation();
 
+      /*
+        1.5.26：视频详情面板开着时，侧键归面板（面板里是「强退出」）。
+        以前两处都监听 window，面板关掉了还会顺手 goBack() 一次 ——
+        主人看到的「侧键返回没有立刻返回/回错地方」有一半是这里抢的。
+      */
+      const videoPanel = Array.from(document.querySelectorAll(".video-detail")).find((el) =>
+        el.checkVisibility({ visibilityProperty: true, contentVisibilityAuto: true }),
+      );
+      if (videoPanel) return;
+
       const now = Date.now();
       if (now - lastSideNavAtRef.current < 250) return;
       lastSideNavAtRef.current = now;
@@ -1537,50 +1560,32 @@ export default function LibraryView({
   const reloadAfterDragRef = useRef<(() => void) | null>(null);
 
   /**
-   * 1.4.6：画廊卡片拖拽。
+   * 1.5.26（主人 2026-12-08 第四轮）：
+   * 「画匣这边也是这样：卡片封面要直接跟着鼠标走，原地空着留虚线框；
+   *   拖拽后对应功能无法实现（新标签 / 管理标签 / 拖入回收站）」。
    *
-   * 管理员要的是一个可扩展的大类，所以落点判定走 `data-drop-*` 属性表
-   * （见 card-drag.ts），加新落点不用改这里。
-   *
-   * 性能纪律：拖动中**不 setState**，直接改 ghost 的 transform；
-   * 落点判定用 elementFromPoint，不遍历 DOM。
+   * 三处改：
+   * 1. 幽灵改成**卡片克隆**（封面+标题跟手，1:1 不插值）；原地只留虚线框；
+   * 2. 落点先用 `elementsFromPoint` 整摞扫（`findDropHostAt`），不再被浮层挡掉；
+   * 3. **显式落点优先于「拖到导航条=加标签」那条老规则**。
+   *    以前 finish 里先判 `closest('.sidebar, .workspace-tabs')` 就直接 openReader 返回，
+   *    于是拖到侧栏回收站/收藏夹/标签中心全部变成「开标签沉浸阅读」——
+   *    这就是「对应功能都无法实现」的真凶。
    */
   const startCardDrag = useCallback(
     (card: ArchiveCardData, event: React.PointerEvent) => {
-      // 只认左键；选中模式下不拖（避免和框选打架）。
       if (event.button !== 0) return;
-      // 1.4.11：卡片上的快捷按钮（阅读/收藏/队列上下移）按下就是要点击，
-      // 别当成拖拽起点——以前从这些按钮上拖会误触发整卡拖拽。
       if ((event.target as HTMLElement).closest("button")) return;
       const startX = event.clientX;
       const startY = event.clientY;
       const originEl = event.currentTarget as HTMLElement;
-      /** 1.4.12：按下时刻（用于「按住不动不算拖」的判定）。 */
       const dragStartedAt = performance.now();
-
-      // 原地留虚线框：给原卡片加 class，CSS 画顺时针流动的虚线。
-      originEl.classList.add("is-drag-origin");
-
-      // 跟随鼠标的幽灵卡片。
-      const ghost = document.createElement("div");
-      ghost.className = "card-drag-ghost";
-      ghost.textContent = card.title;
-      ghost.style.left = `${startX}px`;
-      ghost.style.top = `${startY}px`;
-      document.body.appendChild(ghost);
-
-      let lastTarget: DropTarget | null = null;
-      let lastHost: HTMLElement | null = null;
       let moved = false;
+      let ghost: HTMLElement | null = null;
+      let badge: HTMLSpanElement | null = null;
+      let lastHost: HTMLElement | null = null;
+      let lastTarget: DropTarget | null = null;
 
-      /**
-       * 1.4.11：落点高亮。
-       *
-       * 管理员点名「拖到对应位置不能实现功能分离」——以前只有幽灵卡片变色，
-       * 用户看不出到底会落到哪。现在把指针底下那个落点元素本身点亮
-       * （加 is-drop-hover），收藏夹/合集/回收站/标签中心各亮各的，
-       * 松手前就能确认「我要放到这里」。
-       */
       const highlight = (host: HTMLElement | null) => {
         if (lastHost === host) return;
         lastHost?.classList.remove("is-drop-hover");
@@ -1588,79 +1593,66 @@ export default function LibraryView({
         lastHost = host;
       };
 
+      const cleanup = () => {
+        originEl.classList.remove("is-drag-origin");
+        document.body.classList.remove("is-card-dragging");
+      };
+
       const onMove = (moveEvent: PointerEvent) => {
         const dx = moveEvent.clientX - startX;
         const dy = moveEvent.clientY - startY;
-        /*
-          1.4.12（管理员点名「拖拽动作过于敏感，设置一定防抖拖拽阈值，
-          让单点、双点、拖拽不冲突」）：
-
-          以前阈值是 6px——手一抖就进拖拽态，于是：
-          - 想单击看详情，手指轻微位移就变成拖拽，详情永远打不开；
-          - 想双击，第一下就触发了拖拽，第二下落在幽灵卡片上，双击失效。
-
-          现在两重门槛，都满足才算拖拽：
-          1. 位移 ≥ 12px（比系统双击容差大，手抖不算）；
-          2. 按住 ≥ 120ms（快速点击不会拖）。
-        */
         if (!moved) {
           if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return;
           if (performance.now() - dragStartedAt < DRAG_HOLD_MS) return;
           moved = true;
-          // 真进拖拽态了，把卡片上还没落地的单击定时器清掉，
-          // 否则拖完松手还会弹一个详情（单击/拖拽打架的老毛病）。
+          originEl.classList.add("is-drag-origin");
+          document.body.classList.add("is-card-dragging");
+          const made = createCardGhost(originEl);
+          ghost = made.el;
+          badge = made.badge;
           window.dispatchEvent(new CustomEvent("huaxia:cancel-card-click"));
         }
-        ghost.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+        if (ghost) followCardGhost(ghost, dx, dy);
 
-        const target = resolveDropTarget(moveEvent.clientX, moveEvent.clientY, card.id);
+        const host = findDropHostAt(moveEvent.clientX, moveEvent.clientY, ghost);
+        highlight(host);
+        const target =
+          host && host.dataset.dropAction
+            ? {
+                action: host.dataset.dropAction as DropTarget["action"],
+                id: host.dataset.dropId ? Number(host.dataset.dropId) : null,
+                label: host.dataset.dropLabel ?? "",
+              }
+            : resolveDropTarget(moveEvent.clientX, moveEvent.clientY, card.id);
         if (target?.action !== lastTarget?.action || target?.id !== lastTarget?.id) {
           lastTarget = target;
-          ghost.dataset.dropLabel = target?.label ?? "";
-          ghost.classList.toggle("has-target", Boolean(target));
+          if (badge) {
+            badge.textContent = target?.label ?? "";
+            badge.classList.toggle("is-hidden", !badge.textContent);
+          }
+          ghost?.classList.toggle("has-target", Boolean(target));
         }
-        // 高亮真正的落点元素（显式落点优先，其次卡片）。
-        const under = document.elementFromPoint(moveEvent.clientX, moveEvent.clientY);
-        highlight(
-          (under?.closest("[data-drop-action]") as HTMLElement | null) ??
-            (under?.closest("[data-card-id]") as HTMLElement | null),
-        );
       };
 
       const finish = (upEvent: PointerEvent) => {
         window.removeEventListener("pointermove", onMove, true);
         window.removeEventListener("pointerup", finish, true);
-        originEl.classList.remove("is-drag-origin");
+        window.removeEventListener("pointercancel", finish, true);
+        ghost?.remove();
+        cleanup();
         highlight(null);
-        ghost.remove();
-        // 1.4.21：拖拽松手后同样屏蔽补发的 click，否则选区被清、看起来像没生效。
         if (moved) suppressBlankClickRef.current = performance.now();
-
         if (!moved) return;
 
-        /*
-          1.4.21（管理员点名第 7 项「拖拽功能补充」）：
-          - 拖出画匣范围 → 开新窗口沉浸阅读，但**不全屏**；
-          - 拖到画匣导航条 → 加入标签并沉浸阅读；
-          - 拖到电脑屏幕顶端 → 全屏并沉浸阅读。
-
-          三个落点靠「指针位置」区分，优先级从高到低：
-          1. 屏幕顶端 24px 内 → 全屏沉浸；
-          2. 拖出窗口 → 新窗口（非全屏）沉浸；
-          3. 落在导航条上 → 加标签并沉浸。
-        */
         const atScreenTop = upEvent.clientY <= 24;
         if (atScreenTop) {
-          // 全屏沉浸：开 gallery 标签并进沉浸模式。
           setReaderEntryMode("immersive");
           openReader(card);
           notify("已全屏沉浸阅读", "success");
           return;
         }
 
-        // 拖出窗口 → 开新窗口阅读（非全屏）。
         if (isOutsideWindow(upEvent.clientX, upEvent.clientY)) {
-          // 1.4.6：拆窗走 detachTab（与标签拆窗同一条路），失败就原地打开。
           const token = `gallery-${card.id}-${Date.now()}`;
           void api
             .detachTab(token, upEvent.clientX, upEvent.clientY)
@@ -1675,19 +1667,32 @@ export default function LibraryView({
           return;
         }
 
-        // 落在导航条上 → 加标签并沉浸阅读。
-        const overNav = document
-          .elementFromPoint(upEvent.clientX, upEvent.clientY)
-          ?.closest(".sidebar, .workspace-tabs");
-        if (overNav) {
-          setReaderEntryMode("immersive");
-          openReader(card);
-          notify("已加入标签并沉浸阅读", "success");
+        // ① 显式落点最优先：事件目标 → 整摞扫描 → 属性表解析。
+        const fromTarget = (upEvent.target as HTMLElement | null)?.closest?.(
+          "[data-drop-action]",
+        ) as HTMLElement | null;
+        const host =
+          fromTarget ?? findDropHostAt(upEvent.clientX, upEvent.clientY, null);
+        const target: DropTarget | null = host?.dataset.dropAction
+          ? {
+              action: host.dataset.dropAction as DropTarget["action"],
+              id: host.dataset.dropId ? Number(host.dataset.dropId) : null,
+              label: host.dataset.dropLabel ?? "",
+            }
+          : resolveDropTarget(upEvent.clientX, upEvent.clientY, card.id);
+
+        if (!target) {
+          // ② 没落在任何落点上：落在导航条/标签条 = 加标签并沉浸阅读。
+          const overNav = document
+            .elementFromPoint(upEvent.clientX, upEvent.clientY)
+            ?.closest(".sidebar, .workspace-tabs");
+          if (overNav) {
+            setReaderEntryMode("immersive");
+            openReader(card);
+            notify("已加入标签并沉浸阅读", "success");
+          }
           return;
         }
-
-        const target = resolveDropTarget(upEvent.clientX, upEvent.clientY, card.id);
-        if (!target) return; // 没落到任何地方：卡片自然回原位（CSS 过渡）
 
         void (async () => {
           try {
@@ -1701,22 +1706,9 @@ export default function LibraryView({
                 break;
               case "series":
                 if (target.id) {
-                  /*
-                    1.4.16（管理员点名「拖未被分类的画廊进已创建的合集失效，
-                    合集内没有新加入的画廊」）：
-
-                    根因是这里用了 `seriesReorder`——它只对**已存在的**
-                    series_items 行做 UPDATE，从不 INSERT。拖进来的画集
-                    在合集里还没有行，UPDATE 影响 0 行，于是「什么也没发生」。
-
-                    正确做法是 `seriesAddArchives`（内部 INSERT OR IGNORE，
-                    自动排到末尾）。它还会跳过已经在别的合集里的画集，
-                    这正是我们想要的语义。
-                  */
                   const added = await api.seriesAddArchives(target.id, [card.id]);
                   if (added > 0) {
                     notify(`已加入合集「${target.label}」`, "success");
-                    // 合集卡上的「N 话」要跟着变，重新拉一次。
                     setSeriesList(await api.listSeries());
                   } else {
                     notify(`「${card.title}」已在某个合集里，没有重复加入`, "info");
@@ -1734,16 +1726,9 @@ export default function LibraryView({
               case "taganalyze":
                 setSelected(card);
                 onOpenTab?.("tags");
+                notify("已打开标签中心", "success");
                 break;
               case "newseries":
-                /*
-                  1.4.11（管理员点名「合集创建按钮无效」）：
-                  根因是这里只把**被拖的那一张**塞进 selectedIds，
-                  而 `createSeriesFromSelection` 开头有 `if (selectedIds.length < 2) return;`
-                  ——一张卡永远凑不齐 2 个，点了创建什么也不发生。
-                  现在把「拖的那张 + 落点那张」一起放进合集，正好是用户
-                  拖到另一张卡上时想表达的意思。
-                */
                 if (target.id && target.id !== card.id) {
                   setSeriesCreateIds([card.id, target.id]);
                   setSeriesCreateOpen(true);
@@ -1762,10 +1747,10 @@ export default function LibraryView({
 
       window.addEventListener("pointermove", onMove, true);
       window.addEventListener("pointerup", finish, true);
+      window.addEventListener("pointercancel", finish, true);
     },
     [notify, openReader, onOpenTab],
   );
-
 
   const loadCollections = useCallback(async () => {
     try {
@@ -3444,7 +3429,8 @@ export default function LibraryView({
         className={`app-shell${modeSwitching ? " hx-mode-switch" : ""}`}
         style={{
           display: activeKind === "home" ? "grid" : "none",
-          gridTemplateColumns: `${sidebarWidth}px 6px minmax(0, 1fr)`,
+          /* 1.5.26：宽度走 CSS 变量，拖动时只改变量、不触发 React 重渲染。 */
+          gridTemplateColumns: `var(--hx-sidebar-w, ${sidebarWidth}px) 6px minmax(0, 1fr)`,
         }}
       >
       <aside
@@ -4185,6 +4171,10 @@ export default function LibraryView({
         min={62}
         max={420}
         onChange={(next) => setSidebarWidth(next)}
+        /* 拖动中只写 CSS 变量：整棵 LibraryView 不重渲染（原来每 move 一次就重渲染）。 */
+        onPreview={(next) =>
+          document.documentElement.style.setProperty("--hx-sidebar-w", `${next}px`)
+        }
         onReset={resetSidebarWidth}
         onToggle={undefined}
       />

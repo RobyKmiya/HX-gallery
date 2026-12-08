@@ -132,3 +132,106 @@ export function attachDragFollow(
   };
   return { move, cleanup };
 }
+
+/**
+ * 1.5.26（主人 2026-12-08 第四轮反馈）：
+ * 「卡片拖拽不实时，我要的是卡片封面直接跟着鼠标走，原地空着留虚线框」。
+ *
+ * 以前拖起来只有一个写着标题的小标签，封面不跟着走，手感像「拖了个名字」。
+ * 现在直接把卡片**克隆一份**当幽灵：封面、标题、角标全在，跟指针 1:1 跟随
+ * （不做阻尼插值 —— 那半拍延迟就是「不实时」的来源）。
+ *
+ * 三个纪律：
+ * - 克隆体 `pointer-events: none`，并且把 `data-drop-*` 属性全部抹掉，
+ *   免得它自己变成落点、或者挡住 `elementsFromPoint` 的判定；
+ * - 尺寸锁死在原卡片的 getBoundingClientRect，缩放用 transform，
+ *   不触发重排；
+ * - 原地原卡片只留虚线框（CSS `.is-drag-origin`），内容隐藏。
+ */
+export function createCardGhost(
+  source: HTMLElement,
+  label?: string,
+): { el: HTMLElement; badge: HTMLSpanElement | null } {
+  const rect = source.getBoundingClientRect();
+  const clone = source.cloneNode(true) as HTMLElement;
+  clone.removeAttribute("id");
+  clone.querySelectorAll("[data-drop-action], [data-drop-id], [data-drop-label]").forEach((node) => {
+    const element = node as HTMLElement;
+    element.removeAttribute("data-drop-action");
+    element.removeAttribute("data-drop-id");
+    element.removeAttribute("data-drop-label");
+  });
+  clone.querySelectorAll("[id]").forEach((node) => node.removeAttribute("id"));
+  clone.classList.add("card-drag-ghost", "is-card");
+  clone.classList.remove("is-drag-origin", "is-selected");
+  clone.style.position = "fixed";
+  clone.style.left = `${rect.left}px`;
+  clone.style.top = `${rect.top}px`;
+  clone.style.width = `${rect.width}px`;
+  clone.style.height = `${rect.height}px`;
+  clone.style.margin = "0";
+  clone.style.zIndex = "9999";
+  clone.style.pointerEvents = "none";
+  clone.setAttribute("aria-hidden", "true");
+
+  let badge: HTMLSpanElement | null = null;
+  if (label) {
+    badge = document.createElement("span");
+    badge.className = "card-drag-badge";
+    badge.textContent = label;
+    clone.appendChild(badge);
+  }
+  document.body.appendChild(clone);
+  return { el: clone, badge };
+}
+
+/** 幽灵跟手：直接写 transform，1:1 跟随，不插值。 */
+export function followCardGhost(el: HTMLElement, dx: number, dy: number, tilted = true): void {
+  el.style.transform = `translate3d(${dx}px, ${dy}px, 0) scale(1.04)${
+    tilted ? " rotate(1.2deg)" : ""
+  }`;
+}
+
+/**
+ * 落点查找（1.5.26）。
+ *
+ * 以前只用 `elementFromPoint` 取最上面那一层 —— 幽灵卡片、拖拽插入线、
+ * 或者任何一次「刚好浮在上面的图层」都会把真正的落点挡掉，表现就是
+ * 「拖到回收站/收藏夹上松手，什么也没发生」。
+ *
+ * 现在用 `elementsFromPoint` 把整摞元素都取出来，从下往上找第一个带
+ * `data-drop-action` 的；幽灵自身（pointer-events:none）天然不在栈里，
+ * 但再多滤一遍更保险。
+ */
+export function findDropHostAt(
+  x: number,
+  y: number,
+  ghost?: HTMLElement | null,
+): HTMLElement | null {
+  const stack = document.elementsFromPoint(x, y);
+  for (const node of stack) {
+    const element = node as HTMLElement;
+    if (ghost && (element === ghost || ghost.contains(element))) continue;
+    if (element.closest?.(".card-drag-ghost")) continue;
+    const host = element.closest<HTMLElement>("[data-drop-action]");
+    if (host) return host;
+  }
+  return null;
+}
+
+/** 指针底下是不是另一张卡片（卡间排序用），同样跳过幽灵自己。 */
+export function findCardAt(
+  x: number,
+  y: number,
+  ghost?: HTMLElement | null,
+): HTMLElement | null {
+  const stack = document.elementsFromPoint(x, y);
+  for (const node of stack) {
+    const element = node as HTMLElement;
+    if (ghost && (element === ghost || ghost.contains(element))) continue;
+    if (element.closest?.(".card-drag-ghost")) continue;
+    const card = element.closest<HTMLElement>("[data-card-id]");
+    if (card) return card;
+  }
+  return null;
+}

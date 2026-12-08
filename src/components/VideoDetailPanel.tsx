@@ -601,18 +601,18 @@ export default function VideoDetailPanel({
     void api
       .videoDetail(id)
       .then((data) => {
-        if (cancelled) return;
+        if (cancelled || closedRef.current) return;
         setDetail(data);
         detailRef.current = data;
         rememberDetail(id, data);
       })
       .catch((e) => {
-        if (cancelled) return;
+        if (cancelled || closedRef.current) return;
         // 有 seed 就别把整块面板换成红字：播放在等，报错缩成一行。
         setError(String(e));
       })
       .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!cancelled && !closedRef.current) setLoading(false);
       });
     return () => {
       cancelled = true;
@@ -633,22 +633,25 @@ export default function VideoDetailPanel({
   }, [immersive, onClose]);
 
   /**
-   * 1.4.13：鼠标侧键 —— 沉浸态退出沉浸，详情态关闭面板。
+   * 1.4.13：鼠标侧键返回。
+   *
+   * 1.5.26（主人：「双击播放直接强制加载，侧键返回无法立刻返回，需等待加载完成。
+   * 为流畅，需要侧键可以强退出，视频弱等待加载」）：
+   *
+   * 以前侧键在沉浸态只 `setImmersive(false)`，回详情还要再等一轮渲染与
+   * 视频元素卸载；加载中按侧键干脆没反应。现在侧键 = **强退出**：
+   * 不看待加载状态、不等视频元素，直接 `closeNow()` 关面板。
    */
   useEffect(() => {
     let lastHandled = 0;
     const handleSide = (event: MouseEvent) => {
       if (event.button !== 3 && event.button !== 4) return;
       const now = performance.now();
-      if (now - lastHandled < 300) return;
+      if (now - lastHandled < 250) return;
       lastHandled = now;
       event.preventDefault();
       event.stopPropagation();
-      if (immersive) {
-        setImmersive(false);
-      } else {
-        closeNow();
-      }
+      closeNow();
     };
     window.addEventListener("auxclick", handleSide, true);
     window.addEventListener("mouseup", handleSide, true);
@@ -898,7 +901,9 @@ export default function VideoDetailPanel({
   /**
    * 1.4.20：关闭时立刻释放播放器，不等 React 卸载。
    */
+  const closedRef = useRef(false);
   const closeNow = useCallback(() => {
+    closedRef.current = true;
     const video = videoRef.current;
     if (video) {
       // 关闭前把进度记一笔，下次「最近观看 / 看到几分」才是准的。
@@ -1034,7 +1039,8 @@ export default function VideoDetailPanel({
                       poster={poster || undefined}
                       autoPlay
                       playsInline
-                      preload="auto"
+                      /* 1.5.26：弱等待 —— 只拿元数据就开播，别把整段先读进内存。 */
+                      preload="metadata"
                       onLoadedData={() => setFrameReady(true)}
                       onPlaying={() => setFrameReady(true)}
                       onDoubleClick={() => setImmersive(false)}

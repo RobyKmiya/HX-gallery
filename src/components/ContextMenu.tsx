@@ -42,18 +42,43 @@ export default function ContextMenu({ x, y, entries, width = 220, onClose }: Con
     });
   }, [x, y]);
 
+  /**
+   * 1.5.26（主人：「影匣内右键以后，菜单难以取消」）：
+   *
+   * 以前只监听 mousedown —— 但打开菜单靠的是 contextmenu，右键在别处再点一下
+   * 会先 close 再被 contextmenu 重新打开，看起来就是「关不掉」；滚轮滚动、
+   * 窗口失焦、点菜单外但按下过程被卡片 pointerdown 拦走的，也都关不掉。
+   *
+   * 现在四条一起上：
+   * ① 捕获阶段的 pointerdown（比卡片自己的 pointerdown 更早）；
+   * ② wheel / scroll（列表一滚就收起，菜单不会飘在半空）；
+   * ③ 窗口 blur / resize；
+   * ④ Esc（已有）。
+   */
   useEffect(() => {
-    const close = (event: MouseEvent) => {
-      if (!ref.current?.contains(event.target as Node)) onClose();
+    const close = (event: Event) => {
+      const target = event.target as Node | null;
+      if (target && ref.current?.contains(target)) return;
+      onClose();
     };
     const esc = (event: KeyboardEvent) => {
       if (event.key === "Escape") onClose();
     };
+    window.addEventListener("pointerdown", close, true);
     window.addEventListener("mousedown", close, true);
+    window.addEventListener("wheel", close, true);
+    window.addEventListener("scroll", close, true);
     window.addEventListener("keydown", esc, true);
+    window.addEventListener("blur", onClose);
+    window.addEventListener("resize", onClose);
     return () => {
+      window.removeEventListener("pointerdown", close, true);
       window.removeEventListener("mousedown", close, true);
+      window.removeEventListener("wheel", close, true);
+      window.removeEventListener("scroll", close, true);
       window.removeEventListener("keydown", esc, true);
+      window.removeEventListener("blur", onClose);
+      window.removeEventListener("resize", onClose);
     };
   }, [onClose]);
 

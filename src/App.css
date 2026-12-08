@@ -13756,3 +13756,57 @@ body.is-card-dragging .vl-hover-preview { opacity: 0 !important; pointer-events:
   from { opacity: 1; }
   to { opacity: 0; }
 }
+
+/* ============================================================
+   1.5.26：拖拽幽灵改成「卡片克隆跟手」
+   ------------------------------------------------------------
+   主人第四轮：卡片封面要直接跟着鼠标走，原地空着留虚线框。
+   克隆体沿用卡片自身样式（.archive-card / .vl-card），这里只补
+   抬起感（阴影/描边/圆角裁切）与落点小标签。
+   ============================================================ */
+.card-drag-ghost.is-card {
+  padding: 0;
+  max-width: none;
+  white-space: normal;
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--panel);
+  box-shadow:
+    0 18px 42px -12px rgba(0, 0, 0, 0.72),
+    0 0 0 1px var(--accent);
+  transition: box-shadow .12s ease, outline-color .12s ease;
+  will-change: transform;
+}
+.card-drag-ghost.is-card.has-target {
+  box-shadow:
+    0 20px 46px -12px rgba(0, 0, 0, 0.78),
+    0 0 0 2px var(--accent);
+}
+.card-drag-badge {
+  position: absolute;
+  left: 50%;
+  bottom: 8px;
+  transform: translateX(-50%);
+  max-width: calc(100% - 16px);
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(10, 11, 15, .86);
+  color: var(--text);
+  font-size: 11px;
+  line-height: 18px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+.card-drag-badge.is-hidden { display: none; }
+
+/* 原地「空着」：保留虚线框与尺寸，把内容藏掉。 */
+.archive-card.is-drag-origin > *,
+.vl-card.is-drag-origin > * {
+  opacity: 0 !important;
+  pointer-events: none;
+}
+
+/* 拖动中不要出现选择光标或文本选择。 */
+body.is-card-dragging { cursor: grabbing; }

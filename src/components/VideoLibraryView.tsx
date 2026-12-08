@@ -16,7 +16,7 @@ import { useLayoutEffect, useCallback, useEffect, useMemo, useRef, useState } fr
 import { assetUrl, api, vcoverUrl, vhumbUrl } from "../api";
 import { motionIsOff, startViewTransition } from "../motion";
 import { startHoverPreview, stopHoverPreview } from "./VideoHoverPreview";
-import { attachDragFollow } from "../card-drag";
+import { createCardGhost, findCardAt, findDropHostAt, followCardGhost } from "../card-drag";
 import { dragRegionProps } from "../window-drag";
 import ContextMenu, { SEP, item as menuItem } from "./ContextMenu";
 import { holoActiveFor, readHoloStrength } from "./PersonalizeSettings";
@@ -840,24 +840,21 @@ export default function VideoLibraryView({
   );
 
   /**
-   * 1.5.24：影匣卡片拖拽**重做**（主人 2026-12-08 点名「影匣的卡片拖拽完全
-   * 没有实现，这个是要做的」）。
+   * 1.5.26（主人 2026-12-08 第四轮）：
+   * 「影匣卡片拖拽不实时，画匣那边也是这样，我要的是卡片封面直接跟着鼠标走，
+   *   原地空着留虚线框」+「拖拽后对应功能无法实现（新标签 / 管理标签 / 回收站）」。
    *
-   * 上一版（1.4.21/1.5.21）的问题不是「落点少」，是**手感根本看不出来**：
-   * - 幽灵卡片在 pointerdown 就挂出来，点一下也会闪一下，拖起来却只有一个小标签；
-   * - 原地没有虚线框（CSS 只写了 `.archive-card.is-drag-origin`，影匣卡片是
-   *   `.vl-card`，一条规则都没命中）；
-   * - 落点元素从不加 `is-drop-hover`，拖到收藏夹/回收站上界面毫无反应；
-   * - 拖到另一张卡片上什么都不会发生（不能排序）；
-   * - 移入回收站之后统一 `load(1, true)`，把列表打回第一页。
+   * 两条根因：
+   * 1. 幽灵只有一个写着标题的小标签 —— 封面不跟手，看起来就不像在拖卡片；
+   * 2. 落点判定用 `elementFromPoint`（只取最上面一层），任何浮层（幽灵、
+   *    插入线、提示条）都会把真落点挡掉；再加上插入线的 `insertAnchor`
+   *    分支建立在 `!host` 之上，落点找不到时拖到哪儿都没反应。
    *
-   * 现在按画匣同一套骨架重写，并且把「拖到卡片上 = 调整整理顺序」做出来：
-   * 1. 12px / 120ms 双门槛，过了门槛才挂幽灵（单击、双击不再闪）；
-   * 2. 阻尼跟随（`attachDragFollow`，rAF 插值），原地虚线框顺时针流动；
-   * 3. 落点用 `data-drop-*` 表 + `elementFromPoint`，命中的元素真的点亮；
-   * 4. 收藏夹视图 + 「整理顺序」时，拖到卡片左右半边出现插入线，松手落位；
-   * 5. 拖到回收站 = 软删，**就地摘卡**，不再跳回第一页；
-   * 6. 拖出窗口 = 系统播放器打开；拖到标签条 = 新标签播放；Esc 取消。
+   * 现在：
+   * - 幽灵 = 卡片**克隆**（封面/标题/角标都在），1:1 跟手，不插值；
+   * - 原地原卡片只留流动虚线框（内容隐藏）；
+   * - 落点用 `elementsFromPoint` 整摞扫，跳过幽灵，显式落点优先；
+   * - 找到落点就点亮它，松手按 `data-drop-action` 分发；找不到再考虑卡间排序。
    */
   const startVideoDrag = useCallback(
     (item: VideoItem, event: React.PointerEvent) => {
@@ -867,28 +864,21 @@ export default function VideoLibraryView({
       const startY = event.clientY;
       const startedAt = performance.now();
       const originEl = event.currentTarget as HTMLElement;
-      /** 多选状态下拖一张 = 拖整批。 */
       const dragIds = selectedIds.includes(item.id) ? [...selectedIds] : [item.id];
-      /** 只有「收藏夹 + 整理顺序」才有稳定的手工位次，才允许卡间排序。 */
       const manualSort = sort === "manual" && collection > 0;
 
       let moved = false;
-      let ghost: HTMLDivElement | null = null;
-      let follow: { move: (x: number, y: number) => void; cleanup: () => void } | null = null;
+      let ghost: HTMLElement | null = null;
+      let badge: HTMLSpanElement | null = null;
       let lastHost: HTMLElement | null = null;
-      /** 松手时插到哪张卡的前/后（null = 不排序）。 */
       let insertAnchor: { id: number; before: boolean } | null = null;
 
-      /*
-        插入线：拖动中只改 style（不 setState），和框选矩形同一套做法。
-        挂在 body 上，position: fixed，跟着目标卡的边缘走。
-      */
       const line = document.createElement("div");
       line.className = "vl-insert-line";
       line.style.display = "none";
       document.body.appendChild(line);
 
-      const cleanupLine = () => {
+      const cleanup = () => {
         line.remove();
         originEl.classList.remove("is-drag-origin");
         document.body.classList.remove("is-card-dragging");
@@ -910,30 +900,25 @@ export default function VideoLibraryView({
           moved = true;
           originEl.classList.add("is-drag-origin");
           document.body.classList.add("is-card-dragging");
-          ghost = document.createElement("div");
-          ghost.className = "card-drag-ghost";
-          ghost.textContent = dragIds.length > 1 ? `${dragIds.length} 个视频` : item.name;
-          ghost.style.left = `${startX}px`;
-          ghost.style.top = `${startY}px`;
-          document.body.appendChild(ghost);
-          follow = attachDragFollow(ghost, startX, startY);
-          // 真进拖拽态：把卡片上还没落地的单击定时器清掉，拖完不弹详情。
+          const made = createCardGhost(
+            originEl,
+            dragIds.length > 1 ? `拖 ${dragIds.length} 个` : "",
+          );
+          ghost = made.el;
+          badge = made.badge;
           window.dispatchEvent(new CustomEvent("huaxia:cancel-card-click"));
         }
-        follow?.move(moveEvent.clientX, moveEvent.clientY);
+        if (ghost) followCardGhost(ghost, dx, dy);
 
-        const under = document.elementFromPoint(moveEvent.clientX, moveEvent.clientY);
-        const host = under?.closest<HTMLElement>("[data-drop-action]") ?? null;
+        const host = findDropHostAt(moveEvent.clientX, moveEvent.clientY, ghost);
         highlight(host);
 
-        // 没有落在显式落点上时，看是不是落在另一张卡片上（卡间插入排序）。
         insertAnchor = null;
-        const cardEl =
-          host ? null : (under?.closest<HTMLElement>("[data-card-id]") ?? null);
-        if (manualSort && cardEl) {
-          const anchorId = Number(cardEl.dataset.cardId ?? 0);
+        if (manualSort && !host) {
+          const cardEl = findCardAt(moveEvent.clientX, moveEvent.clientY, ghost);
+          const anchorId = Number(cardEl?.dataset.cardId ?? 0);
           if (anchorId > 0 && !dragIds.includes(anchorId)) {
-            const rect = cardEl.getBoundingClientRect();
+            const rect = (cardEl as HTMLElement).getBoundingClientRect();
             const before = moveEvent.clientX < rect.left + rect.width / 2;
             insertAnchor = { id: anchorId, before };
             line.style.display = "block";
@@ -943,28 +928,23 @@ export default function VideoLibraryView({
           }
         }
         if (!insertAnchor) line.style.display = "none";
-
-        if (ghost) {
-          const label = host?.dataset.dropLabel ?? "";
-          ghost.dataset.dropLabel = label;
-          ghost.classList.toggle("has-target", Boolean(host) || Boolean(insertAnchor));
-          ghost.classList.toggle("is-sorting", Boolean(insertAnchor));
+        if (badge) {
+          badge.textContent = host?.dataset.dropLabel ?? (insertAnchor ? "调整顺序" : "");
+          badge.classList.toggle("is-hidden", !badge.textContent);
         }
       };
 
       const finish = (upEvent: PointerEvent) => {
         window.removeEventListener("pointermove", onMove, true);
         window.removeEventListener("pointerup", finish, true);
+        window.removeEventListener("pointercancel", finish, true);
         window.removeEventListener("keydown", onKey, true);
-        follow?.cleanup();
         ghost?.remove();
-        cleanupLine();
+        cleanup();
         highlight(null);
-        // 拖拽松手后屏蔽浏览器补发的 click，否则详情当场弹出来。
         if (moved) suppressCardClickRef.current = performance.now();
         if (!moved) return;
 
-        // 拖出窗口 → 用系统播放器打开（影匣没有独立阅读窗）。
         if (
           upEvent.clientX < 0 ||
           upEvent.clientY < 0 ||
@@ -975,13 +955,15 @@ export default function VideoLibraryView({
           return;
         }
 
-        const host = document
-          .elementFromPoint(upEvent.clientX, upEvent.clientY)
-          ?.closest<HTMLElement>("[data-drop-action]");
+        // 先认显式落点：事件目标优先（最准），再用整摞扫描兜底。
+        const fromTarget = (upEvent.target as HTMLElement | null)?.closest?.(
+          "[data-drop-action]",
+        ) as HTMLElement | null;
+        const host =
+          fromTarget ?? findDropHostAt(upEvent.clientX, upEvent.clientY, null);
         const action = host?.dataset.dropAction;
 
         if (action === "trash") {
-          // 受控写入：拖进回收站 = 软删（可还原）。删完**就地摘卡**。
           void api
             .videoSetTrashed(dragIds, true)
             .then(() => {
@@ -992,6 +974,10 @@ export default function VideoLibraryView({
                 "success",
               );
               dropFromList(dragIds);
+              void api
+                .videoCollections()
+                .then((data) => setCollections(data.items))
+                .catch(() => {});
             })
             .catch((e) => setError(String(e)));
           return;
@@ -1010,7 +996,6 @@ export default function VideoLibraryView({
                     : `已加入「${host?.dataset.dropLabel ?? "收藏夹"}」`,
                   "success",
                 );
-                // 只刷新侧栏计数，不动列表位置。
                 void api
                   .videoCollections()
                   .then((data) => setCollections(data.items))
@@ -1021,12 +1006,11 @@ export default function VideoLibraryView({
           return;
         }
 
-        if (action === "newtab") {
+        if (action === "newtab" || action === "taganalyze") {
           openDetail(item, true);
           return;
         }
 
-        // 卡间插入排序：本地先落位（立刻看到结果），再写收藏夹位次。
         if (manualSort && insertAnchor) {
           const anchor = insertAnchor as { id: number; before: boolean };
           const list = items;
@@ -1037,7 +1021,6 @@ export default function VideoLibraryView({
             const at = anchor.before ? anchorAt : anchorAt + 1;
             const next = [...rest.slice(0, at), ...moving, ...rest.slice(at)];
             setItems(next);
-            // 旧顺序的缓存必须清掉，否则「加载更多」会把老页拼回来。
             for (const key of [...PAGE_CACHE.keys()]) {
               if (key.startsWith(cachePrefix)) PAGE_CACHE.delete(key);
             }
@@ -1057,23 +1040,20 @@ export default function VideoLibraryView({
         if (keyEvent.key !== "Escape") return;
         keyEvent.preventDefault();
         moved = false;
-        follow?.cleanup();
         ghost?.remove();
-        cleanupLine();
+        cleanup();
         highlight(null);
         window.removeEventListener("pointermove", onMove, true);
         window.removeEventListener("pointerup", finish, true);
+        window.removeEventListener("pointercancel", finish, true);
         window.removeEventListener("keydown", onKey, true);
       };
 
       window.addEventListener("pointermove", onMove, true);
       window.addEventListener("pointerup", finish, true);
+      window.addEventListener("pointercancel", finish, true);
       window.addEventListener("keydown", onKey, true);
     },
-    /*
-      openDetail 在本组件里声明在下面（同一作用域、运行时才取值），
-      放进依赖数组会在创建期读到 TDZ，所以不列它。
-    */
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [onNotify, selectedIds, sort, collection, items, dropFromList, cachePrefix],
   );
