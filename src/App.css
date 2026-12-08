@@ -8104,23 +8104,6 @@ body.is-splitting {
   flex: 0 0 auto;
 }
 
-/* 展开态：只在够宽时才显示文字与子按钮（管理员要求「大于一定宽度才拓展」）。 */
-.sidebar.is-tight .nav-label,
-.sidebar.is-tight .nav-count {
-  display: none;
-}
-
-.sidebar.is-tight .nav-item {
-  gap: 0;
-  justify-content: center;
-  padding-left: 0;
-  padding-right: 0;
-}
-
-.sidebar.is-tight .nav-row {
-  display: flex;
-  justify-content: center;
-}
 
 /* 收藏夹封面：空心爱心 + 主题色粗描边（管理员点名）。 */
 .sidebar .nav-row .collection-glyph,

@@ -564,32 +564,6 @@ export default function LibraryView({
     320,
     760,
   );
-  /** 侧栏折叠成图标条（双击分界线或点侧栏底部按钮切换）。 */
-  const [sidebarCollapsed, setSidebarCollapsed] = usePersistentFlag(
-    "huaxia.layout.sidebarCollapsed",
-    false,
-  );
-  /**
-   * M2.6：侧栏折叠分两段 —— 先散字（100ms），再收边（宽度过渡 --dur-base）。
-   * 展开反向：先宽后字（字延迟 120ms 淡入，见 sidebar.css）。
-   */
-  const [sidebarCollapsing, setSidebarCollapsing] = useState(false);
-  const toggleSidebarCollapsed = useCallback(() => {
-    if (sidebarCollapsed) {
-      setSidebarCollapsed(false);
-      return;
-    }
-    if (document.documentElement.dataset.motion === "off") {
-      setSidebarCollapsed(true);
-      return;
-    }
-    setSidebarCollapsing(true);
-    window.setTimeout(() => {
-      setSidebarCollapsed(true);
-      setSidebarCollapsing(false);
-    }, 180);
-  }, [setSidebarCollapsed, sidebarCollapsed]);
-  const SIDEBAR_RAIL_WIDTH = 62;
 
   /**
    * 1.4.14：一行几个卡片（Ctrl+滚轮调，2~18，记忆布局）。
@@ -939,7 +913,6 @@ export default function LibraryView({
     looseView,
     collections,
     collectionsCollapsed,
-    sidebarCollapsed,
     sidebarWidth,
   ]);
 
@@ -2247,27 +2220,43 @@ export default function LibraryView({
     };
   }, []);
 
+  /**
+   * 1.5.21（主人 2026-12-08 硬性要求）：列表永远自动加载，不许再出现「加载更多」按钮。
+   *
+   * 之前失效的原因：IntersectionObserver 没给 root，用的是视口；而列表在自己的滚动容器里，
+   * 哨兵在视口外就永远不相交 → 只能点按钮。现在 root 指向真实滚动容器，
+   * 再加一条 scroll 兜底（有些布局下容器不是 .content-scroll/.library-scroll）。
+   */
   useEffect(() => {
     if (viewMode !== "scroll") return;
     const node = sentinelRef.current;
     if (!node) return;
-
+    const scroller =
+      node.closest<HTMLElement>(".content-scroll, .library-scroll") ??
+      node.parentElement;
+    const tryLoad = () => {
+      if (loadingRef.current || loadingMoreRef.current) return;
+      if (items.length >= total) return;
+      void loadPage(page + 1, false);
+    };
     const observer = new IntersectionObserver(
       (entries) => {
-        if (
-          entries[0]?.isIntersecting &&
-          !loadingRef.current &&
-          !loadingMoreRef.current &&
-          items.length < total
-        ) {
-          void loadPage(page + 1, false);
-        }
+        if (entries[0]?.isIntersecting) tryLoad();
       },
-      { rootMargin: "600px 0px" },
+      { root: scroller ?? null, rootMargin: "800px 0px" },
     );
-
     observer.observe(node);
-    return () => observer.disconnect();
+    const onScroll = () => {
+      if (!scroller) return;
+      if (scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 800) {
+        tryLoad();
+      }
+    };
+    scroller?.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      observer.disconnect();
+      scroller?.removeEventListener("scroll", onScroll);
+    };
   }, [items.length, loadPage, page, total, viewMode]);
 
   /** 打开导入面板：先让用户核对清单与标签，再决定写不写库。 */
@@ -3227,7 +3216,6 @@ export default function LibraryView({
   }, [navRequest]);
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
-  const hasMore = items.length < total;
 
   const groupedItems = useMemo(() => {
     if (groupBy === "none") {
@@ -3440,15 +3428,11 @@ export default function LibraryView({
         className={`app-shell${modeSwitching ? " hx-mode-switch" : ""}`}
         style={{
           display: activeKind === "home" ? "grid" : "none",
-          gridTemplateColumns: `${
-            sidebarCollapsed ? SIDEBAR_RAIL_WIDTH : sidebarWidth
-          }px 6px minmax(0, 1fr)`,
+          gridTemplateColumns: `${sidebarWidth}px 6px minmax(0, 1fr)`,
         }}
       >
       <aside
-        className={`sidebar${sidebarCollapsed ? " is-collapsed" : ""}${sidebarCollapsing ? " is-collapsing" : ""}${
-          !sidebarCollapsed && sidebarWidth < 224 ? " is-tight" : ""
-        }${!sidebarCollapsed && sidebarWidth < 150 ? " is-compact" : ""}`}
+        className={`sidebar${sidebarWidth < 120 ? " is-compact" : ""}`}
       >
         <div className="sidebar-brand">
           {/*
@@ -3478,29 +3462,6 @@ export default function LibraryView({
             <strong>{videoMode ? "影匣" : "画匣"}</strong>
             <span>{videoMode ? "视频预览" : "本地画廊"}</span>
           </div>
-          <button
-            type="button"
-            className="sidebar-collapse"
-            onClick={toggleSidebarCollapsed}
-            aria-label={sidebarCollapsed ? "展开侧栏" : "收起侧栏"}
-            aria-expanded={!sidebarCollapsed}
-            title={sidebarCollapsed ? "展开侧栏（双击分界线也行）" : "收起成图标条（双击分界线也行）"}
-          >
-            <svg
-              viewBox="0 0 16 16"
-              width={14}
-              height={14}
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={1.5}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-              className={sidebarCollapsed ? "is-flipped" : undefined}
-            >
-              <path d="M9.5 4.5 6 8l3.5 3.5" />
-            </svg>
-          </button>
         </div>
 
         {/*
@@ -4199,17 +4160,9 @@ export default function LibraryView({
         value={sidebarWidth}
         min={62}
         max={420}
-        onChange={(next) => {
-          setSidebarWidth(next);
-          if (sidebarCollapsed) setSidebarCollapsed(false);
-        }}
+        onChange={(next) => setSidebarWidth(next)}
         onReset={resetSidebarWidth}
-        onToggle={toggleSidebarCollapsed}
-        toggleTitle={
-          sidebarCollapsed
-            ? "双击展开侧栏（拖动也可展开）"
-            : "双击收起成图标条（Shift+回车复位宽度）"
-        }
+        onToggle={undefined}
       />
 
       <main
@@ -5297,13 +5250,6 @@ export default function LibraryView({
                       <span className="spinner" />
                       正在加载更多…
                     </span>
-                  ) : hasMore ? (
-                    <button
-                      className="btn btn-ghost"
-                      onClick={() => void loadPage(page + 1, false)}
-                    >
-                      加载更多
-                    </button>
                   ) : (
                     <span className="load-status">
                       <span className={`hx-stats-tide${statsTide ? " is-tide" : ""}`}>已加载全部 <RollingNumber value={total} /> 个画集</span>
