@@ -56,6 +56,7 @@ out/
 # 本地临时：下载/等待脚本与 release 探测结果
 .dl*.cjs
 .dl*.mjs
-.wait-rel.mjs
-.rel.json
+.wait*.cjs
+.wait*.mjs
+.rel*.json
 release-out/

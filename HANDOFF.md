@@ -1,14 +1,54 @@
 # 画匣（HX-gallery）交接单
 
-> 交接：2026-12-07 22:20 ｜ 交接人：workbuddy（DeepSeek-V4.1）｜ 装机版 **1.5.20**
-> **有一批未完成的主人的反馈，见「零」节，接手直接做那四件。**
+> 交接：2026-12-08 22:10 ｜ 交接人：workbuddy（DeepSeek-V4.1）｜ 装机版 **1.5.24**（1.5.25 构建中）
+> **本轮（1.5.24）已办：移入回收站不再跳页 + 影匣卡片拖拽重做（含卡间插入排序）。见「零」节。**
+> **构建纪律：一律云端编译（推 master + tag `v*` → Actions 出包），本机禁止 `cargo build --release` / `tauri build`。**
 > 本文件是**自包含**的：新代理零上下文，从「零」+ 第三节代码地图 + 第五节踩坑就能接手。
 > 接手第一步：`node D:/DSH/agent-dispatch/board.mjs check --project huaxia` 核对登记，
 > 再读 `projects/huaxia/state.json` 的 `note`（每轮验收反馈与修复要点都在里面，比这份更细）。
 
 ---
 
-## 零、接手就看这一节（2026-12-07 22:20 ｜ 装机版 1.5.20）
+## 零、接手就看这一节（2026-12-08 22:10 ｜ 装机版 1.5.24）
+
+### 现在是什么状态
+
+- 装机版 **1.5.24**（`%LOCALAPPDATA%\画匣\archive-gallery.exe`，FileVersion 实读 1.5.24，启动 Responding）
+- 安装包：Release `v1.5.24` 资产 `_1.5.24_x64-setup.exe` 8,318,875 B，sha256 `1d56ecfa…74e4`（下载后已核对一致）
+- HEAD `e3c6907`（master），tag `v1.5.25` 已推、云端构建中；1.5.25 只补一条 memo 依赖
+- **构建纪律（2026-12-08 起）**：一律云端编译。本机只跑 `npx tsc --noEmit` / 必要时 `npx vite build`，
+  **不跑 `cargo build --release` / `tauri build`**（本机 release 会写坏 `src-tauri/target`，出过 LNK1207 PDB 不兼容）。
+- 本地垃圾已清：`src-tauri/target`(2.7G)、`release-out`(1.3G 历史包)、`dist`、根目录 25 个构建日志。
+
+### 本轮修的两条（主人 2026-12-08 第三轮反馈）
+
+1. **移入回收站后自动翻页到最顶** —— 画匣 `refreshAfterTrashChange` 由 `loadPage(1,…)` 改成重载当前页
+   （`loadPage` 现在回传结果，当前页删空且非第一页才退页）；影匣 `VideoLibraryView` 拆成
+   `dropFromList(ids)`（就地摘卡 + 清分页缓存）与 `refreshWindow()`（只重拉已加载页并还原 `scrollTop`，
+   350ms 防抖），续载按 id 去重；`VideoDetailPanel` 新增 `onTrashed(id)` 专用回调。
+2. **影匣卡片拖拽重做** —— 见 `docs/logs/2026-12-08-1.5.24-owner-round3.md`。要点：门槛后才挂幽灵、
+   `attachDragFollow` 阻尼跟随、补 `.vl-card.is-drag-origin` 虚线（旧 CSS 只写了 `.archive-card`）、
+   落点 `is-drop-hover` 真点亮、新增「回收站」chip、多选整批拖、Esc 取消、拖出窗口用系统播放器；
+   **卡间插入排序**：收藏夹 + 排序选「整理顺序」时拖到卡片左右半边出插入线，
+   落位调新命令 `video_reorder_collection`（槽位对齐写 `collection_videos.position`，不跨页误伤）。
+
+### 下一轮先看什么
+
+- 主人验收：拖拽手感（幽灵/虚线/落点高亮/卡间插入线）、回收站后是否还在原位置。
+- 1.5.25 装机后复验「Ctrl 多选后拖一张 = 整批拖」与选中高亮（memo 依赖已补齐）。
+- 仍未做：双击播放的丝滑过渡（主人说「能做就更好，不行也无所谓」）。
+
+## 旧·零（2026-12-07 22:20 ｜ 装机版 1.5.20，已过时，留档）
+
+#### 当时的三件实证（别重复排查）
+
+1. **双击图标毫无反应** → WebView2 渲染进程被火绒拦沙箱，renderer 从不创建，
+   controller 创建回调永远不返回，Tauri 卡死在 `Builder::build()`。已在 `tauri.conf.json` 两个窗口固化
+   `additionalBrowserArgs = "--no-sandbox --disable-gpu-sandbox"`。
+2. **换屏后整窗掉到屏幕外** → `restore_window_geometry()` 按工作区交集挑屏。
+3. **下载直接闪退** → 字节切片 panic（`panic = "abort"`），已加 `boundary_at_or_before()` / `window_after()`。
+
+
 
 ### 现在是什么状态
 
