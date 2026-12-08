@@ -261,6 +261,11 @@ export const api = {
 
   /** M9.6：版本号隐藏统计（一次 SQL 聚合）。 */
   /** M8.3：按时间点抽一帧做进度条预览，返回缓存文件路径。 */
+  /** 1.5.21：封面缓存文件名（空 = 还在抽帧）。 */
+  videoCoverFile: (videoId: number) =>
+    invoke<string>("video_cover_file", { videoId }),
+  /** 1.5.21：一键合并选中的视频（流拷贝，不转码），返回输出路径。 */
+  videoMerge: (paths: string[]) => invoke<string>("video_merge", { paths }),
   videoPreviewFrame: (videoId: number, path: string, seconds: number) =>
     invoke<string>("video_preview_frame", { videoId, path, seconds }),
   libraryHiddenStats: () => invoke<Record<string, unknown>>("library_hidden_stats"),

@@ -128,6 +128,62 @@ function pageKey(search: string, sort: string, collection: number, favoriteOnly:
 }
 
 /** 卡片封面：优先中间帧，其次影匣接触表，都没有就首字母占位。 */
+/**
+ * 1.5.21（主人 2026-12-08 点名「影匣的视频卡面有很多不会自动加载」）：
+ *
+ * 根因两条：
+ * 1. 封面是后台 ffmpeg 抽帧，列表返回时多半还没抽好（cover 为空），
+ *    以前页面只在首次渲染时取一次，抽好后没人通知 → 永远显示占位。
+ * 2. `<img loading="lazy">` 在内容区里经常压根不触发加载。
+ *
+ * 修法：没有封面时轮询 `video_cover_file`（1.2s / 3.5s / 8s / 15s），
+ * 抽好就自动换上；加载失败也重试三次；并且去掉 lazy。
+ */
+function CoverImage({ item }: { item: VideoItem }) {
+  const [src, setSrc] = useState(() => coverSrc(item));
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    setSrc(coverSrc(item));
+    setRetry(0);
+  }, [item.cover, item.thumb]);
+  useEffect(() => {
+    if (src) return;
+    let cancelled = false;
+    const timers = [1200, 3500, 8000, 15000].map((ms) =>
+      window.setTimeout(() => {
+        void api
+          .videoCoverFile(item.id)
+          .then((name) => {
+            if (cancelled || !name) return;
+            setSrc(vcoverUrl(name));
+          })
+          .catch(() => {});
+      }, ms),
+    );
+    return () => {
+      cancelled = true;
+      for (const timer of timers) window.clearTimeout(timer);
+    };
+  }, [src, item.id]);
+  if (!src) {
+    return (
+      <div className="vl-thumb-fallback">
+        <span>{item.name.slice(0, 1).toUpperCase()}</span>
+      </div>
+    );
+  }
+  return (
+    <img
+      src={retry ? `${src}?r=${retry}` : src}
+      alt=""
+      decoding="async"
+      onError={() => {
+        if (retry < 3) window.setTimeout(() => setRetry((n) => n + 1), 1000);
+      }}
+    />
+  );
+}
+
 function coverSrc(item: VideoItem): string {
   if (item.cover) return vcoverUrl(item.cover);
   if (item.thumb) return vhumbUrl(item.thumb);
@@ -494,6 +550,24 @@ export default function VideoLibraryView({
    *
    * 空白处按下拖动画框，框到的视频实时选中；Ctrl 拖为追加。
    */
+  /** 1.5.21：一键合并选中的视频（按列表顺序）。 */
+  const [merging, setMerging] = useState(false);
+  const mergeSelected = useCallback(async () => {
+    const ordered = items.filter((entry) => selectedIds.includes(entry.id));
+    if (ordered.length < 2 || merging) return;
+    setMerging(true);
+    try {
+      const out = await api.videoMerge(ordered.map((entry) => entry.path));
+      onNotify?.(`已合并 ${ordered.length} 个视频：${out}`, "success");
+      setSelectedIds([]);
+      void load(1, true);
+    } catch (e) {
+      onNotify?.(`合并失败：${String(e)}`, "error");
+    } finally {
+      setMerging(false);
+    }
+  }, [items, selectedIds, merging, onNotify]);
+
   const startMarquee = useCallback(
     (event: React.PointerEvent) => {
       if (event.button !== 0) return;
@@ -787,7 +861,6 @@ export default function VideoLibraryView({
   const cards = useMemo(
     () =>
       items.map((item) => {
-        const src = coverSrc(item);
         return (
           <div
             className={`vl-card${holoOn ? " holo-host" : ""}${
@@ -837,13 +910,7 @@ export default function VideoLibraryView({
           >
             {holoOn && <span className="holo-layer" aria-hidden="true" />}
             <div className="vl-thumb" onPointerEnter={(event) => startHoverPreview(event.currentTarget, assetUrl(item.path))} onPointerLeave={stopHoverPreview}>
-              {src ? (
-                <img src={src} alt="" loading="lazy" />
-              ) : (
-                <div className="vl-thumb-fallback">
-                  <span>{item.name.slice(0, 1).toUpperCase()}</span>
-                </div>
-              )}
+              <CoverImage item={item} />
               <span className="vl-duration">{humanDuration(item.duration)}</span>
               {item.completed ? <span className="vl-badge is-done">已看完</span> : null}
               {item.favorite ? <span className="vl-badge is-fav">★</span> : null}
@@ -1063,7 +1130,7 @@ export default function VideoLibraryView({
       ) : null}
 
       <div
-        className="vl-grid"
+        className={`vl-grid${selectedIds.length > 0 ? " has-selection" : ""}`}
         ref={gridRef}
         style={{ gridTemplateColumns: gridTemplateFor(cardsPerRow) }}
         onPointerDown={startMarquee}
@@ -1110,6 +1177,15 @@ export default function VideoLibraryView({
             title="按选中顺序连续播放这些视频"
           >
             ▶ 队列播放
+          </button>
+          <button
+            type="button"
+            className="btn btn-ghost btn-compact"
+            disabled={selectedIds.length < 2 || merging}
+            onClick={() => void mergeSelected()}
+            title="把选中的视频按顺序合成一个视频（ffmpeg 流拷贝，不转码），输出在第一个视频同目录"
+          >
+            {merging ? "合并中…" : "合并视频"}
           </button>
           <button
             type="button"

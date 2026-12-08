@@ -2598,6 +2598,67 @@ fn library_hidden_stats(state: tauri::State<AppState>) -> Result<serde_json::Val
 }
 
 /// M8.3：进度条预览帧 —— 按时间点抽一帧，返回缓存文件路径。
+/// 1.5.21：某视频的封面缓存是否已经抽好（返回缓存文件名，空 = 还没好）。
+#[tauri::command]
+fn video_cover_file(app: tauri::AppHandle, video_id: i64) -> String {
+    let Some(dir) = crate::vcover::cache_dir(&app) else {
+        return String::new();
+    };
+    let prefix = format!("{video_id}-");
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return String::new();
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with(&prefix) && name.ends_with(".jpg") && !name.contains(".tmp.") {
+            return name;
+        }
+    }
+    String::new()
+}
+
+/// 1.5.21：一键合并选中的视频（ffmpeg concat demuxer，流拷贝，不转码）。
+#[tauri::command]
+fn video_merge(paths: Vec<String>) -> Result<String, String> {
+    if paths.len() < 2 {
+        return Err("至少选两个视频才能合并".to_string());
+    }
+    let ffmpeg = crate::vcover::find_tool("ffmpeg")
+        .ok_or_else(|| "没找到 ffmpeg（设置 → 工具路径里指定）".to_string())?;
+    let first = std::path::PathBuf::from(&paths[0]);
+    let dir = first.parent().ok_or_else(|| "第一个视频的路径无效".to_string())?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let out = dir.join(format!("合并_{stamp}.mp4"));
+    let list = std::env::temp_dir().join(format!("hx-merge-{stamp}.txt"));
+    let mut body = String::new();
+    for path in &paths {
+        let escaped = path.replace('\\', "/").replace('\'', "'\\''");
+        body.push_str(&format!("file '{escaped}'\n"));
+    }
+    std::fs::write(&list, body).map_err(|e| format!("写合并清单失败：{e}"))?;
+    let status = std::process::Command::new(&ffmpeg)
+        .arg("-y")
+        .arg("-f")
+        .arg("concat")
+        .arg("-safe")
+        .arg("0")
+        .arg("-i")
+        .arg(&list)
+        .arg("-c")
+        .arg("copy")
+        .arg(&out)
+        .status()
+        .map_err(|e| format!("调用 ffmpeg 失败：{e}"))?;
+    let _ = std::fs::remove_file(&list);
+    if !status.success() || !out.is_file() {
+        return Err("ffmpeg 合并失败（编码参数不一致时需要转码，暂不支持）".to_string());
+    }
+    Ok(out.to_string_lossy().to_string())
+}
+
 #[tauri::command]
 fn video_preview_frame(
     app: tauri::AppHandle,
@@ -3582,6 +3643,8 @@ pub fn run() {
     startup_timeline,
     library_hidden_stats,
     video_preview_frame,
+    video_cover_file,
+    video_merge,
             detach_tab,
             drag_ghost_show,
             drag_hover,
