@@ -32,7 +32,7 @@ export const CARD_WIDTH_DEFAULT: Record<CardSizeScope, number> = {
 export const CARD_WIDTH_MIN: Record<CardSizeScope, number> = {
   gallery: 96,
   video: 140,
-  series: 104,
+  series: 128,
 };
 
 /** 卡宽上限（再大一屏就一张卡，失去浏览效率）。 */
@@ -101,7 +101,16 @@ export function readCardSize(scope: CardSizeScope = "gallery"): number {
     const own = window.localStorage.getItem(SCOPE_KEYS[scope]);
     if (own !== null) {
       const value = Number(own);
-      if (Number.isFinite(value) && value > 0) return clampCardWidth(value, scope);
+      if (Number.isFinite(value) && value > 0) {
+        // 1.6.8：合集卡曾被旧行数换算停在 104px（当时的下限），看着像「调不动」。
+        // 读到一个正好卡在旧地板的存量值时抬到当前下限，不干扰主人自己拖出来的值。
+        if (scope === "series" && value === 104) {
+          const bumped = clampCardWidth(value, scope);
+          window.localStorage.setItem(SCOPE_KEYS[scope], String(bumped));
+          return bumped;
+        }
+        return clampCardWidth(value, scope);
+      }
     }
     // 迁移：先看分作用域的旧行数，再看更早那个两边共用的 key。
     // 2026-12-09（1.5.30）：合集封面墙在 1.5.28 及以前并没有读过旧的行数——
