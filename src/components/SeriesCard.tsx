@@ -145,7 +145,8 @@ function SeriesCard({ series, onOpen, onOpenInTab }: SeriesCardProps) {
         )}
 
         <span className="format-badge is-series">合集</span>
-        <span className="series-count-badge">
+        {totalPages > 0 && (<span className="page-count-badge">{totalPages} 页</span>)}
+              <span className="series-count-badge">
           <BookIcon width={11} height={11} />
           {shownEpisodes} 话
         </span>
