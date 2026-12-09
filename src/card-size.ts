@@ -104,6 +104,10 @@ export function readCardSize(scope: CardSizeScope = "gallery"): number {
       if (Number.isFinite(value) && value > 0) return clampCardWidth(value, scope);
     }
     // 迁移：先看分作用域的旧行数，再看更早那个两边共用的 key。
+    // 2026-12-09（1.5.30）：合集封面墙在 1.5.28 及以前并没有读过旧的行数——
+    // CSS 写死了 minmax(168px, 1fr)。那个存量值可能是 8 之类的残留，拿它迁移会把
+    // 合集卡从 176px 缩到 104px。所以合集只认新 key，没有就用默认 176。
+    if (scope === "series") return CARD_WIDTH_DEFAULT["series"];
     const oldRows =
       window.localStorage.getItem(SCOPE_ROW_KEYS[scope]) ??
       window.localStorage.getItem(LEGACY_ROW_KEY);
