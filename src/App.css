@@ -14007,3 +14007,25 @@ body.is-splitting * {
   font-size: 12px;
   cursor: pointer;
 }
+
+/* 1.6.5 ① 顶栏工具条不再横向溢出：溢出时排在左边的「后退/前进」会被侧栏盖住，点了没反应 */
+.topbar.is-dense .topbar-tools {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  overflow: visible;
+  min-width: 0;
+  row-gap: 6px;
+}
+
+.topbar.is-dense .topbar-tools > * {
+  flex: 0 0 auto;
+  max-width: 100%;
+}
+
+/* 1.6.5 ④ 窗口变宽变窄时，行尾剩余空隙均分到卡片之间（卡片不在左侧堆着） */
+.archive-grid,
+.series-strip-grid,
+.series-grid,
+.video-grid {
+  justify-content: space-between;
+}
