@@ -938,6 +938,19 @@ async fn set_rating(
     .await
 }
 
+/// 1.6.0：心仪开关（独立于评分的个性化启用位）。
+#[tauri::command]
+async fn set_favorite(
+    state: State<'_, AppState>,
+    id: i64,
+    favorite: bool,
+) -> Result<(), String> {
+    run_blocking(state, move |state| {
+        with_library(state, |library| db::set_favorite(&library.conn, id, favorite))
+    })
+    .await
+}
+
 /// 1.4.18：把阅读器当前页设为画集封面（管理员点名「设封面」功能缺失）。
 ///
 /// 流程：取画集的 rel_path → 解出指定页 → 缩放到封面尺寸 → 写进封面缓存
@@ -3819,6 +3832,7 @@ pub fn run() {
             applog::app_log_path,
             applog::app_log_dropped,
             set_rating,
+            set_favorite,
             set_archive_cover,
             gallery_page_list,
             gallery_page_delete,

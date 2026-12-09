@@ -17,6 +17,8 @@ export interface ArchiveCardData {
   ext: string;
   fileSize: number;
   rating: number;
+  /** 心仪：独立于评分的个性化开关，只有它为真才启用卡面特效。 */
+  favorite: boolean;
   pageCount: number;
   addedAt: number;
   fileMtime: number;
@@ -192,10 +194,22 @@ export interface TagGraph {
 export type CollectionIcon =
   | "star"
   | "heart"
-  | "circle"
-  | "square"
+  | "bookmark"
+  | "tag"
   | "folder"
-  | "image";
+  | "image"
+  | "book"
+  | "film"
+  | "music"
+  | "crown"
+  | "gem"
+  | "flame"
+  | "cloud"
+  | "moon"
+  | "pin"
+  | "sparkle"
+  | "circle"
+  | "square";
 
 export interface Collection {
   id: number;

@@ -114,6 +114,10 @@ export const api = {
   setRating: (id: number, rating: number) =>
     invoke<number>("set_rating", { id, rating }),
 
+  /** 1.6.0：心仪开关（独立于评分的个性化启用位）。 */
+  setFavorite: (id: number, favorite: boolean) =>
+    invoke<void>("set_favorite", { id, favorite }),
+
   setNote: (id: number, note: string | null) =>
     invoke<string | null>("set_note", { id, note }),
 
@@ -667,7 +671,7 @@ export const api = {
   copyReaderPage: (archiveId: number, pageIndex: number) =>
     invoke<void>("copy_reader_page", { archiveId, pageIndex }),
 
-  /** 更新收藏夹侧栏图标（形状 + 填充色）。 */
+  /** 更新收藏夹侧栏图标（形状 + 颜色，1.6.0 起颜色直接上到描边）。 */
   updateCollectionStyle: (collectionId: number, icon: string, color: string) =>
     invoke<void>("update_collection_style", { collectionId, icon, color }),
 

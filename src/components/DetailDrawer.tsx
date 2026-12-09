@@ -52,6 +52,8 @@ interface DetailDrawerProps {
   onRead: () => void;
   onNotify: (message: string, kind?: "info" | "success" | "error") => void;
   onRatingChange: (id: number, rating: number) => Promise<void>;
+  /** 1.6.0：心仪开关（个性化启用位，独立于评分）。 */
+  onFavoriteChange: (id: number, favorite: boolean) => Promise<void>;
   onCollectionToggle: (
     archiveId: number,
     collectionId: number,
@@ -140,6 +142,7 @@ export default function DetailDrawer({
   onRead,
   onNotify,
   onRatingChange,
+  onFavoriteChange,
   onCollectionToggle,
   onCollectionCover,
   onNoteChange,
@@ -901,6 +904,27 @@ export default function DetailDrawer({
             <span>{card.error}</span>
           </div>
         )}
+
+        {/*
+          1.6.0：心仪是独立的个性化启用位 —— 设为心仪之后，卡面才吃
+          「凝视」3D 倾斜（法向量跟随鼠标）。这里和右键菜单是同一个开关。
+        */}
+        <div className="detail-section-title">心仪</div>
+        <div className="favorite-panel">
+          <button
+            type="button"
+            className={`favorite-toggle${card.favorite ? " is-on" : ""}`}
+            aria-pressed={card.favorite}
+            onClick={() => void onFavoriteChange(card.id, !card.favorite)}
+          >
+            <HeartIcon width={15} height={15} />
+            {card.favorite ? "已设为心仪 · 卡面特效已启用" : "设为心仪"}
+          </button>
+          <p className="favorite-hint">
+            心仪是独立的个性化开关：只有心仪的卡面才启用「凝视」3D 倾斜，
+            鼠标移开平滑回位；系统开启「减少动效」时自动停用。
+          </p>
+        </div>
 
         <div className="detail-section-title">评分</div>
         <div className="rating-panel">

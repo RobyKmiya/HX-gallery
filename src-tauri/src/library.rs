@@ -912,7 +912,8 @@ pub fn query_archives(
                 {group_columns},
                 a.last_read_at,
                 a.last_page,
-                a.read_count
+                a.read_count,
+                a.favorite
          FROM archives a
          {tag_join}{collection_join}
          WHERE {filter}
@@ -962,6 +963,7 @@ pub fn query_archives(
                     last_read_at: row.get(17)?,
                     last_page: row.get(18)?,
                     read_count: row.get(19)?,
+                    favorite: row.get::<_, i64>(20)? != 0,
                 })
             },
         )

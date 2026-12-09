@@ -161,46 +161,18 @@
   min-width: 0;
 }
 
-/* ---------- 收藏夹：颜色改用色点承载 ---------- */
+/* ---------- 收藏夹：颜色回到图标本身 ---------- */
 
 /*
- * 收藏夹图标在侧栏里被统一成线性风格后，自定义颜色没有地方表达了。
- * 解法：形状归图标、颜色归色点 —— 图标保持单色（跟随文字色），
- * 颜色由图标右下角一个 7px 的圆点承载。
- * 这样「三套风格混排」消失，同时收藏夹的辨识度反而更高：
- * 以前是一排彩色空心图形（靠形状 + 颜色双重辨认），
- * 现在是「统一线性图标 + 彩色圆点」（颜色单独成一个维度，更容易扫）。
+ * 1.6.0（管理员：「只能右下角改红点，我很不喜欢」）：
+ * 1.5.0 把颜色挤到图标右下角一个 7px 的色点上，一排扫过去几乎分不出颜色，
+ * 形状和颜色两个维度都被浪费了。现在颜色直接上到图标描边
+ * （CollectionGlyph 的 stroke 就是自定义色），不再叠色点。
+ *
+ * 侧栏里只统一「不透明度」，保持收藏夹与系统项的层次关系。
  */
 .sidebar .nav-collection-list .nav-item > svg {
-  color: currentColor;
-}
-
-.collection-glyph-dot {
-  position: relative;
-  display: inline-flex;
-  flex: 0 0 auto;
-  width: 18px;
-  height: 18px;
-}
-
-/* 色点：7px 圆，2px 深色描边把它和图标线条分开，
- * 否则同色图标 + 同色圆点会糊成一团。 */
-.collection-glyph-dot > i {
-  position: absolute;
-  right: -3px;
-  bottom: -3px;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  box-shadow: 0 0 0 2px var(--surface-0);
-  pointer-events: none;
-}
-
-/* 收起态下图标居中，色点跟着图标走 */
-.sidebar.is-collapsed .collection-glyph-dot,
-.sidebar.is-compact .collection-glyph-dot {
-  width: 18px;
-  height: 18px;
+  opacity: 0.92;
 }
 
 /* 「新建收藏夹」虚线项 */

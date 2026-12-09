@@ -8158,6 +8158,14 @@ body.is-splitting {
   gap: 6px;
 }
 
+/* 1.6.0：形状从 6 个扩到 18 个，flex 一行会撑出屏幕——
+   改成 9 列网格（两行），每格仍是 30px 点击区。 */
+.style-popover-row.is-shapes {
+  display: grid;
+  grid-template-columns: repeat(9, 30px);
+  gap: 6px;
+}
+
 .style-shape {
   display: inline-flex;
   align-items: center;

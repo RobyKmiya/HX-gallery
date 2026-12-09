@@ -1506,6 +1506,10 @@ fn upgrade_schema(conn: &Connection) -> Result<(), String> {
     // 库里存明文（没有主密码体系），介意的话请自行加密磁盘。
     add_column_if_missing(conn, "archives", "password", "TEXT")?;
 
+    // v14：心仪（0/1）。与 rating 彻底分开：rating 是 0~100 的主观打分，
+    // favorite 是「极钟爱」，只有 favorite=1 的卡面才启用个性化特效。
+    add_column_if_missing(conn, "archives", "favorite", "INTEGER NOT NULL DEFAULT 0")?;
+
     // v12：收藏夹自定义图标与颜色（侧栏纯填充色块展示）。
     add_column_if_missing(conn, "collections", "icon", "TEXT NOT NULL DEFAULT 'heart'")?;
     add_column_if_missing(
@@ -1624,6 +1628,7 @@ fn upgrade_schema(conn: &Connection) -> Result<(), String> {
     for (column, index) in [
         ("page_count", "idx_archives_page_count"),
         ("last_read_at", "idx_archives_last_read_at"),
+        ("favorite", "idx_archives_favorite"),
     ] {
         if !has_column(conn, "archives", column)? {
             continue;
@@ -1901,6 +1906,25 @@ pub fn set_rating(conn: &Connection, id: i64, rating: i64) -> Result<(), String>
             params![rating, id],
         )
         .map_err(|e| format!("更新评分失败: {e}"))?;
+
+    if changed == 0 {
+        return Err("画集不存在，可能已被移除".to_string());
+    }
+
+    Ok(())
+}
+
+/// 1.6.0：心仪开关。
+///
+/// 只改 favorite 一列。心仪是「个性化启用位」，不是打分——详情面板与
+/// 右键菜单都能切，切完卡面立刻吃 3D 凝视特效（或立刻停用）。
+pub fn set_favorite(conn: &Connection, id: i64, favorite: bool) -> Result<(), String> {
+    let changed = conn
+        .execute(
+            "UPDATE archives SET favorite = ?1 WHERE id = ?2 AND deleted_at IS NULL",
+            params![if favorite { 1 } else { 0 }, id],
+        )
+        .map_err(|e| format!("更新心仪失败: {e}"))?;
 
     if changed == 0 {
         return Err("画集不存在，可能已被移除".to_string());
@@ -3558,7 +3582,12 @@ pub fn set_collection_style(
     icon: &str,
     color: &str,
 ) -> Result<(), String> {
-    const ALLOWED: [&str; 4] = ["star", "heart", "circle", "square"];
+    // 1.6.0：18 种形状。前端 COLLECTION_ICONS 与这份白名单必须一致，
+    // 以前只放行 4 种，前端却能选 folder/image —— 选了就报「不支持的图标形状」。
+    const ALLOWED: [&str; 18] = [
+        "star", "heart", "bookmark", "tag", "folder", "image", "book", "film", "music",
+        "crown", "gem", "flame", "cloud", "moon", "pin", "sparkle", "circle", "square",
+    ];
     if !ALLOWED.contains(&icon) {
         return Err(format!("不支持的图标形状: {icon}"));
     }

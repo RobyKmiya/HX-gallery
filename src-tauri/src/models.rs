@@ -26,6 +26,9 @@ pub struct ArchiveCard {
     pub ext: String,
     pub file_size: i64,
     pub rating: i64,
+    /// 心仪：独立于评分的「极钟爱」标记。只有它为真，卡面才启用
+    /// 个性化特效（法向量 3D 倾斜，见 ArchiveCard 的 gaze-host）。
+    pub favorite: bool,
     pub page_count: i64,
     pub added_at: i64,
     pub file_mtime: i64,

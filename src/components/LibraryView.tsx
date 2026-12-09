@@ -80,6 +80,7 @@ import SeriesDrawer from "./SeriesDrawer";
 import SettingsDialog from "./SettingsDialog";
 import CollectionGlyph, {
   COLLECTION_COLORS,
+  COLLECTION_ICON_LABELS,
   COLLECTION_ICONS,
 } from "./CollectionGlyph";
 import ReaderMenu from "./ReaderMenu";
@@ -1915,6 +1916,27 @@ export default function LibraryView({
       setSelected((current) =>
         current && current.id === id ? { ...current, rating } : current,
       );
+    },
+    [patchCachedCards],
+  );
+
+  /**
+   * 1.6.0：心仪开关（个性化启用位）。
+   *
+   * 与 updateRating 分开：评分是 0~100 的主观打分，心仪是布尔开关。
+   * 只有心仪的卡面才启用 3D 凝视特效，所以这里必须单独落库、单独回执。
+   */
+  const toggleFavorite = useCallback(
+    async (id: number, favorite: boolean) => {
+      await api.setFavorite(id, favorite);
+      const patch = (card: ArchiveCardData) =>
+        card.id === id ? { ...card, favorite } : card;
+      patchCachedCards(patch);
+      setItems((previous) => previous.map(patch));
+      setSelected((current) =>
+        current && current.id === id ? { ...current, favorite } : current,
+      );
+      ack(document.querySelector<HTMLElement>(`[data-card-id="${id}"]`));
     },
     [patchCachedCards],
   );
@@ -3905,11 +3927,11 @@ export default function LibraryView({
                     setActiveCollectionId(collection.id);
                   }}
                 >
+                  {/* 1.6.0：颜色直接上到图标描边，不再挂右下角色点。 */}
                   <CollectionGlyph
                     icon={collection.icon ?? "heart"}
                     color={collection.color}
                     size={18}
-                    dot
                   />
                   <span className="nav-label">{displayName}</span>
                   <span className="nav-count">
@@ -5513,6 +5535,7 @@ export default function LibraryView({
                 }}
                 onNotify={notify}
                 onRatingChange={updateRating}
+          onFavoriteChange={toggleFavorite}
                 onCollectionToggle={toggleCollectionMembership}
                 onCollectionCover={setCollectionCover}
                 onNoteChange={updateNote}
@@ -5539,6 +5562,7 @@ export default function LibraryView({
           }}
           onNotify={notify}
           onRatingChange={updateRating}
+          onFavoriteChange={toggleFavorite}
           onCollectionToggle={toggleCollectionMembership}
           onCollectionCover={setCollectionCover}
           onNoteChange={updateNote}
@@ -5684,7 +5708,7 @@ export default function LibraryView({
                 className="style-popover"
                 style={{ left: styleEditing.x, top: styleEditing.y }}
               >
-                <div className="style-popover-row">
+                <div className="style-popover-row is-shapes">
                   {COLLECTION_ICONS.map((icon) => (
                     <button
                       key={icon}
@@ -5692,15 +5716,8 @@ export default function LibraryView({
                       className={`style-shape${
                         editingCollection.icon === icon ? " is-active" : ""
                       }`}
-                      title={
-                        icon === "star"
-                          ? "五角星"
-                          : icon === "heart"
-                            ? "爱心"
-                            : icon === "circle"
-                              ? "圆形"
-                              : "正方形"
-                      }
+                      title={COLLECTION_ICON_LABELS[icon]}
+                      aria-label={`图标 ${COLLECTION_ICON_LABELS[icon]}`}
                       onClick={() =>
                         applyStyle(icon, editingCollection.color)
                       }
@@ -5777,6 +5794,7 @@ export default function LibraryView({
           onRead={() => setReaderDetailOpen(false)}
           onNotify={notify}
           onRatingChange={updateRating}
+          onFavoriteChange={toggleFavorite}
           onCollectionToggle={toggleCollectionMembership}
           onCollectionCover={setCollectionCover}
           onNoteChange={updateNote}
@@ -5922,13 +5940,26 @@ export default function LibraryView({
               >
                 收藏到…
               </button>
+              {/* 1.6.0：心仪入口（右键菜单 + 详情面板各一个）。 */}
+              <button
+                type="button"
+                onClick={() => {
+                  void toggleFavorite(cardMenu.card.id, !cardMenu.card.favorite);
+                  closeCardMenu();
+                }}
+              >
+                {cardMenu.card.favorite ? "取消心仪" : "设为心仪"}
+              </button>
               {/*
                 1.4.18（管理员点名「右键画廊设置心仪功能缺失」）：
                 以前右键菜单里没有评分入口，只能进详情页才能打星。
-                现在直接给一排「心仪」档位，点一下就落库。
+                现在直接给一排档位，点一下就落库。
+
+                1.6.0：这一行改叫「评分」——心仪已经拆成上面那个独立开关，
+                两个概念不再混用。
               */}
               <div className="ctx-rating">
-                <span className="ctx-rating-label">心仪</span>
+                <span className="ctx-rating-label">评分</span>
                 <div className="ctx-rating-stars">
                   {[20, 40, 60, 80, 100].map((score) => (
                     <button

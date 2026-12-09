@@ -7,7 +7,12 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { assetUrl } from "../api";
-import { holoActiveFor, readHoloStrength } from "./PersonalizeSettings";
+import {
+  gazeActive,
+  holoActiveFor,
+  readGazeStrength,
+  readHoloStrength,
+} from "./PersonalizeSettings";
 import { formatBytes, formatDate, formatDateTime } from "../format";
 import type { ArchiveCardData } from "../types";
 import {
@@ -74,6 +79,15 @@ function ArchiveCard({
    */
   const [holoOn] = useState(() => holoActiveFor("archive"));
   const [holoStrength] = useState(readHoloStrength);
+  /**
+   * 1.6.0：凝视（心仪专属的 3D 倾斜卡面）。
+   *
+   * 同样只在挂载时读一次设置：几百张卡各读一次 localStorage 会拖慢滚动。
+   * `gazeOn` 只是「设置层允许」，真正的条件还要叠 `card.favorite`——
+   * 普通卡面保持静止，不然整页一起晃，看着像卡坏了。
+   */
+  const [gazeOn] = useState(gazeActive);
+  const [gazeStrength] = useState(readGazeStrength);
 
   /* M4.1：光斑只写 CSS 变量；坐标与 DOM rect 都放在 ref，避免每帧重渲染。 */
   const cardRef = useRef<HTMLElement>(null);
@@ -219,6 +233,24 @@ function ArchiveCard({
         cardElement.style.setProperty("--holo-x", `${next.cardX}%`);
         cardElement.style.setProperty("--holo-y", `${next.cardY}%`);
       }
+      /*
+        1.6.0 凝视：把指针在卡面上的位置换算成「表面法向量」——
+        (x, y) 各归一到 -1..1，X 轴驱动 rotateY、Y 轴驱动 rotateX。
+        只写 CSS 变量，transform 由样式组合，React 不重渲染；
+        指针离开时下面把两个变量归零，靠 transition 平滑回位。
+      */
+      if (cardElement.classList.contains("gaze-host")) {
+        const nx = (next.cardX - 50) / 50;
+        const ny = (next.cardY - 50) / 50;
+        cardElement.style.setProperty(
+          "--gaze-ry",
+          `${(nx * gazeStrength).toFixed(2)}deg`,
+        );
+        cardElement.style.setProperty(
+          "--gaze-rx",
+          `${(-ny * gazeStrength * 0.85).toFixed(2)}deg`,
+        );
+      }
     });
   };
 
@@ -246,6 +278,9 @@ function ArchiveCard({
     cardElement.classList.add("is-spotlight-resetting");
     cardElement.style.setProperty("--mx", "50%");
     cardElement.style.setProperty("--my", "50%");
+    /* 1.6.0：法向量归零 = 卡面回正；transition 由 is-spotlight-resetting 提供。 */
+    cardElement.style.setProperty("--gaze-rx", "0deg");
+    cardElement.style.setProperty("--gaze-ry", "0deg");
     pointerResetTimerRef.current = window.setTimeout(() => {
       cardElement.classList.remove("is-spotlight-resetting");
       pointerResetTimerRef.current = null;
@@ -283,7 +318,7 @@ function ArchiveCard({
         现在卡片**不再是落点**，只保留 data-card-id 供「拖到卡片上」的
         预览逻辑自己判断（见 LibraryView 的 resolveDropTarget 调用处）。
       */
-      className={`archive-card${card.missing ? " is-missing" : ""}${selectionMode ? " is-selecting" : ""}${selected ? " is-selected" : ""}${holoOn ? " holo-host" : ""}${Date.now() - card.addedAt < 5 * 60 * 1000 ? " is-fresh" : ""}`}
+      className={`archive-card${card.missing ? " is-missing" : ""}${selectionMode ? " is-selecting" : ""}${selected ? " is-selected" : ""}${holoOn ? " holo-host" : ""}${card.favorite ? " is-favorite" : ""}${card.favorite && gazeOn && !selectionMode ? " gaze-host" : ""}${Date.now() - card.addedAt < 5 * 60 * 1000 ? " is-fresh" : ""}`}
       style={
         {
           // 封面清晰化延迟封顶 80ms；不依赖父组件传 index，卡片仍可独立 memo。
@@ -384,6 +419,12 @@ function ArchiveCard({
           材质（底/边/模糊/圆角/字号）已全部统一到 --scrim-*，语义只靠文字色区分。
         */}
         <span className="format-badge">{card.ext.toUpperCase()}</span>
+        {/* 1.6.0：心仪印章。压在格式角标下面，不占新的角。 */}
+        {card.favorite && (
+          <span className="favorite-seal" title="心仪" aria-hidden="true">
+            <HeartIcon width={11} height={11} />
+          </span>
+        )}
         {Date.now() - card.addedAt < 5 * 60 * 1000 && (
           <span className="new-dot" title="新入库" aria-hidden="true" />
         )}

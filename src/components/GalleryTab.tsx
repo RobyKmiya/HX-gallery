@@ -109,6 +109,10 @@ export default function GalleryTab({
             await api.setRating(id, rating);
             setCard((current) => (current && current.id === id ? { ...current, rating } : current));
           }}
+          onFavoriteChange={async (id, favorite) => {
+            await api.setFavorite(id, favorite);
+            setCard((current) => (current && current.id === id ? { ...current, favorite } : current));
+          }}
           onCollectionToggle={async (id, collectionId, member) => {
             await api.setArchiveCollection(id, collectionId, member);
             setCollections(await api.listCollections());

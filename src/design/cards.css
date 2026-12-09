@@ -602,3 +602,91 @@
     transition-delay: 0s;
   }
 }
+
+/* ==========================================================================
+ * 1.6.0：心仪（favorite）+ 凝视（法向量 3D 卡面）
+ *
+ * 管理员这轮的原话：「心仪是单独的个性化启用设置，卡片右键或详情内点击
+ * 设为心仪后，启用个性化卡面，旋转卡面等个性化可以应用了，之前有法向量
+ * 绕鼠标旋转的卡面特效一直没应用」。
+ *
+ * 实现方式：ArchiveCard 把指针位置换算成 -1..1 的「表面法向量」，
+ * X 轴写 --gaze-ry、Y 轴写 --gaze-rx；这里只用 transform 组合，
+ * 不动布局、不拦事件 —— 所以滚动和点击都不受影响。
+ * 指针离开时两个变量归零，配 .is-spotlight-resetting 的 320ms 缓动回位。
+ * ========================================================================== */
+
+.archive-card.gaze-host {
+  transform: perspective(900px) rotateX(var(--gaze-rx, 0deg))
+    rotateY(var(--gaze-ry, 0deg)) translateY(var(--card-lift))
+    scale(var(--card-press));
+  /* 跟手：移动中不要缓动，否则像拖了一条橡皮筋。 */
+  transition: transform var(--dur-instant) linear,
+    box-shadow var(--dur-base) var(--ease-out);
+}
+
+.archive-card.gaze-host:hover,
+.archive-card.gaze-host:focus-visible {
+  /* 需要重复一遍：:hover 的 transform 在 cards.css 上半段声明过，
+     那条会把 perspective 丢掉（只剩 translateY + scale）。 */
+  transform: perspective(900px) rotateX(var(--gaze-rx, 0deg))
+    rotateY(var(--gaze-ry, 0deg)) translateY(var(--card-lift))
+    scale(var(--card-press));
+}
+
+/* 离开：法向量归零 + 缓动回正（is-spotlight-resetting 由 JS 挂 320ms）。 */
+.archive-card.gaze-host.is-spotlight-resetting {
+  transition: transform var(--dur-slow) var(--ease-out),
+    box-shadow var(--dur-base) var(--ease-out);
+}
+
+/* 心仪态：一圈极淡的主题色内描边，和选中态（2px 实边）区分开。 */
+.archive-card.is-favorite {
+  box-shadow: 0 0 0 1px var(--accent-28), var(--sh-rest);
+}
+
+.archive-card.is-favorite:hover,
+.archive-card.is-favorite:focus-visible {
+  box-shadow: 0 0 0 1px var(--accent-40), var(--sh-hover);
+}
+
+.archive-card.is-favorite.is-selected {
+  box-shadow: 0 0 0 2px var(--accent),
+    0 12px 28px -10px rgba(0, 0, 0, 0.7);
+}
+
+/* 心仪印章：压在左上格式角标下面，不占新角。 */
+.favorite-seal {
+  position: absolute;
+  top: calc(var(--sp-2) + 26px);
+  left: var(--sp-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  color: var(--accent-strong);
+  background: var(--scrim-bg);
+  border: 1px solid var(--accent-28);
+  backdrop-filter: var(--scrim-blur);
+  -webkit-backdrop-filter: var(--scrim-blur);
+  pointer-events: none;
+  z-index: 3;
+}
+
+.favorite-seal svg {
+  fill: currentColor;
+  stroke-width: 1.2;
+}
+
+/* 减少动效：只保留浮起，不做 3D 倾斜（法向量特效属于装饰性位移）。 */
+@media (prefers-reduced-motion: reduce) {
+  .archive-card.gaze-host,
+  .archive-card.gaze-host:hover,
+  .archive-card.gaze-host:focus-visible {
+    transform: translateY(var(--card-lift)) scale(var(--card-press));
+    transition: none;
+  }
+}
+
