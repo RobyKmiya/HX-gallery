@@ -2775,7 +2775,6 @@ async fn detach_tab(
         &label,
         WebviewUrl::App(format!("index.html?detach={}", token).into()),
     )
-    .additional_browser_args("--no-sandbox --disable-gpu-sandbox")
     .initialization_script(&boot_script)
     .title("画匣 · 独立标签")
     .inner_size(1100.0, 760.0)

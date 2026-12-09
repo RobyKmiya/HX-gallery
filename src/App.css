@@ -14036,3 +14036,17 @@ body.is-splitting * {
   overflow: visible !important;
   min-width: 0 !important;
 }
+
+/* 1.6.11: 沉浸阅读时标签条上滑收起，但仍然占着 35px 的布局空间，
+   导致阅读画面整体下移、顶部留一条空带。这里让它收起时把高度也收掉。 */
+body.reader-immersive .workspace-tabs {
+  display: flex !important;
+  height: 0 !important;
+  min-height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  overflow: hidden;
+  transform: none;
+  opacity: 0;
+  pointer-events: none;
+}
