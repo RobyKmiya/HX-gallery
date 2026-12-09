@@ -1,4 +1,4 @@
-mod anim;
+﻿mod anim;
 mod archive;
 mod asset_protocol;
 mod backup;
@@ -2781,7 +2781,7 @@ async fn detach_tab(
     .min_inner_size(480.0, 360.0)
     // A8：与主窗一致用无边框 + 自绘窗控，避免「系统框 + 自绘框」双框叠加。
     .decorations(false)
-    .background_color(tauri::window::Color(6, 7, 10, 255));
+    .background_color(tauri::window::Color(6, 7, 10, 255))
     .visible(false);
     // 落点即窗口位置：用户把标签拖到哪儿松手，新窗就出现在那儿
     // （2026-11-29 反馈「不能全局拖放选定落点」）。
