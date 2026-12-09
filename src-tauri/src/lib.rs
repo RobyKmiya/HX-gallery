@@ -2124,6 +2124,30 @@ async fn read_reader_page(
     .map_err(|error| format!("读取页面异常结束: {error}"))?
 }
 
+
+/// 1.5.27：阅读器里的视频页 —— 先把条目解压落盘，再由 `gallery://stream/...` 按 Range 播。
+#[tauri::command]
+async fn read_reader_video(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    archive_id: i64,
+    index: i64,
+) -> Result<(), String> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = archive_file_path(&state, archive_id)?;
+        reader::remember_archive(archive_id, &path);
+        let password = with_library(&state, |library| {
+            Ok(db::archive_password(&library.conn, archive_id))
+        })
+        .unwrap_or(None);
+        reader::prepare_stream(&app, &path, index, password.as_deref())?;
+        Ok(())
+    })
+    .await
+    .map_err(|error| format!("准备视频异常结束: {error}"))?
+}
+
 /// 预热某页的动画元数据（帧数/总时长），供播放模式决定动图页停留多久。
 #[tauri::command]
 async fn read_anim_meta(
@@ -3840,6 +3864,7 @@ pub fn run() {
             set_archive_collection,
             open_reader,
             read_reader_page,
+            read_reader_video,
             read_anim_meta,
             read_reader_thumbnail,
             set_reading_progress,

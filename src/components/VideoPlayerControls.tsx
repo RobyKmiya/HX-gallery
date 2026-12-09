@@ -63,18 +63,9 @@ export default function VideoPlayerControls({
   const [current, setCurrent] = useState(0);
   const [duration, setDuration] = useState(0);
   const [volume, setVolume] = useState(1);
-  /** M8.4：音量变化时屏幕中央浮出胶囊指示，1.2s 后淡出。 */
-  const [osd, setOsd] = useState<number | null>(null);
   /** M8.3：进度条 hover 的预览帧。 */
   const [previewSrc, setPreviewSrc] = useState<string | null>(null);
   const previewTimerRef = useRef(0);
-  const osdTimerRef = useRef(0);
-  useEffect(() => {
-    setOsd(Math.round(volume * 100));
-    window.clearTimeout(osdTimerRef.current);
-    osdTimerRef.current = window.setTimeout(() => setOsd(null), 1200);
-    return () => window.clearTimeout(osdTimerRef.current);
-  }, [volume]);
   /** M8.7：首帧就绪前用模糊封面垫底，避免「纯黑一秒」。 */
   const [frameReady, setFrameReady] = useState(false);
   useEffect(() => {
@@ -242,15 +233,13 @@ export default function VideoPlayerControls({
 
   return (
     <>
-    {osd !== null && (
-        <div className="vp-osd" aria-hidden="true">
-          <span className="vp-osd-icon">🔊</span>
-          <span className="vp-osd-track">
-            <span className="vp-osd-fill" style={{ transform: `scaleX(${osd / 100})` }} />
-          </span>
-          <span className="vp-osd-value">{osd}</span>
-        </div>
-      )}
+    {/*
+      1.5.27（主人：「影匣播放时有屏幕正中央的音量调控按钮，很突兀」）：
+      这块 OSD 以前只要 volume 变化就浮在**画面正中央**，而挂载时同步一次
+      播放器状态就会把它点亮 —— 于是每次打开视频都先糊一个「100」在屏幕中间。
+      音量反馈改由右下角的滑杆自己承担（鼠标停在按钮上就能看到百分比），
+      这里整块删掉，不再往画面中间塞东西。
+    */}
       <div
         className={`vp-bar${hints ? " is-hints" : ""}`}
         onPointerLeave={() => setHints(false)}

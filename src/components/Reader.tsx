@@ -11,7 +11,7 @@ import {
   type SyntheticEvent as ReactSyntheticEvent,
 } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { api, readerPageUrl } from "../api";
+import { api, readerPageUrl, readerStreamUrl } from "../api";
 import ReaderMenu, { type ReaderMenuEntry } from "./ReaderMenu";
 import {
   SHORTCUT_LABELS,
@@ -140,6 +140,12 @@ const VIDEO_PAGE_EXT = new Set([
   "mpeg",
   "3gp",
 ]);
+
+/** 1.5.27：按文件名判断是不是视频页（池预热/解压都要跳过它们）。 */
+function isVideoEntryName(name: string): boolean {
+  const ext = name.split(".").pop()?.toLowerCase() ?? "";
+  return VIDEO_PAGE_EXT.has(ext);
+}
 
 /** 页元数据缓存上限。条目只有页号/文件名/版本号，没有字节——放开到整包都装得下，
  *  配合「已显示的页不再卸载」（管理员要求随机翻页流畅）：不再 trim 已经看过的页。 */
@@ -1034,6 +1040,12 @@ const archiveEpochRef = useRef(0);
         try {
           const data = cacheRef.current.get(idx) ?? (await fetchPageData(idx));
           if (cancelled) return;
+          /*
+            1.5.27：视频页不进池、也不预热。
+            以前这里对每一页都 preparePage —— 视频条目会被整条解压进内存缓存，
+            一本 5GB 的包里 104 个 mp4 等于把整包解一遍，播放时磁盘和 CPU 全被抢光。
+          */
+          if (isVideoEntryName(data.name)) continue;
           await preparePage(data);
           if (cancelled) return;
           setPool((prev) => (prev[idx] ? prev : { ...prev, [idx]: data }));
@@ -1063,6 +1075,8 @@ const archiveEpochRef = useRef(0);
         try {
           const data = cacheRef.current.get(i) ?? (await fetchPageData(i));
           if (cancelled || archiveEpochRef.current !== epoch) return;
+          // 1.5.27：视频页不预热（见上：整包预热会把 mp4 全解出来）。
+          if (isVideoEntryName(data.name)) continue;
           await preparePage(data);
           if (cancelled || archiveEpochRef.current !== epoch) return;
           setPool((prev) => (prev[i] ? prev : { ...prev, [i]: data }));
@@ -1137,6 +1151,53 @@ const archiveEpochRef = useRef(0);
   const mainSrc = pageData
     ? readerPageUrl(card.id, pageData.index, pageToken(pageData.index), pageData.version)
     : null;
+
+  /**
+   * 1.5.27（主人：「画匣阅读模式要能播放视频，压缩包里多种类型文件也要能播」）：
+   *
+   * 图片走 `gallery://page/...` 没问题，但那一路没有 Range —— 压缩包里的 mp4
+   * 常常几十上百兆，`<video>` 拿不到 Range 就拖不动进度条，很多容器直接播不了。
+   * 现在视频页先「解压落盘」（readerPrepareVideo），再挂 `gallery://stream/...`，
+   * 由协议层按 Range 回字节；没准备好时先给一句「正在解压视频」。
+   */
+  const [videoSrc, setVideoSrc] = useState<string | null>(null);
+  const [videoPreparing, setVideoPreparing] = useState(false);
+  useEffect(() => {
+    setVideoSrc(null);
+    if (!isVideoPage || !pageData) {
+      setVideoPreparing(false);
+      return;
+    }
+    let cancelled = false;
+    setVideoPreparing(true);
+    api
+      .readerPrepareVideo(card.id, pageData.index)
+      .then(() => {
+        if (cancelled) return;
+        setVideoSrc(
+          readerStreamUrl(
+            card.id,
+            pageData.index,
+            pageToken(pageData.index),
+            pageData.version,
+          ),
+        );
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        // 解不出来（加密包 / 超限 / 非视频容器）就走原来的错误路径，别卡在等待态。
+        setVideoPreparing(false);
+        console.warn("视频预热失败", error);
+        handleImageError(pageData.index);
+      })
+      .finally(() => {
+        if (!cancelled) setVideoPreparing(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isVideoPage, pageData?.index, pageData?.version, card.id]);
 
   // 播放模式节拍：动图按真实总时长播一遍再翻页，静态页停 2 秒；
   // 翻到本尾自动换下一本，没有下一本就结束播放。
@@ -2968,10 +3029,17 @@ const archiveEpochRef = useRef(0);
                 只收 mp4/m4v/webm/ogv（后端 is_video_name 白名单），
                 mkv/avi 这些解不了的仍归影匣。
               */
+              <>
+                {!videoSrc ? (
+                  <div className="reader-video-wait" role="status">
+                    <span className="reader-video-wait-dot" aria-hidden="true" />
+                    {videoPreparing ? "正在解压视频…" : "正在准备播放…"}
+                  </div>
+                ) : null}
               <video
                 key={`${pageData.index}-${pageToken(pageData.index)}`}
                 className="reader-video"
-                src={mainSrc}
+                src={videoSrc ?? undefined}
                 controls
                 autoPlay
                 playsInline
@@ -2987,6 +3055,7 @@ const archiveEpochRef = useRef(0);
                 }}
                 onError={() => handleImageError(pageData.index)}
               />
+              </>
             ) : spread ? (
               <div className="reader-spread">
                 <img

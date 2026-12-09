@@ -13,6 +13,7 @@ use crate::container;
 use crate::fsutil;
 use crate::models::{ReaderInfo, ReaderPage, ReaderThumb};
 use crate::pagecache::{ByteCache, Cached};
+use tauri::{AppHandle, Manager};
 
 /// 单页原始字节上限。动画 webp/gif 单文件超过 32MB 很常见（大合集包单页可达
 /// 40MB+），32MiB 会把这类页整页拒绝；放宽到 256MiB。超过 PAGE_CACHE_BUDGET 的页
@@ -414,3 +415,63 @@ fn mime_for(extension: &str) -> &'static str {
         _ => "application/octet-stream",
     }
 }
+
+/// ===== 1.5.27：压缩包内视频的流式播放 =====
+///
+/// 背景（主人：「画匣阅读模式要能播放视频，zip 里多种类型文件也要能播」）：
+/// 阅读器的 `gallery://page/<id>/<i>` 一次返回**整个条目字节**，没有 Range。
+/// 图片无所谓（几十 KB～几十 MB 一次给完），但压缩包里的 mp4 动辄 20～200MB，
+/// `<video>` 拿不到 Range 就不能拖进度条，很多容器还会直接报错 —— 于是
+/// 「视频页打不开」。
+///
+/// 做法：先把视频条目**解压落盘到缓存**（一次），再走 `gallery://stream/...`
+/// 按 Range 读文件。缓存键 = 压缩包路径 + 大小 + 修改时间 + 页序号，
+/// 换包/换页自动失效；文件存在且大小对得上就直接复用，不重复解压。
+fn stream_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_cache_dir()
+        .map_err(|error| format!("无法获取缓存目录: {error}"))?
+        .join("reader-stream");
+    fs::create_dir_all(&dir).map_err(|error| format!("无法创建视频缓存目录: {error}"))?;
+    Ok(dir)
+}
+
+/// 视频条目的落盘缓存路径（**不**检查是否已存在）。
+pub fn stream_cache_path(
+    app: &AppHandle,
+    path: &Path,
+    page_index: i64,
+) -> Result<PathBuf, String> {
+    let (modified, size) = file_stamp(path)?;
+    let key = format!("{}|{modified}|{size}|{page_index}", path.to_string_lossy());
+    let hash = blake3::hash(key.as_bytes());
+    let name = format!("{}-{page_index}.mp4", &hash.to_hex()[..16]);
+    Ok(stream_dir(app)?.join(name))
+}
+
+/// 预热：把视频条目解压到缓存，返回（缓存文件, mime）。
+pub fn prepare_stream(
+    app: &AppHandle,
+    path: &Path,
+    page_index: i64,
+    password: Option<&str>,
+) -> Result<(PathBuf, String), String> {
+    let target = stream_cache_path(app, path, page_index)?;
+    let (name, bytes) = read_page_bytes_with_password(path, page_index, password)?;
+    let extension = extension_of(&name);
+    if !crate::archive::is_video_name(&name) {
+        return Err("这一页不是视频".to_string());
+    }
+    if let Ok(meta) = fs::metadata(&target)
+        && meta.len() == bytes.len() as u64
+    {
+        return Ok((target, mime_for(&extension).to_string()));
+    }
+    // 先写临时文件再改名：中途取消/断电不会留下半个视频。
+    let tmp = target.with_extension("part");
+    fs::write(&tmp, &bytes).map_err(|error| format!("写入视频缓存失败: {error}"))?;
+    fs::rename(&tmp, &target).map_err(|error| format!("提交视频缓存失败: {error}"))?;
+    Ok((target, mime_for(&extension).to_string()))
+}
+

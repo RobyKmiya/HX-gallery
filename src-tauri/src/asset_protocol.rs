@@ -13,6 +13,7 @@
 use tauri::http::{Request, Response, StatusCode};
 
 use crate::reader;
+use std::io::{Read, Seek, SeekFrom};
 
 fn plain(status: StatusCode, message: &str) -> Response<Vec<u8>> {
     let body = message.as_bytes().to_vec();
@@ -51,10 +52,125 @@ fn query_version(query: Option<&str>) -> Option<&str> {
         .filter(|value| !value.is_empty())
 }
 
+/// 解析 `/stream/<archiveId>/<index>`（1.5.27：压缩包内视频按 Range 流式播放）。
+fn parse_stream_path(path: &str) -> Option<(i64, i64)> {
+    let mut parts = path.trim_start_matches('/').split('/');
+    if parts.next()? != "stream" {
+        return None;
+    }
+    let archive_id: i64 = parts.next()?.parse().ok()?;
+    let index: i64 = parts.next()?.parse().ok()?;
+    if parts.next().is_some() || archive_id <= 0 || index < 0 {
+        return None;
+    }
+    Some((archive_id, index))
+}
+
+/// 解析 `Range: bytes=a-b` / `bytes=a-` / `bytes=-n`。
+fn parse_range(header: &str, total: u64) -> Option<(u64, u64)> {
+    let spec = header.trim().strip_prefix("bytes=")?;
+    let first = spec.split(',').next()?.trim();
+    let (start_raw, end_raw) = first.split_once('-')?;
+    if start_raw.is_empty() {
+        let suffix: u64 = end_raw.trim().parse().ok()?;
+        if suffix == 0 || total == 0 {
+            return None;
+        }
+        let start = total.saturating_sub(suffix);
+        return Some((start, total - 1));
+    }
+    let start: u64 = start_raw.trim().parse().ok()?;
+    if start >= total {
+        return None;
+    }
+    let end = if end_raw.trim().is_empty() {
+        total - 1
+    } else {
+        end_raw.trim().parse::<u64>().ok()?.min(total - 1)
+    };
+    if end < start {
+        return None;
+    }
+    Some((start, end))
+}
+
+fn read_range(file: &std::path::Path, start: u64, length: u64) -> std::io::Result<Vec<u8>> {
+    let mut handle = std::fs::File::open(file)?;
+    handle.seek(SeekFrom::Start(start))?;
+    let mut buffer = vec![0u8; length as usize];
+    handle.read_exact(&mut buffer)?;
+    Ok(buffer)
+}
+
+/// 从落盘缓存按 Range 回一段（视频拖动进度条要靠它）。
+fn serve_stream_file(request: &Request<Vec<u8>>, file: &std::path::Path) -> Response<Vec<u8>> {
+    let total = match std::fs::metadata(file) {
+        Ok(meta) => meta.len(),
+        Err(_) => return plain(StatusCode::NOT_FOUND, "视频缓存不存在"),
+    };
+    if total == 0 {
+        return plain(StatusCode::NOT_FOUND, "视频缓存是空的");
+    }
+    let mime = match file.extension().and_then(|value| value.to_str()) {
+        Some("webm") => "video/webm",
+        Some("ogv") => "video/ogg",
+        Some("mov") => "video/quicktime",
+        _ => "video/mp4",
+    };
+    let range = request
+        .headers()
+        .get("range")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| parse_range(value, total));
+    match range {
+        Some((start, end)) => {
+            let length = end - start + 1;
+            match read_range(file, start, length) {
+                Ok(bytes) => Response::builder()
+                    .status(StatusCode::PARTIAL_CONTENT)
+                    .header("Content-Type", mime)
+                    .header("Accept-Ranges", "bytes")
+                    .header("Content-Length", length)
+                    .header("Content-Range", format!("bytes {start}-{end}/{total}"))
+                    .header("Cache-Control", "private, max-age=3600")
+                    .body(bytes)
+                    .unwrap_or_else(|_| Response::new(Vec::new())),
+                Err(error) => plain(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+            }
+        }
+        None => match std::fs::read(file) {
+            Ok(bytes) => Response::builder()
+                .status(StatusCode::OK)
+                .header("Content-Type", mime)
+                .header("Accept-Ranges", "bytes")
+                .header("Content-Length", total)
+                .header("Cache-Control", "private, max-age=3600")
+                .body(bytes)
+                .unwrap_or_else(|_| Response::new(Vec::new())),
+            Err(error) => plain(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        },
+    }
+}
+
 pub fn serve(
-    _context: tauri::UriSchemeContext<'_, tauri::Wry>,
+    context: tauri::UriSchemeContext<'_, tauri::Wry>,
     request: Request<Vec<u8>>,
 ) -> Response<Vec<u8>> {
+    // 1.5.27：视频流分支（压缩包内条目 → 落盘缓存 → Range 读取）。
+    if let Some((archive_id, index)) = parse_stream_path(request.uri().path()) {
+        let Some(path) = reader::remembered_archive(archive_id) else {
+            return plain(StatusCode::NOT_FOUND, "画集未在阅读器中打开");
+        };
+        let app = context.app_handle();
+        let Ok(file) = reader::stream_cache_path(app, &path, index) else {
+            return plain(StatusCode::INTERNAL_SERVER_ERROR, "无法定位视频缓存");
+        };
+        if !file.exists() {
+            return plain(StatusCode::NOT_FOUND, "视频尚未准备完成");
+        }
+        return serve_stream_file(&request, &file);
+    }
+
     let Some((archive_id, index)) = parse_page_path(request.uri().path()) else {
         return plain(StatusCode::BAD_REQUEST, "请求路径无效");
     };

@@ -14,6 +14,11 @@ import {
   writeCardSize,
 } from "../card-size";
 import { notifyModalOpen, notifyModalClose } from "../modalBus";
+import {
+  TOOLBAR_ALPHA_DEFAULT,
+  readToolbarAlpha,
+  writeToolbarAlpha,
+} from "../toolbar-alpha";
 import { getMotionLevel, setMotionLevel, type MotionLevel } from "../motion";
 import {
   readTabSettings,
@@ -365,6 +370,8 @@ export default function SettingsDialog({
     readCardSize("video"),
   );
   /** 1.4.19：沉浸模式工具栏（always 常显 / auto 自动折叠）。 */
+  /** 1.5.27：工具栏透明度（0~90%，默认 20%，灰色打底）。 */
+  const [toolbarAlpha, setToolbarAlpha] = useState(() => readToolbarAlpha());
   /** 1.4.19：视频卡片是否显示详情（默认关）。 */
   const [videoCardInfo, setVideoCardInfo] = useState(() => {
     try {
@@ -808,6 +815,29 @@ export default function SettingsDialog({
                 </label>
                 <p className="settings-hint">
                   影匣视频网格单独一份，和画匣互不影响。
+                </p>
+                {/* 1.5.27（主人）：工具栏半透明，默认 20%，灰色打底。 */}
+                <label className="settings-row">
+                  <span>工具栏透明度</span>
+                  <span className="settings-inline">
+                    <input
+                      type="range"
+                      min={0}
+                      max={90}
+                      step={5}
+                      value={toolbarAlpha}
+                      onChange={(event) => {
+                        const next = Number(event.target.value);
+                        setToolbarAlpha(next);
+                        writeToolbarAlpha(next);
+                      }}
+                    />
+                    <strong>{toolbarAlpha}%</strong>
+                  </span>
+                </label>
+                <p className="settings-hint">
+                  画匣 / 影匣顶栏、阅读器工具栏、视频详情头共用这一档；灰色打底 + 背景虚化，
+                  默认 {TOOLBAR_ALPHA_DEFAULT}% 既能看清按钮又不挡封面。0% = 完全透明（只留虚化）。
                 </p>
                 {/*
                   1.4.19（管理员点名「影匣主界面每个视频卡片都展现了详情信息。

@@ -13810,3 +13810,95 @@ body.is-card-dragging .vl-hover-preview { opacity: 0 !important; pointer-events:
 
 /* 拖动中不要出现选择光标或文本选择。 */
 body.is-card-dragging { cursor: grabbing; }
+
+/* ============================================================
+   1.5.27：侧栏拖动掉帧（主人第二次点这个）
+   ------------------------------------------------------------
+   1.5.26 已经把「宽度」从 React state 挪到 CSS 变量，但重排/重绘还是整页的：
+   每动一帧，浏览器要把侧栏里几十个导航项 + 画廊几百张卡重新布局重绘。
+   这里把三块各自隔离（contain），并让离屏卡片跳过渲染（content-visibility），
+   拖动期间再关掉所有过渡与动画 —— 只留宽度变化这一件事。
+   ============================================================ */
+.app-shell {
+  contain: layout paint;
+}
+.sidebar {
+  contain: layout paint style;
+}
+.main-panel {
+  contain: layout paint;
+}
+.archive-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 240px;
+}
+.vl-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 190px;
+}
+body.is-splitting .archive-card,
+body.is-splitting .vl-card,
+body.is-splitting .sidebar,
+body.is-splitting .topbar {
+  transition: none !important;
+  animation: none !important;
+}
+body.is-splitting * {
+  cursor: col-resize;
+}
+
+/* ============================================================
+   1.5.27：工具栏透明度（主人：可设置，默认 20%，灰色打底）
+   ------------------------------------------------------------
+   --hx-toolbar-alpha 由 src/toolbar-alpha.ts 写到 :root，取值 0~0.9。
+   底色固定灰（不跟主题色走），只调透明度；backdrop 模糊保留，
+   这样压在封面上也能看清按钮。
+   ============================================================ */
+.topbar,
+.reader-head,
+.video-detail-head,
+.video-trash-head {
+  background-color: rgba(126, 128, 134, var(--hx-toolbar-alpha, 0.2)) !important;
+  background-image: none !important;
+  backdrop-filter: blur(14px) saturate(1.05);
+}
+
+/* 1.5.27：设置页里的「滑杆 + 数值」内联组（工具栏透明度用）。 */
+.settings-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.settings-inline input[type="range"] {
+  width: 132px;
+  accent-color: var(--accent);
+}
+.settings-inline strong {
+  min-width: 34px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 1.5.27：阅读器视频页的「正在解压」提示（压缩包内视频要分块解出来才能播）。 */
+.reader-video-wait {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--muted);
+  font-size: 13px;
+  background: rgba(8, 9, 12, .55);
+  backdrop-filter: blur(6px);
+  pointer-events: none;
+  z-index: 2;
+}
+.reader-video-wait-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 2px solid var(--accent);
+  border-top-color: transparent;
+  animation: spin 900ms linear infinite;
+}

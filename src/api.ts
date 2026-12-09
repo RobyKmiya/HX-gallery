@@ -543,6 +543,10 @@ export const api = {
   videoRecordWatch: (id: number, progress: number, duration: number, completed: boolean) =>
     invoke<void>("video_record_watch", { id, progress, duration, completed }),
 
+  /** 1.5.27：把阅读器里的视频条目解压到缓存，之后走 stream URL 按 Range 播。 */
+  readerPrepareVideo: (archiveId: number, index: number) =>
+    invoke<void>("read_reader_video", { archiveId, index }),
+
   /** 1.4.12：读应用日志尾部（设置页「查看最近日志」）。 */
   readAppLog: (lines?: number) =>
     invoke<string>("read_app_log", { lines: lines ?? 200 }),
@@ -854,6 +858,26 @@ export function readerPageUrl(
   if (token) params.set("t", String(token));
   const query = params.toString();
   return `${GALLERY_ORIGIN}/page/${archiveId}/${index}${query ? `?${query}` : ""}`;
+}
+
+/**
+ * 1.5.27：阅读器里的视频页 URL —— 走 `gallery://stream/...`，支持 Range。
+ *
+ * `gallery://page/...` 一次返回整个条目、没有 Range，压缩包里的 mp4 拿不到
+ * 拖动进度条的能力（部分容器直接播不了）。这里改成「先把条目解压落盘，
+ * 再按 Range 读缓存文件」，播放前要调 `readerPrepareVideo` 预热。
+ */
+export function readerStreamUrl(
+  archiveId: number,
+  index: number,
+  token = 0,
+  version?: string,
+): string {
+  const params = new URLSearchParams();
+  if (version) params.set("v", version);
+  if (token) params.set("t", String(token));
+  const query = params.toString();
+  return `${GALLERY_ORIGIN}/stream/${archiveId}/${index}${query ? `?${query}` : ""}`;
 }
 
 /** 1.3.3：影匣缩略图协议 URL（只允许 .vault 缓存目录）。 */

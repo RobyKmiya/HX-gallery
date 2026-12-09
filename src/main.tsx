@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client";
 import App from "./App";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { installGlobalLogging } from "./applog";
+import { installToolbarAlpha } from "./toolbar-alpha";
 import { applyMotionLevel } from "./motion";
 import { installMotionOrigin } from "./motion-origin";
 // 1.5.0：设计标度（间距/字号/圆角/阴影/动效/层级）必须**先于** App.css 加载，
@@ -13,6 +14,8 @@ import "./design/tokens.css";
 // 1.4.12：全局异常钩子要在 React 挂载之前装好——首屏渲染就崩的情况
 // 也要能留下记录（以前这种崩法连一条日志都没有）。
 installGlobalLogging();
+// 1.5.27：工具栏透明度（默认 20%，灰色打底），必须在首屏前写进 :root。
+installToolbarAlpha();
 
 // M0.4：动效档位必须在首帧之前落到 <html data-motion>，否则首屏动画已经播完。
 applyMotionLevel();
