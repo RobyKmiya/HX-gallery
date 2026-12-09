@@ -248,10 +248,7 @@ export default function PersonalizeSettings() {
           disabled={!gazeEnabled}
           onChange={(event) => setGazeStrength(Number(event.target.value))}
         />
-        <p className="settings-hint">
-          治标不治本？不——只有「心仪」卡面会动。系统开启「减少动效」时自动停用，
-          列表滚动与点击不受影响。
-        </p>
+        <p className="settings-hint">仅对心仪卡面生效；系统开启「减少动效」时停用。</p>
       </div>
     </>
   );

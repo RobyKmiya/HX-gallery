@@ -918,12 +918,8 @@ export default function DetailDrawer({
             onClick={() => void onFavoriteChange(card.id, !card.favorite)}
           >
             <HeartIcon width={15} height={15} />
-            {card.favorite ? "已设为心仪 · 卡面特效已启用" : "设为心仪"}
+            {card.favorite ? "已设为心仪" : "设为心仪"}
           </button>
-          <p className="favorite-hint">
-            心仪是独立的个性化开关：只有心仪的卡面才启用「凝视」3D 倾斜，
-            鼠标移开平滑回位；系统开启「减少动效」时自动停用。
-          </p>
         </div>
 
         <div className="detail-section-title">评分</div>
