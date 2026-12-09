@@ -73,10 +73,26 @@ export function clampCardWidth(
   return Math.min(max, Math.max(min, Math.round(value)));
 }
 
-/** 旧「一行几个」折算成卡宽：默认 6 个/行 → 167px。 */
+/**
+ * 迁移基准：1280 宽窗口下主内容区的宽度，以及各网格的列间距。
+ *
+ * 不能简单用 `1000 / 行数`——那样 4 个/行会折成 250px，在同样宽的窗口里只能排
+ * 下 3 列，主人一升级就发现「卡片变大了、一屏少了一列」。
+ * 这里按「保持现状观感」反解：让折算出的宽度在 944px 内容宽里正好还是 N 列。
+ */
+const REF_CONTENT_WIDTH = 944;
+const SCOPE_COL_GAP: Record<CardSizeScope, number> = {
+  gallery: 20,
+  video: 12,
+  series: 16,
+};
+
+/** 旧「一行几个」折算成卡宽：反解 `N*px + (N-1)*gap = 944`。 */
 function widthFromRows(rows: number, scope: CardSizeScope): number {
   const count = Number.isFinite(rows) && rows > 0 ? rows : 6;
-  return clampCardWidth(1000 / count, scope);
+  const gap = SCOPE_COL_GAP[scope];
+  const width = (REF_CONTENT_WIDTH - (count - 1) * gap) / count;
+  return clampCardWidth(width, scope);
 }
 
 /** 读某个作用域的卡宽（px）。读不到就迁移旧值，再读不到用默认。 */
