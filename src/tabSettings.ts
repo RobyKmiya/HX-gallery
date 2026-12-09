@@ -148,6 +148,8 @@ export interface PersistedWorkTab {
   title: string;
   url?: string | null;
   archiveId?: number;
+  /** 1.6.12：打开时立开单画廊详情（合集里点一话用）。 */
+  openDetail?: boolean;
 }
 
 /** 上次关闭时的标签集合。kinds 是老结构（只存 kind），tabs 是 A4 起的完整快照。 */

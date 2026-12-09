@@ -12676,7 +12676,7 @@ body.is-marquee-dragging {
   padding: 16px;
   overflow-y: auto;
   align-content: start;
-  justify-content: start;
+  justify-content: stretch;
   scrollbar-width: thin;
   /* 1.5.29：列宽由内联的绝对像素决定，容器再窄也不许把卡片挤出去。 */
   min-width: 0;

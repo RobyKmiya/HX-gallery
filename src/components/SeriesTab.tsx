@@ -15,7 +15,6 @@ import { api, assetUrl } from "../api";
 import {
   CARD_SIZE_EVENT,
   clampCardWidth,
-  gridTemplateFor,
   readCardSize,
 } from "../card-size";
 import { formatBytes } from "../format";
@@ -310,7 +309,10 @@ export default function SeriesTab({
       <div
         className="series-tab-grid"
         ref={gridRef}
-        style={{ gridTemplateColumns: gridTemplateFor(cardWidth) }}
+        style={{
+                          // 1.6.12：卡宽当下限，剩下的宽度让同排卡片均分，窄窗自动减列
+                          gridTemplateColumns: `repeat(auto-fill, minmax(${cardWidth}px, 1fr))`,
+                        }}
       >
         {items.map((item, index) => (
           <article

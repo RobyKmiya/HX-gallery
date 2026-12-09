@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 工作台多标签（P1，方案见 docs/浏览器内置阅读器方案.md）。
  *
  * 形态：顶部标签条。主页与「标签中心 / 回收站 / 发版 / 设置 / 链接下载」
@@ -54,6 +54,8 @@ export interface WorkTab {
   url?: string | null;
   /** 仅 gallery 标签用：要打开的画集 id。 */
   archiveId?: number;
+  /** 1.6.12：这个标签一打开就展开单画廊详情（合集里点一话）。 */
+  openDetail?: boolean;
 }
 
 export type TabKind =
@@ -595,6 +597,7 @@ export default function WorkspaceTabs({
     title?: string,
     forceNew = false,
     archiveId?: number,
+    openDetail = false,
   ) => {
     // gallery 标签永远新开：每本画集要独立 Reader 实例，不能被「复用」合并。
     const replaceable =
@@ -613,7 +616,7 @@ export default function WorkspaceTabs({
     const count = tabs.filter((tab) => tab.kind === kind).length;
     const name =
       title ?? (count > 0 ? `${TAB_TITLE[kind]} ${count + 1}` : TAB_TITLE[kind]);
-    setTabs((prev) => [...prev, { id, kind, title: name, archiveId }]);
+    setTabs((prev) => [...prev, { id, kind, title: name, archiveId, openDetail }]);
     setActiveId(id);
     return id;
   };
@@ -1757,6 +1760,7 @@ export default function WorkspaceTabs({
             >
               <GalleryTab
                 archiveId={tab.archiveId ?? 0}
+                initialDetail={tab.openDetail === true}
                 onClose={() => closeTab(tab.id)}
                 onBack={() => {
                   const archiveId = tab.archiveId ?? 0;
@@ -1794,7 +1798,7 @@ export default function WorkspaceTabs({
                 }}
                 onReadArchive={(archiveId) => {
                   // 合集里点一话 = 开一个 gallery 标签读它（和主画廊一致）。
-                  openTab("gallery", `画集 ${archiveId}`, true, archiveId);
+                  openTab("gallery", `画集 ${archiveId}`, true, archiveId, true);
                 }}
                 onNotify={(message, kind) => {
                   window.dispatchEvent(

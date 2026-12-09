@@ -21,9 +21,12 @@ export default function GalleryTab({
   archiveId,
   onClose,
   onBack,
+  initialDetail,
 }: {
   archiveId: number;
   onClose: () => void;
+  /** 1.6.12：进标签就展开详情（合集里点某一话）。 */
+  initialDetail?: boolean;
   /** 鼠标侧键返回：回主页 + 展示详情（与普通关闭区分开）。 */
   onBack?: () => void;
 }) {
@@ -33,7 +36,7 @@ export default function GalleryTab({
   /** 1.6.1：这本所属合集的集数顺序；不属于任何合集时为 null。 */
   const [seriesIds, setSeriesIds] = useState<number[] | null>(null);
   const [collections, setCollections] = useState<Collection[]>([]);
-  const [detailOpen, setDetailOpen] = useState(false);
+  const [detailOpen, setDetailOpen] = useState(initialDetail ?? false);
   const [toast, setToast] = useState<ToastData | null>(null);
   const [error, setError] = useState("");
 
