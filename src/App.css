@@ -14029,3 +14029,10 @@ body.is-splitting * {
 .video-grid {
   justify-content: space-between;
 }
+/* 1.6.7: 上一条同选择器规则被更高优先级的 flex-end/nowrap 盖住，这里强制覆盖：工具条一律换行、左对齐、不横向滚动 */
+.topbar.is-dense .topbar-tools{
+  flex-wrap: wrap !important;
+  justify-content: flex-start !important;
+  overflow: visible !important;
+  min-width: 0 !important;
+}
