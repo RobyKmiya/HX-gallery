@@ -3,6 +3,7 @@ import { assetUrl } from "../api";
 import type { SeriesSummary } from "../types";
 import { BookIcon } from "./Icons";
 import { holoActiveFor, readHoloStrength } from "./PersonalizeSettings";
+import { EPISODES_EVENT, readEpisodes } from "../series-episodes";
 
 interface SeriesCardProps {
   series: SeriesSummary;
@@ -33,6 +34,17 @@ function SeriesCard({ series, onOpen, onOpenInTab }: SeriesCardProps) {
   const covers = ordered.map((item) => assetUrl(item.coverPath as string));
 
   const [index, setIndex] = useState(0);
+  /** 1.5.31：集数可手动设定（默认用成员数）。 */
+  const [episodeOverride, setEpisodeOverride] = useState<number | null>(() => readEpisodes(series.id));
+  const shownEpisodes = episodeOverride ?? series.itemCount;
+  useEffect(() => {
+    const sync = (event: Event) => {
+      const detail = (event as CustomEvent<{ id: number }>).detail;
+      if (!detail || detail.id === series.id) setEpisodeOverride(readEpisodes(series.id));
+    };
+    window.addEventListener(EPISODES_EVENT, sync);
+    return () => window.removeEventListener(EPISODES_EVENT, sync);
+  }, [series.id]);
   /** 1.5.29：只有指针停在卡上才轮换封面（以前是不悬停就自动换）。 */
   const [hovered, setHovered] = useState(false);
   /** 1.4.6：镭射反光（挂载时读一次）。 */
@@ -52,10 +64,10 @@ function SeriesCard({ series, onOpen, onOpenInTab }: SeriesCardProps) {
    * 想看这一合集里其它几本的封面，把鼠标放上去就会自己翻。
    */
   useEffect(() => {
-    if (covers.length < 2 || !hovered) return;
+    if (covers.length < 2 || hovered) return;
     const timer = window.setInterval(() => {
       setIndex((current) => (current + 1) % covers.length);
-    }, 1800);
+    }, 2600);
     return () => window.clearInterval(timer);
   }, [covers.length, hovered]);
 
@@ -107,6 +119,13 @@ function SeriesCard({ series, onOpen, onOpenInTab }: SeriesCardProps) {
       {holoOn && <span className="holo-layer" aria-hidden="true" />}
       <div className="archive-cover series-cover">
         {covers.length > 0 ? (
+          <span
+            className="series-cover-blur"
+            aria-hidden="true"
+            style={{ backgroundImage: `url("${covers[index % covers.length]}")` }}
+          />
+        ) : null}
+        {covers.length > 0 ? (
           covers.map((src, position) => (
             <img
               key={src}
@@ -128,7 +147,7 @@ function SeriesCard({ series, onOpen, onOpenInTab }: SeriesCardProps) {
         <span className="format-badge is-series">合集</span>
         <span className="series-count-badge">
           <BookIcon width={11} height={11} />
-          {series.itemCount} 话
+          {shownEpisodes} 话
         </span>
 
         {covers.length > 1 && (
@@ -146,7 +165,7 @@ function SeriesCard({ series, onOpen, onOpenInTab }: SeriesCardProps) {
       <div className="archive-body">
         <h3 title={series.note ?? series.name}>{series.name}</h3>
         <div className="archive-meta">
-          <span>{series.itemCount} 话</span>
+          <span>{shownEpisodes} 话</span>
           <span className="meta-dot" />
           <span>{totalPages} 页</span>
           <span className="meta-dot" />

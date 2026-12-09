@@ -13948,3 +13948,54 @@ body.is-splitting * {
   border-top-color: transparent;
   animation: spin 900ms linear infinite;
 }
+
+/* 1.5.31（主人：「合集的封面模糊也没修好」）：以前 .series-cover img 整张都带
+   blur(10px)，卡面上根本没有清晰层——所有合集封面都是糊的。现在模糊只留给
+   铺满画面的背景层，真正显示的那张保持锐利。 */
+.archive-card .series-cover img {
+  filter: none;
+  transform: none;
+  object-fit: cover;
+}
+.series-cover .series-cover-blur {
+  position: absolute;
+  inset: -14px;
+  z-index: 0;
+  background-size: cover;
+  background-position: center;
+  filter: blur(18px) saturate(1.06);
+  opacity: 0.55;
+  pointer-events: none;
+}
+.series-cover img { z-index: 1; }
+.series-cover .format-badge,
+.series-cover .series-count-badge,
+.series-cover .series-dots { z-index: 3; }
+.series-episodes-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 18px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+.series-episodes-label { font-size: 12px; opacity: 0.7; }
+.series-episodes-input {
+  width: 84px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: inherit;
+  font-size: 13px;
+}
+.series-episodes-hint { font-size: 12px; opacity: 0.6; }
+.series-episodes-reset {
+  margin-left: auto;
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}

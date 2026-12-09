@@ -21,6 +21,7 @@ import {
 import { formatBytes } from "../format";
 import type { SeriesItem, SeriesSummary } from "../types";
 import { BookIcon, ChevronLeftIcon, CloseIcon } from "./Icons";
+import { readEpisodes, writeEpisodes } from "../series-episodes";
 
 interface SeriesTabProps {
   seriesId: number;
@@ -63,6 +64,26 @@ export default function SeriesTab({
     return () => window.removeEventListener(CARD_SIZE_EVENT, sync);
   }, []);
 
+  /** 1.5.31（主人：合集详情改不了集数设定，无法自定义）：集数允许手动设。 */
+  const [episodeOverride, setEpisodeOverride] = useState<number | null>(() => readEpisodes(seriesId));
+  const [episodeDraft, setEpisodeDraft] = useState<string>(() => {
+    const current = readEpisodes(seriesId);
+    return current ? String(current) : "";
+  });
+  const commitEpisodes = useCallback(() => {
+    const parsed = Number(episodeDraft);
+    if (!episodeDraft.trim() || !Number.isFinite(parsed) || parsed <= 0) {
+      writeEpisodes(seriesId, null);
+      setEpisodeOverride(null);
+      setEpisodeDraft("");
+      return;
+    }
+    const next = Math.round(parsed);
+    writeEpisodes(seriesId, next);
+    setEpisodeOverride(next);
+    setEpisodeDraft(String(next));
+  }, [episodeDraft, seriesId]);
+  const shownEpisodes = episodeOverride ?? items.length;
   const load = useCallback(async () => {
     setLoading(true);
     setError("");
@@ -223,7 +244,7 @@ export default function SeriesTab({
         <div className="series-tab-title">
           <h2>{series?.name ?? "合集"}</h2>
           <span className="vl-sub">
-            {items.length} 话 · 共 {totalPages} 页 · 拖拽卡片可改顺序（顺序即话数）
+            {shownEpisodes} 话 · 共 {totalPages} 页 · 拖拽卡片可改顺序（顺序即话数）
           </span>
         </div>
         <button
@@ -236,6 +257,39 @@ export default function SeriesTab({
           <CloseIcon width={16} height={16} />
         </button>
       </header>
+      <div className="series-episodes-bar">
+        <span className="series-episodes-label">集数</span>
+        <input
+          type="number"
+          min={1}
+          max={9999}
+          className="series-episodes-input"
+          value={episodeDraft}
+          placeholder={String(items.length)}
+          onChange={(event) => setEpisodeDraft(event.target.value)}
+          onBlur={commitEpisodes}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") event.currentTarget.blur();
+          }}
+          title="自定义这个合集显示多少话；留空按成员数自动算"
+        />
+        <span className="series-episodes-hint">
+          {episodeOverride ? `已自定义 ${episodeOverride} 话（自动 ${items.length} 话）` : `自动：${items.length} 话`}
+        </span>
+        {episodeOverride ? (
+          <button
+            type="button"
+            className="series-episodes-reset"
+            onClick={() => {
+              writeEpisodes(seriesId, null);
+              setEpisodeOverride(null);
+              setEpisodeDraft("");
+            }}
+          >
+            恢复自动
+          </button>
+        ) : null}
+      </div>
 
       {error ? <p className="vl-error">{error}</p> : null}
 
