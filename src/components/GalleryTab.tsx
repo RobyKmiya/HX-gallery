@@ -28,6 +28,10 @@ export default function GalleryTab({
   onBack?: () => void;
 }) {
   const [card, setCard] = useState<ArchiveCardData | null>(null);
+  /** 1.6.1：当前正在读的是哪一话（标签内切本用，不等同于归档的 archiveId）。 */
+  const [activeId, setActiveId] = useState(archiveId);
+  /** 1.6.1：这本所属合集的集数顺序；不属于任何合集时为 null。 */
+  const [seriesIds, setSeriesIds] = useState<number[] | null>(null);
   const [collections, setCollections] = useState<Collection[]>([]);
   const [detailOpen, setDetailOpen] = useState(false);
   const [toast, setToast] = useState<ToastData | null>(null);
@@ -39,14 +43,14 @@ export default function GalleryTab({
 
   const reloadCard = useCallback(async () => {
     try {
-      const page = await api.queryArchives({ archiveIds: [archiveId], pageSize: 12 });
-      const found = page.items.find((item) => item.id === archiveId) ?? page.items[0] ?? null;
+      const page = await api.queryArchives({ archiveIds: [activeId], pageSize: 12 });
+      const found = page.items.find((item) => item.id === activeId) ?? page.items[0] ?? null;
       if (found) setCard(found);
       else setError("画集不存在或已删除");
     } catch (err) {
       setError(String(err));
     }
-  }, [archiveId]);
+  }, [activeId]);
 
   useEffect(() => {
     void reloadCard();
@@ -68,6 +72,55 @@ export default function GalleryTab({
     };
   }, []);
 
+  /** 标签的 archiveId 变了（外部重开同一标签）就跟著走。 */
+  useEffect(() => {
+    setActiveId(archiveId);
+  }, [archiveId]);
+
+  /**
+   * 1.6.1（主人：「合集连续阅读是不是没做」）：标签式阅读以前根本没接合集连读——
+   * 连读只做在主页那套整屏 Reader 上。这里按当前这一话反查它属于哪个合集，
+   * 拿到集数顺序后，阅读器翻到最后一页会自动接下一话。
+   */
+  useEffect(() => {
+    let cancelled = false;
+    setSeriesIds(null);
+    void api
+      .listSeries()
+      .then((list) => {
+        if (cancelled) return;
+        const owner = list.find((entry) =>
+          entry.items.some((item) => item.archiveId === activeId),
+        );
+        setSeriesIds(owner ? owner.items.map((item) => item.archiveId) : null);
+      })
+      .catch(() => {
+        if (!cancelled) setSeriesIds(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeId]);
+
+  const seriesIndex = seriesIds ? seriesIds.indexOf(activeId) : -1;
+  const prevId =
+    seriesIds && seriesIndex > 0 ? seriesIds[seriesIndex - 1] : null;
+  const nextId =
+    seriesIds && seriesIndex >= 0 && seriesIndex < seriesIds.length - 1
+      ? seriesIds[seriesIndex + 1]
+      : null;
+  const switchArchive = useCallback(
+    (direction: -1 | 1) => {
+      setActiveId((current) => {
+        if (!seriesIds) return current;
+        const index = seriesIds.indexOf(current);
+        const target = index + direction;
+        if (index < 0 || target < 0 || target >= seriesIds.length) return current;
+        return seriesIds[target];
+      });
+    },
+    [seriesIds],
+  );
   if (error) {
     return (
       <div className="gallery-tab-state">
@@ -86,11 +139,16 @@ export default function GalleryTab({
   return (
     <div className="gallery-tab">
       <Reader
+        key={card.id}
         card={card}
         onClose={onClose}
         onSideBack={onBack}
         onNotify={notify}
         enterMode="normal"
+        onSwitchArchive={seriesIds ? switchArchive : undefined}
+        hasPrevArchive={prevId != null}
+        hasNextArchive={nextId != null}
+        continuousNext={seriesIds != null}
         onOpenDetail={() => setDetailOpen(true)}
         detailOpen={detailOpen}
         onCloseDetail={() => setDetailOpen(false)}
