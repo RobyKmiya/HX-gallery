@@ -61,9 +61,10 @@ function rememberVideoList(key: string, entry: VideoListCacheEntry): void {
 }
 import {
   CARD_SIZE_EVENT,
-  clampCardsPerRow,
+  clampCardWidth,
   gridTemplateFor,
   readCardSize,
+  stepFromWheel,
   writeCardSize,
 } from "../card-size";
 import {
@@ -668,10 +669,10 @@ export default function VideoLibraryView({
         accumulated = 0;
       }, 220);
       if (Math.abs(accumulated) < 80) return;
-      const step = accumulated > 0 ? 1 : -1;
+      const delta = accumulated;
       accumulated = 0;
       setCardsPerRow((current) =>
-        writeCardSize(clampCardsPerRow(current + step), "video"),
+        writeCardSize(stepFromWheel(current, delta, "video"), "video"),
       );
     };
     window.addEventListener("wheel", onWheel, { passive: false, capture: true });
@@ -701,7 +702,7 @@ export default function VideoLibraryView({
         .detail;
       if (!detail || detail.scope !== "video") return;
       if (typeof detail.value === "number") {
-        setCardsPerRow(clampCardsPerRow(detail.value));
+        setCardsPerRow(clampCardWidth(detail.value, "video"));
       }
     };
     window.addEventListener(CARD_SIZE_EVENT, sync);

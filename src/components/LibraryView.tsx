@@ -34,9 +34,10 @@ import {
 import { dragRegionProps } from "../window-drag";
 import {
   CARD_SIZE_EVENT,
-  clampCardsPerRow,
+  clampCardWidth,
   gridTemplateFor,
   readCardSize,
+  stepFromWheel,
   writeCardSize,
 } from "../card-size";
 import {
@@ -585,6 +586,8 @@ export default function LibraryView({
    * 最少一行 2 个，并记忆布局」。默认 6 个 = 保持 1.4.13 的观感。
    */
   const [cardsPerRow, setCardsPerRow] = useState(() => readCardSize("gallery"));
+  /** 1.5.29：合集卡与合集封面墙自己的卡宽（px），和主网格互不影响。 */
+  const [seriesCardWidth, setSeriesCardWidth] = useState(() => readCardSize("series"));
   /** 1.4.14：框选用的两个 ref（框本身 + 卡片网格容器）。 */
   const marqueeRef = useRef<HTMLDivElement | null>(null);
   const gridRef = useRef<HTMLDivElement | null>(null);
@@ -629,10 +632,10 @@ export default function LibraryView({
         accumulated = 0;
       }, 220);
       if (Math.abs(accumulated) < 80) return;
-      const step = accumulated > 0 ? 1 : -1;
+      const delta = accumulated;
       accumulated = 0;
       setCardsPerRow((current) =>
-        writeCardSize(clampCardsPerRow(current + step), "gallery"),
+        writeCardSize(stepFromWheel(current, delta, "gallery"), "gallery"),
       );
     };
     window.addEventListener("wheel", onWheel, { passive: false, capture: true });
@@ -647,9 +650,16 @@ export default function LibraryView({
     const sync = (event: Event) => {
       const detail = (event as CustomEvent<{ scope: string; value: number }>)
         .detail;
-      if (!detail || detail.scope !== "gallery") return;
+      if (!detail) return;
+      if (detail.scope === "series") {
+        if (typeof detail.value === "number") {
+          setSeriesCardWidth(clampCardWidth(detail.value, "series"));
+        }
+        return;
+      }
+      if (detail.scope !== "gallery") return;
       if (typeof detail.value === "number") {
-        setCardsPerRow(clampCardsPerRow(detail.value));
+        setCardsPerRow(clampCardWidth(detail.value, "gallery"));
       }
     };
     window.addEventListener(CARD_SIZE_EVENT, sync);
@@ -5081,7 +5091,10 @@ export default function LibraryView({
                   <div
                     className={`series-strip-body${seriesCollapsed ? " is-collapsed" : ""}`}
                   >
-                    <div className="series-strip-grid">
+                    <div
+                      className="series-strip-grid"
+                      style={{ gridTemplateColumns: gridTemplateFor(seriesCardWidth) }}
+                    >
                       {seriesList.map((entry) => (
                         <div
                           key={entry.id}

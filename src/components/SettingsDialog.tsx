@@ -7,9 +7,10 @@ import {
   writePassthrough,
 } from "./WindowControlsPassthrough";
 import {
-  CARD_SIZE_DEFAULT,
-  CARD_SIZE_MAX,
-  CARD_SIZE_MIN,
+  CARD_WIDTH_DEFAULT,
+  CARD_WIDTH_MAX,
+  CARD_WIDTH_MIN,
+  CARD_WIDTH_STEP,
   readCardSize,
   writeCardSize,
 } from "../card-size";
@@ -364,10 +365,13 @@ export default function SettingsDialog({
   /** 1.4.19：窗口三键穿透开关。 */
   const [passthrough, setPassthrough] = useState(readPassthrough);
   const [immersiveControls, setImmersiveControls] = useState(readImmersiveControls);
-  /** 1.4.21：画匣与影匣各存一份卡片大小，互不影响。 */
-  const [cardsPerRow, setCardsPerRow] = useState(() => readCardSize("gallery"));
-  const [videoCardsPerRow, setVideoCardsPerRow] = useState(() =>
-    readCardSize("video"),
+  /** 1.4.21 / 1.5.29：画匣与影匣各存一份卡片宽度（px），互不影响。 */
+  const [galleryCardWidth, setGalleryCardWidth] = useState(() =>
+    readCardSize("gallery"),
+  );
+  const [videoCardWidth, setVideoCardWidth] = useState(() => readCardSize("video"));
+  const [seriesCardWidth, setSeriesCardWidth] = useState(() =>
+    readCardSize("series"),
   );
   /** 1.4.19：沉浸模式工具栏（always 常显 / auto 自动折叠）。 */
   /** 1.5.27：工具栏透明度（0~90%，默认 20%，灰色打底）。 */
@@ -761,60 +765,83 @@ export default function SettingsDialog({
                   关掉这一项，沉浸时就不显示三键。
                 </p>
                 {/*
-                  1.4.14（管理员点名「给 ctrl+滚轮调整卡片大小动作，最多一行 18 个画廊，
-                  最少一行 2 个，并记忆布局，设置给配置接口，默认配置为现状」）：
-                  这里是那个「配置接口」——和 Ctrl+滚轮共用同一份存储。
+                  1.4.14 → 1.5.29（管理员 2026-12-09 点名「画廊和影匣的卡面大小都是
+                  相对窗口的，我不要，我要绝对大小，且两个大小独立，有记忆」）：
 
-                  1.4.21（管理员点名「影匣画匣的卡面独立大小还未成功应用，
-                  两边要能够单独配置」）：拆成两份，画匣一份、影匣一份，
-                  各存各的 key，调一边另一边不动。
+                  存的不再是「一行几个」，而是**卡片宽度（px）**。网格用
+                  `repeat(auto-fill, Npx)`，窗口变宽只会多排几列，卡片本身的宽度不动。
+                  画匣 / 影匣 / 合集各一份 key，调一边不影响另外两边。
                 */}
                 <label className="settings-row">
-                  <span>画匣每行卡片数（Ctrl+滚轮也能调）</span>
+                  <span>画匣卡片宽度（Ctrl+滚轮也能调）</span>
                   <span className="settings-inline">
                     <input
                       type="range"
-                      min={CARD_SIZE_MIN}
-                      max={CARD_SIZE_MAX}
-                      step={1}
-                      value={cardsPerRow}
+                      min={CARD_WIDTH_MIN.gallery}
+                      max={CARD_WIDTH_MAX.gallery}
+                      step={CARD_WIDTH_STEP}
+                      value={galleryCardWidth}
                       onChange={(event) => {
                         const next = writeCardSize(
                           Number(event.target.value),
                           "gallery",
                         );
-                        setCardsPerRow(next);
+                        setGalleryCardWidth(next);
                       }}
                     />
-                    <strong>{cardsPerRow}</strong>
+                    <strong>{galleryCardWidth}px</strong>
                   </span>
                 </label>
                 <p className="settings-hint">
-                  2~18 个。数字越大卡片越小；默认 {CARD_SIZE_DEFAULT} 个（保持原来的观感）。
-                  只管画匣主网格，影匣有自己的一份。
+                  {CARD_WIDTH_MIN.gallery}~{CARD_WIDTH_MAX.gallery} 像素，默认{" "}
+                  {CARD_WIDTH_DEFAULT.gallery}px。窗口拉宽只会多排几列，卡片大小不变。
                 </p>
                 <label className="settings-row">
-                  <span>影匣每行卡片数（Ctrl+滚轮也能调）</span>
+                  <span>影匣卡片宽度（Ctrl+滚轮也能调）</span>
                   <span className="settings-inline">
                     <input
                       type="range"
-                      min={CARD_SIZE_MIN}
-                      max={CARD_SIZE_MAX}
-                      step={1}
-                      value={videoCardsPerRow}
+                      min={CARD_WIDTH_MIN.video}
+                      max={CARD_WIDTH_MAX.video}
+                      step={CARD_WIDTH_STEP}
+                      value={videoCardWidth}
                       onChange={(event) => {
                         const next = writeCardSize(
                           Number(event.target.value),
                           "video",
                         );
-                        setVideoCardsPerRow(next);
+                        setVideoCardWidth(next);
                       }}
                     />
-                    <strong>{videoCardsPerRow}</strong>
+                    <strong>{videoCardWidth}px</strong>
                   </span>
                 </label>
                 <p className="settings-hint">
-                  影匣视频网格单独一份，和画匣互不影响。
+                  影匣视频网格单独一份（默认 {CARD_WIDTH_DEFAULT.video}px），和画匣互不影响。
+                </p>
+                <label className="settings-row">
+                  <span>合集封面墙卡片宽度</span>
+                  <span className="settings-inline">
+                    <input
+                      type="range"
+                      min={CARD_WIDTH_MIN.series}
+                      max={CARD_WIDTH_MAX.series}
+                      step={CARD_WIDTH_STEP}
+                      value={seriesCardWidth}
+                      onChange={(event) => {
+                        const next = writeCardSize(
+                          Number(event.target.value),
+                          "series",
+                        );
+                        setSeriesCardWidth(next);
+                      }}
+                    />
+                    <strong>{seriesCardWidth}px</strong>
+                  </span>
+                </label>
+                <p className="settings-hint">
+                  主页合集条与合集标签页里的封面墙共用这一份（默认{" "}
+                  {CARD_WIDTH_DEFAULT.series}px）。
                 </p>
                 {/* 1.5.27（主人）：工具栏半透明，默认 20%，灰色打底。 */}
                 <label className="settings-row">

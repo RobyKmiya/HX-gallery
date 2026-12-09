@@ -1,82 +1,113 @@
 /**
- * 1.4.14：卡片大小（Ctrl+滚轮）与布局记忆。
+ * 卡片大小（Ctrl+滚轮）与布局记忆 —— 1.5.29 改为**绝对像素**。
  *
- * 管理员点名：「影画匣主页面，给 ctrl+滚轮调整卡片大小动作，最多一行 18 个画廊，
- * 最少一行 2 个，并记忆布局，设置给配置接口，默认配置为现状」。
+ * 管理员点名（2026-12-09）：「画廊和影匣的卡面大小都是相对窗口的，我不要，
+ * 我要绝对大小，且两个大小独立，有记忆」。
  *
- * 设计要点：
- * 1. **按「一行几个」存，不按像素存**——窗口宽度变了，一行几个才是用户真正
- *    在意的；存像素的话换个窗口尺寸就全乱了。
- * 2. **2~18 夹紧**：少于 2 个卡片大得没法看，多于 18 个缩略图认不出内容。
- * 3. **默认值 = 现状**：默认 6 个/行（对应原来 164px 的最小列宽在 1280 宽窗口
- *    下的实际效果），不改变现有观感。
- * 4. **配置接口**：`readCardSize()` / `writeCardSize()` / `CARD_SIZE_DEFAULT`，
- *    设置页和快捷键都走同一套，不各写一份。
- */
-
-/** 一行最少几个（卡片最大）。 */
-export const CARD_SIZE_MIN = 2;
-/** 一行最多几个（卡片最小）。 */
-export const CARD_SIZE_MAX = 18;
-/** 默认一行几个——保持 1.4.13 的观感不变。 */
-export const CARD_SIZE_DEFAULT = 6;
-
-/**
- * 1.4.21（管理员点名「影匣画匣的卡面独立大小还未成功应用，两边要能够单独配置」）：
+ * 以前存的是「一行几个」（`repeat(N, minmax(0,1fr))`），窗口一变宽，卡片自己
+ * 就长大了——用户按 1280 宽调好的观感，在全屏下完全变样。现在只存一个数：
+ * **卡片宽度（CSS px）**，网格用 `repeat(auto-fill, Npx)`，窗口变宽就多排几列，
+ * 卡片本身的宽度一寸不动。
  *
- * 以前只有一个 key `huaxia.layout.cardsPerRow`，画匣和影匣共用——
- * 在画匣调了大小，影匣跟着变，反过来也一样。管理员要的是**两边独立**。
- *
- * 现在按「作用域」分开存：
+ * 三个作用域各自独立（画匣主网格 / 影匣视频网格 / 合集封面墙），各存各的 key：
  * - `gallery` → 画匣主网格
  * - `video`   → 影匣视频网格
- * - `series`  → 合集标签页（也独立，避免互相干扰）
+ * - `series`  → 合集卡与合集封面墙
  *
- * 旧 key 保留作迁移源：第一次读某个作用域时，如果它自己没值，
- * 就继承旧 key 的值（用户之前调过的观感不会丢），然后写进自己的 key。
+ * 旧 key 保留作迁移源：第一次读某个作用域时，若自己没有值，就按
+ * `1000 / 旧行数` 折算成像素（旧默认 6 个/行 → 167px，和 1.5.28 的观感一致），
+ * 写进新 key 后不再读旧 key。
  */
+
 export type CardSizeScope = "gallery" | "video" | "series";
 
-const LEGACY_KEY = "huaxia.layout.cardsPerRow";
+/** 三个作用域的默认卡宽（px）——都取 1.5.28 在 1280 宽窗口下的实测值。 */
+export const CARD_WIDTH_DEFAULT: Record<CardSizeScope, number> = {
+  gallery: 168,
+  video: 224,
+  series: 176,
+};
+
+/** 卡宽下限（再小缩略图就认不出内容了）。 */
+export const CARD_WIDTH_MIN: Record<CardSizeScope, number> = {
+  gallery: 96,
+  video: 140,
+  series: 104,
+};
+
+/** 卡宽上限（再大一屏就一张卡，失去浏览效率）。 */
+export const CARD_WIDTH_MAX: Record<CardSizeScope, number> = {
+  gallery: 420,
+  video: 520,
+  series: 420,
+};
+
+/** Ctrl+滚轮一格走多少像素。 */
+export const CARD_WIDTH_STEP = 16;
+
 const SCOPE_KEYS: Record<CardSizeScope, string> = {
+  gallery: "huaxia.layout.cardWidth.gallery",
+  video: "huaxia.layout.cardWidth.video",
+  series: "huaxia.layout.cardWidth.series",
+};
+
+/** 1.5.28 及以前的「一行几个」——只用来迁移。 */
+const SCOPE_ROW_KEYS: Record<CardSizeScope, string> = {
   gallery: "huaxia.layout.cardsPerRow.gallery",
   video: "huaxia.layout.cardsPerRow.video",
   series: "huaxia.layout.cardsPerRow.series",
 };
+const LEGACY_ROW_KEY = "huaxia.layout.cardsPerRow";
 
-/** 布局变更事件：detail 带 { scope, value }，各视图只认自己的作用域。 */
+/** 布局变更事件：detail 带 { scope, value }（value = 卡宽 px）。 */
 export const CARD_SIZE_EVENT = "huaxia:card-size";
 
-/** 夹到合法范围并取整。 */
-export function clampCardsPerRow(value: number): number {
-  if (!Number.isFinite(value)) return CARD_SIZE_DEFAULT;
-  return Math.min(CARD_SIZE_MAX, Math.max(CARD_SIZE_MIN, Math.round(value)));
+/** 把卡宽夹到该作用域的合法范围并取整。 */
+export function clampCardWidth(
+  value: number,
+  scope: CardSizeScope = "gallery",
+): number {
+  const min = CARD_WIDTH_MIN[scope];
+  const max = CARD_WIDTH_MAX[scope];
+  if (!Number.isFinite(value)) return CARD_WIDTH_DEFAULT[scope];
+  return Math.min(max, Math.max(min, Math.round(value)));
 }
 
-/** 读某个作用域的设置（读不到就继承旧 key，再读不到用默认）。 */
+/** 旧「一行几个」折算成卡宽：默认 6 个/行 → 167px。 */
+function widthFromRows(rows: number, scope: CardSizeScope): number {
+  const count = Number.isFinite(rows) && rows > 0 ? rows : 6;
+  return clampCardWidth(1000 / count, scope);
+}
+
+/** 读某个作用域的卡宽（px）。读不到就迁移旧值，再读不到用默认。 */
 export function readCardSize(scope: CardSizeScope = "gallery"): number {
   try {
     const own = window.localStorage.getItem(SCOPE_KEYS[scope]);
-    if (own !== null) return clampCardsPerRow(Number(own));
-    // 迁移：旧 key 是两边共用的，第一次读时继承过来。
-    const legacy = window.localStorage.getItem(LEGACY_KEY);
-    if (legacy !== null) {
-      const value = clampCardsPerRow(Number(legacy));
+    if (own !== null) {
+      const value = Number(own);
+      if (Number.isFinite(value) && value > 0) return clampCardWidth(value, scope);
+    }
+    // 迁移：先看分作用域的旧行数，再看更早那个两边共用的 key。
+    const oldRows =
+      window.localStorage.getItem(SCOPE_ROW_KEYS[scope]) ??
+      window.localStorage.getItem(LEGACY_ROW_KEY);
+    if (oldRows !== null) {
+      const value = widthFromRows(Number(oldRows), scope);
       window.localStorage.setItem(SCOPE_KEYS[scope], String(value));
       return value;
     }
-    return CARD_SIZE_DEFAULT;
+    return CARD_WIDTH_DEFAULT[scope];
   } catch {
-    return CARD_SIZE_DEFAULT;
+    return CARD_WIDTH_DEFAULT[scope];
   }
 }
 
-/** 写某个作用域的设置并广播（只有同作用域的视图跟着变）。 */
+/** 写某个作用域的卡宽并广播（只有同作用域的视图跟着变）。 */
 export function writeCardSize(
   value: number,
   scope: CardSizeScope = "gallery",
 ): number {
-  const next = clampCardsPerRow(value);
+  const next = clampCardWidth(value, scope);
   try {
     window.localStorage.setItem(SCOPE_KEYS[scope], String(next));
   } catch {
@@ -88,30 +119,33 @@ export function writeCardSize(
   return next;
 }
 
-/** 复位某个作用域到默认。 */
+/** 复位某个作用域到默认卡宽。 */
 export function resetCardSize(scope: CardSizeScope = "gallery"): number {
-  return writeCardSize(CARD_SIZE_DEFAULT, scope);
+  return writeCardSize(CARD_WIDTH_DEFAULT[scope], scope);
 }
 
 /**
- * 把「一行几个」换算成 CSS grid 的列定义。
+ * 卡宽 → CSS grid 列定义。
  *
- * 用 `repeat(N, minmax(0, 1fr))` 而不是 `auto-fill + minmax(px)`：
- * 前者严格保证一行正好 N 个（这正是用户要的），后者会随宽度浮动。
+ * `repeat(auto-fill, <px>)`：列宽固定、列数跟着容器走。绝不用 `1fr`
+ * ——那会让卡片随窗口拉伸，又回到「相对大小」。
+ * 行里剩下的零头由 `justify-content: start` 吃掉（见 App.css）。
  */
-export function gridTemplateFor(cardsPerRow: number): string {
-  const count = clampCardsPerRow(cardsPerRow);
-  return `repeat(${count}, minmax(0, 1fr))`;
+export function gridTemplateFor(cardWidth: number): string {
+  return `repeat(auto-fill, ${Math.round(cardWidth)}px)`;
 }
 
 /**
- * Ctrl+滚轮步进：向上滚 = 卡片变大 = 一行变少。
+ * Ctrl+滚轮步进：向上滚 = 卡片变大。
  *
  * 用「累计 delta」而不是「每次事件 ±1」——触控板一次滑动会发几十个
- * wheel 事件，直接 ±1 会瞬间从 6 跳到 18。
+ * wheel 事件，直接按事件走会从最小瞬间冲到最大。
  */
-export function stepFromWheel(current: number, deltaY: number): number {
-  // 一格滚轮通常是 100~120；触控板小步长会累积到阈值才动。
-  const step = deltaY > 0 ? 1 : -1;
-  return clampCardsPerRow(current + step);
+export function stepFromWheel(
+  current: number,
+  deltaY: number,
+  scope: CardSizeScope = "gallery",
+): number {
+  const step = deltaY > 0 ? -CARD_WIDTH_STEP : CARD_WIDTH_STEP;
+  return clampCardWidth(current + step, scope);
 }

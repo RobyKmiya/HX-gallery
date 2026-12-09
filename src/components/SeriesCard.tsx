@@ -33,7 +33,8 @@ function SeriesCard({ series, onOpen, onOpenInTab }: SeriesCardProps) {
   const covers = ordered.map((item) => assetUrl(item.coverPath as string));
 
   const [index, setIndex] = useState(0);
-  const [paused, setPaused] = useState(false);
+  /** 1.5.29：只有指针停在卡上才轮换封面（以前是不悬停就自动换）。 */
+  const [hovered, setHovered] = useState(false);
   /** 1.4.6：镭射反光（挂载时读一次）。 */
   const [holoOn] = useState(() => holoActiveFor("series"));
   const [holoStrength] = useState(readHoloStrength);
@@ -42,13 +43,21 @@ function SeriesCard({ series, onOpen, onOpenInTab }: SeriesCardProps) {
     setIndex(0);
   }, [series.id]);
 
+  /**
+   * 1.5.29（管理员：「合集卡面全部模糊了，看不清楚，一团乱麻」）：
+   *
+   * 以前是**不悬停**就每 2.6 秒自动换一张，而淡入淡出要 0.55 秒——12 张合集卡
+   * 各自在这 0.55 秒里同时挂着两张半透明的封面，屏幕上永远有几张是「双图叠加」。
+   * 现在改成悬停才轮换、移开就回到第一张：静止时每张卡只有一张封面，干净清晰；
+   * 想看这一合集里其它几本的封面，把鼠标放上去就会自己翻。
+   */
   useEffect(() => {
-    if (covers.length < 2 || paused) return;
+    if (covers.length < 2 || !hovered) return;
     const timer = window.setInterval(() => {
       setIndex((current) => (current + 1) % covers.length);
-    }, 2600);
+    }, 1800);
     return () => window.clearInterval(timer);
-  }, [covers.length, paused]);
+  }, [covers.length, hovered]);
 
   const totalPages = items.reduce((sum, item) => sum + item.pageCount, 0);
 
@@ -83,8 +92,11 @@ function SeriesCard({ series, onOpen, onOpenInTab }: SeriesCardProps) {
         event.stopPropagation();
         onOpenInTab(series);
       }}
-      onPointerEnter={() => setPaused(true)}
-      onPointerLeave={() => setPaused(false)}
+      onPointerEnter={() => setHovered(true)}
+      onPointerLeave={() => {
+        setHovered(false);
+        setIndex(0);
+      }}
       onKeyDown={(event) => {
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();

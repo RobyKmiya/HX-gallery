@@ -12,6 +12,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { dragRegionProps } from "../window-drag";
 import { api, assetUrl } from "../api";
+import {
+  CARD_SIZE_EVENT,
+  clampCardWidth,
+  gridTemplateFor,
+  readCardSize,
+} from "../card-size";
 import { formatBytes } from "../format";
 import type { SeriesItem, SeriesSummary } from "../types";
 import { BookIcon, ChevronLeftIcon, CloseIcon } from "./Icons";
@@ -22,10 +28,6 @@ interface SeriesTabProps {
   onReadArchive: (archiveId: number) => void;
   onNotify: (message: string, kind?: "info" | "success" | "error") => void;
 }
-
-/** 拖拽阈值：和主画廊一致（12px / 120ms），避免单击被误判。 */
-const DRAG_THRESHOLD_PX = 12;
-const DRAG_HOLD_MS = 120;
 
 export default function SeriesTab({
   seriesId,
@@ -41,6 +43,25 @@ export default function SeriesTab({
   const [draggingId, setDraggingId] = useState<number | null>(null);
   const [overId, setOverId] = useState<number | null>(null);
   const gridRef = useRef<HTMLDivElement | null>(null);
+  /**
+   * 1.5.29：封面墙的卡宽用绝对像素（和主页合集条共用 series 作用域），
+   * 窗口变宽只多排几列，卡片不会跟着变形。
+   */
+  const [cardWidth, setCardWidth] = useState(() => readCardSize("series"));
+  /** 1.5.29：拖完的那一下 click 不能落到卡片上，否则会顺手打开阅读器。 */
+  const suppressClick = useRef(false);
+
+  useEffect(() => {
+    const sync = (event: Event) => {
+      const detail = (event as CustomEvent<{ scope: string; value: number }>).detail;
+      if (!detail || detail.scope !== "series") return;
+      if (typeof detail.value === "number") {
+        setCardWidth(clampCardWidth(detail.value, "series"));
+      }
+    };
+    window.addEventListener(CARD_SIZE_EVENT, sync);
+    return () => window.removeEventListener(CARD_SIZE_EVENT, sync);
+  }, []);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -72,17 +93,16 @@ export default function SeriesTab({
       if (event.button !== 0) return;
       const startX = event.clientX;
       const startY = event.clientY;
-      const startedAt = performance.now();
-      let moved = false;
-      let currentOver: number | null = null;
+      let began = false;
+      let overId: number | null = null;
 
       const onMove = (moveEvent: PointerEvent) => {
-        if (!moved) {
-          if (Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY) < DRAG_THRESHOLD_PX) {
+        if (!began) {
+          // 8px 才起拖：小于这个距离当点击，用来打开阅读器。
+          if (Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY) < 8) {
             return;
           }
-          if (performance.now() - startedAt < DRAG_HOLD_MS) return;
-          moved = true;
+          began = true;
           setDraggingId(archiveId);
         }
         const under = document
@@ -90,35 +110,72 @@ export default function SeriesTab({
           ?.closest<HTMLElement>("[data-series-card]");
         const id = Number(under?.dataset.seriesCard ?? "");
         const next = Number.isFinite(id) && id !== archiveId ? id : null;
-        if (next !== currentOver) {
-          currentOver = next;
+        if (next !== overId) {
+          overId = next;
           setOverId(next);
         }
       };
 
-      const finish = () => {
+      const finish = (upEvent: PointerEvent) => {
         window.removeEventListener("pointermove", onMove, true);
         window.removeEventListener("pointerup", finish, true);
+        window.removeEventListener("pointercancel", finish, true);
         setDraggingId(null);
         setOverId(null);
-        if (!moved || currentOver === null) return;
+        if (!began) return;
+        // 松手后 260ms 内发生的 click 一律吞掉（拖拽不该等于「打开」）。
+        suppressClick.current = true;
+        window.setTimeout(() => {
+          suppressClick.current = false;
+        }, 260);
 
-        // 重排：把拖的那张插到落点那张的位置。
+        const cards = [
+          ...(gridRef.current?.querySelectorAll<HTMLElement>("[data-series-card]") ?? []),
+        ];
+        if (cards.length === 0) return;
+
+        /*
+         * 落点算法（1.5.29 修）：
+         * 以前是「拖到哪张就顶掉那张的序号」，往右拖永远差一位。现在按光标落在
+         * 哪张卡中线的左/右（同排）或哪一排的上方/下方，算出**插入位**——
+         * 也就是「插到这张之前 / 之后」，和鼠标看到的位置对齐。
+         */
+        let insertAt = cards.length;
+        for (let i = 0; i < cards.length; i += 1) {
+          const rect = cards[i].getBoundingClientRect();
+          if (upEvent.clientY < rect.top) {
+            insertAt = i;
+            break;
+          }
+          if (upEvent.clientY <= rect.bottom) {
+            if (upEvent.clientX < rect.left + rect.width / 2) {
+              insertAt = i;
+              break;
+            }
+            insertAt = i + 1;
+          }
+        }
+
         const order = items.map((entry) => entry.archiveId);
         const from = order.indexOf(archiveId);
-        const to = order.indexOf(currentOver);
-        if (from < 0 || to < 0 || from === to) return;
-        const next = [...order];
-        next.splice(from, 1);
+        if (from < 0) return;
+        const rest = order.filter((id) => id !== archiveId);
+        const to = Math.max(
+          0,
+          Math.min(rest.length, insertAt > from ? insertAt - 1 : insertAt),
+        );
+        if (to === from) return;
+        const next = [...rest];
         next.splice(to, 0, archiveId);
-        // 先本地生效（手感即时），再落库。
+
+        // 先本地生效（手感即时），再落库；失败回滚。
         setItems((previous) => {
           const byId = new Map(previous.map((entry) => [entry.archiveId, entry]));
           return next.map((id) => byId.get(id)).filter(Boolean) as SeriesItem[];
         });
         void api
           .seriesReorder(seriesId, next)
-          .then(() => onNotify("顺序已保存", "success"))
+          .then(() => onNotify(`顺序已保存：第 ${to + 1} 话`, "success"))
           .catch((e) => {
             onNotify(`保存顺序失败：${String(e)}`, "error");
             void load();
@@ -127,8 +184,23 @@ export default function SeriesTab({
 
       window.addEventListener("pointermove", onMove, true);
       window.addEventListener("pointerup", finish, true);
+      window.addEventListener("pointercancel", finish, true);
     },
     [items, seriesId, onNotify, load],
+  );
+
+  /** 1.5.29：没有封面的成员用第一页补一张（只在用户点按钮时发生）。 */
+  const fixCover = useCallback(
+    async (archiveId: number) => {
+      try {
+        await api.setArchiveCover(archiveId, 0);
+        onNotify("封面已用第 1 页重建", "success");
+        void load();
+      } catch (e) {
+        onNotify(`补封面失败：${String(e)}`, "error");
+      }
+    },
+    [load, onNotify],
   );
 
   const totalPages = useMemo(
@@ -181,7 +253,11 @@ export default function SeriesTab({
         </div>
       ) : null}
 
-      <div className="series-tab-grid" ref={gridRef}>
+      <div
+        className="series-tab-grid"
+        ref={gridRef}
+        style={{ gridTemplateColumns: gridTemplateFor(cardWidth) }}
+      >
         {items.map((item, index) => (
           <article
             key={item.archiveId}
@@ -190,7 +266,10 @@ export default function SeriesTab({
               draggingId === item.archiveId ? " is-dragging" : ""
             }${overId === item.archiveId ? " is-drop-hover" : ""}`}
             onPointerDown={(event) => startDrag(item.archiveId, event)}
-            onClick={() => onReadArchive(item.archiveId)}
+            onClick={() => {
+              if (suppressClick.current) return;
+              onReadArchive(item.archiveId);
+            }}
             title={`第 ${index + 1} 话 · ${item.title}\n点击阅读 · 拖拽改顺序`}
           >
             <span className="series-tab-index">{index + 1}</span>
@@ -204,6 +283,25 @@ export default function SeriesTab({
                 </div>
               )}
               {item.label ? <span className="series-tab-label">{item.label}</span> : null}
+              {/*
+                1.5.29：没有封面的成员以前只显示首字母，看起来像「卡面坏了」。
+                这里给一个明确的「补封面」按钮，点一下用第 1 页重建（不自动改库）。
+              */}
+              {!item.coverPath ? (
+                <button
+                  type="button"
+                  className="series-tab-fixcover"
+                  title="用这个画集的第 1 页重建封面"
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    void fixCover(item.archiveId);
+                  }}
+                >
+                  补封面
+                </button>
+              ) : null}
             </div>
             <div className="series-tab-meta">
               <strong title={item.title}>{item.title}</strong>

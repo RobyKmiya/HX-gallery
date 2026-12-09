@@ -1250,6 +1250,8 @@ body.is-splitting {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(164px, 1fr));
   gap: 18px 16px;
+  /* 1.5.29：卡宽改绝对像素后，行尾的零头靠左排，不再拉伸卡片。 */
+  justify-content: start;
 }
 
 .archive-group-header {
@@ -1318,6 +1320,17 @@ body.is-splitting {
    */
   content-visibility: auto;
   contain-intrinsic-size: auto 300px;
+}
+
+/*
+ * 1.5.29（管理员：「合集卡面全部模糊了，看不清楚」）：
+ * 合集卡只有 12 张，不需要 content-visibility 的离屏跳过；而它一旦按
+ * contain-intrinsic-size 的估算尺寸栅格化，WebView2 会留着低分辨率的位图，
+ * 封面就整片发虚。合集卡一律按真实尺寸绘制。
+ */
+.archive-card.is-series {
+  content-visibility: visible;
+  contain-intrinsic-size: none;
 }
 
 .archive-card:hover,
@@ -7353,6 +7366,8 @@ body.is-splitting {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
   gap: 16px;
+  /* 1.5.29：合集卡也走绝对宽度（scope=series），零头靠左。 */
+  justify-content: start;
 }
 
 /* 合集卡：封面叠在一起交叉淡入，切图不闪白 */
@@ -11358,6 +11373,8 @@ body.is-pointer-dragging * {
 .vl-grid {
   display: grid; gap: 12px;
   grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  /* 1.5.29：绝对卡宽，行尾零头靠左。 */
+  justify-content: start;
 }
 .vl-card {
   border-radius: 11px; overflow: hidden; background: var(--panel);
@@ -12647,7 +12664,10 @@ body.is-marquee-dragging {
   padding: 16px;
   overflow-y: auto;
   align-content: start;
+  justify-content: start;
   scrollbar-width: thin;
+  /* 1.5.29：列宽由内联的绝对像素决定，容器再窄也不许把卡片挤出去。 */
+  min-width: 0;
 }
 
 .series-tab-card {
@@ -12655,6 +12675,8 @@ body.is-marquee-dragging {
   display: flex;
   flex-direction: column;
   gap: 7px;
+  /* 1.5.29：窄窗时卡片不许撑破自己的格子（否则相邻卡会视觉重叠）。 */
+  min-width: 0;
   padding: 8px;
   border-radius: 11px;
   border: 1px solid var(--border);
@@ -12725,6 +12747,29 @@ body.is-marquee-dragging {
   color: var(--text);
   font-size: 10px;
   backdrop-filter: blur(4px);
+}
+
+/* 1.5.29：没有封面的成员给一个明确的「补封面」入口（以前只有首字母，像坏图）。 */
+.series-tab-fixcover {
+  position: absolute;
+  left: 50%;
+  bottom: 8px;
+  transform: translateX(-50%);
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(232, 163, 92, 0.55);
+  background: rgba(10, 11, 14, 0.78);
+  color: var(--accent-strong, #e8a35c);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  transition: background 0.16s ease, border-color 0.16s ease;
+}
+
+.series-tab-fixcover:hover {
+  background: rgba(232, 163, 92, 0.16);
+  border-color: var(--accent, #e8a35c);
 }
 
 .series-tab-meta {
