@@ -16,6 +16,7 @@ import { useEffect, useRef, useState } from "react";
 import { usePointerDrag } from "../usePointerDrag";
 import { emitTo, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { invoke } from "@tauri-apps/api/core";
 import { api } from "../api";
 import type { LibraryState, NavIntent } from "../types";
 import LibraryView from "./LibraryView";
@@ -492,6 +493,14 @@ export default function WorkspaceTabs({
   const canDetachRef = useRef(false);
   /** A4/A7：当前是否为拆出的独立窗（带 ?detach=token）。 */
   const isDetachedWindow = detectDetachedWindow();
+  // 1.5.32 item2: reveal the hidden-created detached window after first paint.
+  useEffect(() => {
+    if (!isDetachedWindow) return;
+    const timer = window.setTimeout(() => {
+      void invoke("reveal_detached_window").catch(() => undefined);
+    }, 80);
+    return () => window.clearTimeout(timer);
+  }, [isDetachedWindow]);
   /** 启动目标只在首帧算一次。 */
   const startupTargetRef = useRef<StartupTarget | null>(readStartupTarget(readTabSettings()));
   /** 启动遮罩：仅首帧按设置决定，之后点一下揭开。 */

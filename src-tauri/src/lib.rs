@@ -2782,6 +2782,7 @@ async fn detach_tab(
     // A8：与主窗一致用无边框 + 自绘窗控，避免「系统框 + 自绘框」双框叠加。
     .decorations(false)
     .background_color(tauri::window::Color(6, 7, 10, 255));
+    .visible(false);
     // 落点即窗口位置：用户把标签拖到哪儿松手，新窗就出现在那儿
     // （2026-11-29 反馈「不能全局拖放选定落点」）。
     if let (Some(x), Some(y)) = (x, y) {
@@ -2791,6 +2792,14 @@ async fn detach_tab(
     match built {
         Ok(window) => {
             let _ = window.set_focus();
+            let fallback = window.clone();
+            tauri::async_runtime::spawn(async move {
+                std::thread::sleep(std::time::Duration::from_millis(3000));
+                if !matches!(fallback.is_visible(), Ok(true)) {
+                    let _ = fallback.show();
+                    let _ = fallback.set_focus();
+                }
+            });
             crate::d2::log(&app, &format!("拆窗成功 label={label}"));
             Ok(label)
         }
@@ -3717,6 +3726,7 @@ pub fn run() {
     video_cover_file,
     video_merge,
             detach_tab,
+            reveal_detached_window,
             drag_ghost_show,
             drag_hover,
             drag_ghost_hide,
@@ -3978,5 +3988,13 @@ pub fn run() {
     app.run(|_app, _event| {});
 }
 
+/// 1.5.32 item2: the detached window is created hidden so the user never sees the
+/// near-black empty frame; the frontend calls this right after its first paint.
+#[tauri::command]
+async fn reveal_detached_window(window: tauri::Window) -> Result<(), String> {
+    window.show().map_err(|e| format!("show window failed: {e}"))?;
+    let _ = window.set_focus();
+    Ok(())
+}
 #[cfg(test)]
 mod tests;
