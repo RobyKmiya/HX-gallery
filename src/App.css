@@ -945,13 +945,17 @@ body.is-splitting {
 
 .topbar.is-dense .topbar-tools {
   flex: 1 1 auto;
-  flex-wrap: nowrap;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 6px 8px;
   min-width: 0;
+  justify-content: flex-start;
+  align-content: center;
   /* 放不下就横向滚，不折行——高度恒定，画廊不被顶下去。 */
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
+  /* 1.5.30（第 1 项）：原来是 nowrap + overflow-x: auto。工具区实测要 1076px、
+     可用只有 834px，左端 242px 的控件（包含搜索框）被挤到标题下面，既看不见也
+     滚不到——flex 行首溢出不计入 scrollWidth，滚动条救不了。改成允许换行、
+     溢出可见，所有控件都留在可见区域。 */
+  overflow: visible;
   padding-bottom: 1px;
 }
 
