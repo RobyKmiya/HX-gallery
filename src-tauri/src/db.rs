@@ -15,7 +15,7 @@ use crate::models::{
 };
 use crate::translate;
 
-pub(crate) const SCHEMA_VERSION: i64 = 14;
+pub(crate) const SCHEMA_VERSION: i64 = 15;
 
 /// 待看目录默认放几本。
 pub const DEFAULT_QUEUE_SIZE: i64 = 10;
@@ -1117,6 +1117,8 @@ fn create_schema(conn: &Connection) -> Result<(), String> {
             last_read_at INTEGER,
             last_page INTEGER NOT NULL DEFAULT 0,
             read_count INTEGER NOT NULL DEFAULT 0,
+            -- v14：心仪（0/1），独立于评分的个性化启用位
+            favorite INTEGER NOT NULL DEFAULT 0,
             missing INTEGER NOT NULL DEFAULT 0,
             -- v13：加密压缩包的解压密码（ZIP/CBZ 支持）
             password TEXT,
@@ -1136,6 +1138,7 @@ fn create_schema(conn: &Connection) -> Result<(), String> {
         CREATE INDEX IF NOT EXISTS idx_archives_title ON archives(title COLLATE NOCASE);
         CREATE INDEX IF NOT EXISTS idx_archives_page_count ON archives(page_count);
         CREATE INDEX IF NOT EXISTS idx_archives_last_read_at ON archives(last_read_at);
+        CREATE INDEX IF NOT EXISTS idx_archives_favorite ON archives(favorite);
 
         CREATE TABLE IF NOT EXISTS collections (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
