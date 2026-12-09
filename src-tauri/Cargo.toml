@@ -1,4 +1,4 @@
-﻿[package]
+[package]
 name = "archive-gallery"
 version = "1.6.0"
 description = "A local archive gallery for ZIP/CBZ image collections"
