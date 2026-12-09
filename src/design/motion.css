@@ -351,7 +351,6 @@ html[data-motion="reduced"].hx-first-paint body {
   );
   transform-origin: left center;
   transform: scaleX(0);
-  will-change: transform;
   pointer-events: none;
 }
 
@@ -2215,7 +2214,6 @@ html.hx-vt-root::view-transition-group(root) {
 .card-drag-ghost {
   opacity: 0.72;
   box-shadow: var(--sh-pop);
-  will-change: transform;
 }
 
 /* ---------- 8.6 视频卡面 → 详情头部的共享元素 ---------- */

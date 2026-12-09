@@ -252,7 +252,6 @@
 .nav-active-indicator {
   top: 0;
   transition: transform var(--dur-quick) var(--ease-out), opacity 120ms var(--ease-std);
-  will-change: transform;
 }
 
 .nav-active-indicator.is-hidden {

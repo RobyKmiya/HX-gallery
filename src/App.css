@@ -9098,7 +9098,6 @@ body.is-splitting {
   background-size: cover;
   background-position: center;
   background-repeat: no-repeat;
-  will-change: background-image;
 }
 
 .new-tab-scroll {
@@ -9896,7 +9895,6 @@ img.new-tab-bookmark-glyph {
   object-fit: cover;
   user-select: none;
   -webkit-user-drag: none;
-  will-change: transform;
 }
 .wallpaper-lock-hint,
 .wallpaper-lock-tip {
@@ -13775,7 +13773,6 @@ body.is-card-dragging .vl-hover-preview { opacity: 0 !important; pointer-events:
     0 18px 42px -12px rgba(0, 0, 0, 0.72),
     0 0 0 1px var(--accent);
   transition: box-shadow .12s ease, outline-color .12s ease;
-  will-change: transform;
 }
 .card-drag-ghost.is-card.has-target {
   box-shadow:
