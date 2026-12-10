@@ -635,6 +635,17 @@ export default function LibraryView({
       if (Math.abs(accumulated) < 80) return;
       const delta = accumulated;
       accumulated = 0;
+      // 1.6.13：按鼠标落在哪个区域决定改谁的宽度（以前一律改画匣，合集缩放不独立）。
+      const zone = (event.target as HTMLElement | null)?.closest(
+        ".series-strip-grid, .series-tab-grid, .series-grid, .video-grid, .video-strip-grid",
+      );
+      if (zone) {
+        if (zone.classList.contains("video-grid") || zone.classList.contains("video-strip-grid")) return;
+        setSeriesCardWidth((current) =>
+          writeCardSize(stepFromWheel(current, delta, "series"), "series"),
+        );
+        return;
+      }
       setCardsPerRow((current) =>
         writeCardSize(stepFromWheel(current, delta, "gallery"), "gallery"),
       );
