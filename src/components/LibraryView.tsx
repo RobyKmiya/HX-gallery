@@ -5178,7 +5178,27 @@ export default function LibraryView({
                           key={collection.id}
                           type="button"
                           className="loose-set-card"
-                          title={`${collection.name}（${collection.count} 张）`}
+                          onContextMenu={(event) => {
+                            // 1.6.17：右键换封面（本机记住这个文件夹的封面图）
+                            event.preventDefault();
+                            void (async () => {
+                              const picked = await open({
+                                multiple: false,
+                                filters: [
+                                  {
+                                    name: "图片",
+                                    extensions: ["jpg", "jpeg", "png", "webp", "gif", "bmp"],
+                                  },
+                                ],
+                              });
+                              const path = Array.isArray(picked) ? picked[0] : picked;
+                              if (typeof path !== "string") return;
+                              localStorage.setItem(`huaxia.loose.cover.${collection.id}`, path);
+                              setLooseCovers((prev) => ({ ...prev, [collection.id]: path }));
+                              notify("封面已更新", "success");
+                            })();
+                          }}
+                          title={`${collection.name}（${collection.count} 张）· 右键换封面`}
                           onClick={() => {
                             setLooseEntryId(collection.id);
                             setLooseView(true);
