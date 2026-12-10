@@ -21,6 +21,8 @@ interface LoosePanelProps {
    * page = 作为主导航的主内容区整页渲染（侧栏「散图收藏夹」点进来就是这个）。
    */
   variant?: "modal" | "page";
+  /** 1.6.16：主页「图集」点开某个文件夹时直接定位过去。 */
+  initialCollectionId?: number | null;
 }
 
 const DEFAULT_RATING_STEP = 10;
@@ -35,10 +37,11 @@ export default function LoosePanel({
   onClose,
   onNotify,
   variant = "modal",
+  initialCollectionId,
 }: LoosePanelProps) {
   const isPage = variant === "page";
   const [collections, setCollections] = useState<LooseImageCollection[]>([]);
-  const [activeId, setActiveId] = useState<number | null>(null);
+  const [activeId, setActiveId] = useState<number | null>(initialCollectionId ?? null);
   const [images, setImages] = useState<LooseImage[]>([]);
   const [loading, setLoading] = useState(true);
   const [scanning, setScanning] = useState(false);

@@ -14088,3 +14088,50 @@ body.reader-immersive .workspace-tabs {
 .archive-grid.is-loose-collapsed {
   display: none;
 }
+
+/* 1.6.16: 主页「图集」（散图文件夹）卡片 */
+.loose-set-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+  gap: 16px;
+  padding: 4px 2px 12px;
+}
+.loose-set-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.loose-set-cover {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 3 / 4;
+  overflow: hidden;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  font-size: 28px;
+  color: rgba(255, 255, 255, 0.35);
+}
+.loose-set-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.loose-set-name {
+  font-size: 12px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.loose-set-count {
+  font-size: 11px;
+  color: rgba(235, 238, 245, 0.6);
+}

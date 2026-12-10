@@ -14,6 +14,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, assetUrl } from "../api";
+import type { LooseImageCollection } from "../types";
 import { LibraryActionsContext } from "../libraryActions";
 import { usePersistentFlag, usePersistentSize } from "../layout";
 import { formatBytes } from "../format";
@@ -855,6 +856,49 @@ export default function LibraryView({
     "huaxia.layout.looseCollapsed",
     false,
   );
+
+  /** 1.6.16：「图集」= 散图文件夹，主页单独成区，封面取文件夹里第一张图。 */
+  const [looseCollections, setLooseCollections] = useState<LooseImageCollection[]>([]);
+  const [looseCovers, setLooseCovers] = useState<Record<number, string>>({});
+  const [looseSetCollapsed, setLooseSetCollapsed] = usePersistentFlag(
+    "huaxia.layout.looseSetCollapsed",
+    false,
+  );
+  const [looseEntryId, setLooseEntryId] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (looseView) return;
+    let alive = true;
+    void (async () => {
+      try {
+        const list = await api.looseListCollections();
+        if (!alive) return;
+        setLooseCollections(list);
+        const pairs = await Promise.all(
+          list.slice(0, 24).map(async (collection) => {
+            const override = localStorage.getItem(`huaxia.loose.cover.${collection.id}`);
+            if (override) return [collection.id, override] as const;
+            try {
+              const images = await api.looseListImages(collection.id);
+              const first = images.find((image) => image.kind === "file" && image.path);
+              return [collection.id, first?.path ?? null] as const;
+            } catch {
+              return [collection.id, null] as const;
+            }
+          }),
+        );
+        if (!alive) return;
+        const next: Record<number, string> = {};
+        for (const [id, path] of pairs) if (path) next[id] = path;
+        setLooseCovers(next);
+      } catch {
+        // 散图库读不到时不影响主页
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [looseView]);
 
   /** 侧栏「收藏夹」大类是否折叠（记在本机，重开也保持）。 */
   const [collectionsCollapsed, setCollectionsCollapsed] = useState(() => {
@@ -4263,7 +4307,7 @@ export default function LibraryView({
           setBgMenu({ x: event.clientX, y: event.clientY });
         }}
       >
-        {looseView && <LoosePanel variant="page" onNotify={notify} />}
+        {looseView && <LoosePanel variant="page" onNotify={notify} initialCollectionId={looseEntryId} />}
         {/*
           1.4.4（管理员点名「来回按就会卡住白屏」）：
           以前切形态是三元表达式，切走就把 VideoLibraryView 整个卸载，
@@ -5102,6 +5146,59 @@ export default function LibraryView({
                 现在合集条常驻（只要当前视图有合集），翻页也一直在；
                 折叠状态仍由 seriesCollapsed 记忆，用户自己收起来才收。
               */}
+              {looseCollections.length > 0 && !selectionMode && (
+                <section className="series-strip" aria-label="图集">
+                  <header
+                    className="series-strip-head is-toggle"
+                    role="button"
+                    tabIndex={0}
+                    aria-expanded={!looseSetCollapsed}
+                    title={looseSetCollapsed ? "展开图集" : "折叠图集（下次进入保持）"}
+                    onClick={() => setLooseSetCollapsed(!looseSetCollapsed)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        setLooseSetCollapsed(!looseSetCollapsed);
+                      }
+                    }}
+                  >
+                    <span className="eyebrow">LOOSE SETS</span>
+                    <strong>图集 · {looseCollections.length}</strong>
+                    <span
+                      className={`series-strip-caret${looseSetCollapsed ? "" : " is-open"}`}
+                      aria-hidden="true"
+                    >
+                      ▾
+                    </span>
+                  </header>
+                  {!looseSetCollapsed && (
+                    <div className="loose-set-grid">
+                      {looseCollections.map((collection) => (
+                        <button
+                          key={collection.id}
+                          type="button"
+                          className="loose-set-card"
+                          title={`${collection.name}（${collection.count} 张）`}
+                          onClick={() => {
+                            setLooseEntryId(collection.id);
+                            setLooseView(true);
+                          }}
+                        >
+                          <div className="loose-set-cover">
+                            {looseCovers[collection.id] ? (
+                              <img src={assetUrl(looseCovers[collection.id])} alt="" loading="lazy" draggable={false} />
+                            ) : (
+                              <span aria-hidden="true">▥</span>
+                            )}
+                          </div>
+                          <span className="loose-set-name">{collection.name}</span>
+                          <span className="loose-set-count">{collection.count} 张</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              )}
               {seriesList.length > 0 && !selectionMode && (
                 <section className="series-strip" aria-label="合集">
                   <header
