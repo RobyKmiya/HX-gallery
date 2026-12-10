@@ -857,6 +857,12 @@ export default function LibraryView({
     false,
   );
 
+  /** 1.6.18：散集只放「不在任何合集里」的画集，合集成员不再重复出现。 */
+  const seriesArchiveIds = useMemo(
+    () => new Set(seriesList.flatMap((entry) => entry.items.map((item) => item.archiveId))),
+    [seriesList],
+  );
+
   /** 1.6.16：「图集」= 散图文件夹，主页单独成区，封面取文件夹里第一张图。 */
   const [looseCollections, setLooseCollections] = useState<LooseImageCollection[]>([]);
   const [looseCovers, setLooseCovers] = useState<Record<number, string>>({});
@@ -5304,7 +5310,7 @@ export default function LibraryView({
                     }}
                   >
                     <span className="eyebrow">LOOSE</span>
-                    <strong>散集 · {items.length}</strong>
+                    <strong>散集 · {items.filter((card) => !seriesArchiveIds.has(card.id)).length}</strong>
                     <span
                       className={`series-strip-caret${looseCollapsed ? "" : " is-open"}`}
                       aria-hidden="true"
@@ -5395,7 +5401,7 @@ export default function LibraryView({
                         </span>
                       </div>
                     )}
-                    {group.items.map((card) => (
+                    {group.items.filter((card) => !(seriesList.length > 0 && !selectionMode) || !seriesArchiveIds.has(card.id)).map((card) => (
                       <ArchiveCard
                         key={card.id}
                         card={card}
