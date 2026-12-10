@@ -6554,6 +6554,7 @@ body.is-splitting {
   .archive-grid {
     grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
     gap: 14px 12px;
+    padding-inline: 12px;
   }
 
   .tag-row {
@@ -14030,8 +14031,12 @@ body.is-splitting * {
 .archive-grid,
 .series-strip-grid,
 .series-grid,
+.loose-set-grid,
 .video-grid {
-  justify-content: space-between;
+  /* 1.6.22（主人：卡片间隔要等幅，最外两边也要有间隔）：space-between 会把所有余量
+     塞到卡片之间（实测间隔比两侧边距大十倍），换成 space-evenly——两侧与卡间平分余量，
+     配合各网格 padding-inline 与列间隔同宽，就是「间隔-卡片-间隔」的等幅效果。 */
+  justify-content: space-evenly;
 }
 /* 1.6.7: 上一条同选择器规则被更高优先级的 flex-end/nowrap 盖住，这里强制覆盖：工具条一律换行、左对齐、不横向滚动 */
 .topbar.is-dense .topbar-tools{
