@@ -85,6 +85,8 @@ import CollectionGlyph, {
   COLLECTION_ICONS,
 } from "./CollectionGlyph";
 import ReaderMenu from "./ReaderMenu";
+// 1.6.25：卡片菜单收进统一底座，与书签/标签中心/影匣共用同一套定位与关闭逻辑。
+import ContextMenu, { SEP } from "./ContextMenu";
 import type { CollectionIcon } from "../types";
 import Reader from "./Reader";
 import Splitter from "./Splitter";
@@ -1349,6 +1351,18 @@ export default function LibraryView({
   /** 卡片右键菜单：定位 + 目标卡（null = 关闭）。 */
   const [cardMenu, setCardMenu] = useState<{
     card: ArchiveCardData;
+    x: number;
+    y: number;
+  } | null>(null);
+  /** 1.6.25：合集卡右键菜单（主页合集卡以前没有右键）。 */
+  const [seriesMenu, setSeriesMenu] = useState<{
+    series: SeriesSummary;
+    x: number;
+    y: number;
+  } | null>(null);
+  /** 1.6.25：侧栏收藏夹行右键（重命名 / 换图标 / 删除）。 */
+  const [collectionMenu, setCollectionMenu] = useState<{
+    collection: Collection;
     x: number;
     y: number;
   } | null>(null);
@@ -3005,12 +3019,40 @@ export default function LibraryView({
 
   // —— 卡片右键菜单 ——
   const openCardMenu = useCallback((card: ArchiveCardData, x: number, y: number) => {
-    // 视口内收放：菜单大约 210×240
-    const menuX = Math.min(x, window.innerWidth - 224);
-    const menuY = Math.min(y, window.innerHeight - 252);
-    setCardMenu({ card, x: Math.max(4, menuX), y: Math.max(4, menuY) });
+    // 1.6.25：不再自己按 210×240 硬估夹位（会和 ContextMenu 的实测夹位打架），
+    // 只传原始坐标，量尺寸与贴边回弹全交给 ContextMenu（portal + 首帧测量）。
+    setCardMenu({ card, x, y });
   }, []);
   const closeCardMenu = useCallback(() => setCardMenu(null), []);
+
+  // —— 合集卡右键菜单（1.6.25）——
+  const openSeriesMenu = useCallback((series: SeriesSummary, x: number, y: number) => {
+    setSeriesMenu({ series, x, y });
+  }, []);
+  const closeSeriesMenu = useCallback(() => setSeriesMenu(null), []);
+
+  /** 解散合集：可恢复性差（成员会散回主网格），给 3 秒二次确认。 */
+  const seriesDissolveAtRef = useRef(0);
+  const dissolveSeriesFromMenu = useCallback(
+    async (series: SeriesSummary) => {
+      const now = performance.now();
+      if (now - seriesDissolveAtRef.current > 3000) {
+        seriesDissolveAtRef.current = now;
+        notify("再点一次「解散合集」确认（3 秒内）——成员会散回主网格", "info");
+        return;
+      }
+      seriesDissolveAtRef.current = 0;
+      try {
+        await api.dissolveSeries(series.id);
+        setSeriesList(await api.listSeries());
+        setOpenSeries((current) => (current?.id === series.id ? null : current));
+        notify(`已解散合集「${series.name}」，成员回到主网格`, "success");
+      } catch (error) {
+        notify(`解散失败：${String(error)}`, "error");
+      }
+    },
+    [notify],
+  );
 
   // 菜单开着时：Esc 关、滚动关、点空白关（backdrop 自带 onClick）
   useEffect(() => {
@@ -3994,6 +4036,15 @@ export default function LibraryView({
                 data-drop-action="collection"
                 data-drop-id={collection.id}
                 data-drop-label={displayName}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setCollectionMenu({
+                    collection,
+                    x: event.clientX,
+                    y: event.clientY,
+                  });
+                }}
               >
                 <button
                   type="button"
@@ -5275,6 +5326,7 @@ export default function LibraryView({
                         >
                           <SeriesCard
                             series={entry}
+                            onContextMenu={openSeriesMenu}
                             onOpen={(next) => {
                               // 合集详情与画廊详情是两块独立浮层，打开一个就收另一个。
                               setSelected(null);
@@ -6044,162 +6096,185 @@ export default function LibraryView({
       )}
 
         {cardMenu && (
-          <div
-            className="ctx-backdrop"
-            onClick={closeCardMenu}
-            onContextMenu={(event) => {
-              event.preventDefault();
-              closeCardMenu();
-            }}
-          >
-            <div
-              className="ctx-menu"
-              ref={(node) => {
-                /*
-                  1.4.20（管理员点名「当在画匣底部右键时，菜单展示不完全，
-                  未能跳出窗口」）：
-
-                  根因：ctx-menu 是 position:fixed，但 left/top 直接用鼠标坐标，
-                  没有任何边界夹紧——在屏幕底部右键，菜单下半截跑到窗口外面，
-                  看不到也点不到。
-
-                  修法：渲染后量一次尺寸，把 left/top 夹进视口内（留 8px 边距）。
-                  菜单本身另有 max-height + overflow-y（见 App.css），
-                  条目再多也不会超出屏幕。
-                */
-                if (!node) return;
-                const rect = node.getBoundingClientRect();
-                const margin = 8;
-                const maxLeft = window.innerWidth - rect.width - margin;
-                const maxTop = window.innerHeight - rect.height - margin;
-                node.style.left = `${Math.max(margin, Math.min(cardMenu.x, maxLeft))}px`;
-                node.style.top = `${Math.max(margin, Math.min(cardMenu.y, maxTop))}px`;
-              }}
-              style={{ left: cardMenu.x, top: cardMenu.y }}
-              role="menu"
-              aria-label="画集操作菜单"
-            >
-              <div className="ctx-title">{cardMenu.card.title}</div>
-              <button
-                type="button"
-                onClick={() => {
-                  openReader(cardMenu.card);
-                  closeCardMenu();
-                }}
-              >
-                开始阅读
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  detailTransition(cardMenu.card);
-                  closeCardMenu();
-                }}
-              >
-                查看详情
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  void addCardToQueue(cardMenu.card);
-                  closeCardMenu();
-                }}
-              >
-                加入待看目录
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setQuickEditCard(cardMenu.card);
-                  closeCardMenu();
-                }}
-              >
-                收藏到…
-              </button>
-              {/* 1.6.0：心仪入口（右键菜单 + 详情面板各一个）。 */}
-              <button
-                type="button"
-                onClick={() => {
-                  void toggleFavorite(cardMenu.card.id, !cardMenu.card.favorite);
-                  closeCardMenu();
-                }}
-              >
-                {cardMenu.card.favorite ? "取消心仪" : "设为心仪"}
-              </button>
-              {/*
-                1.4.18（管理员点名「右键画廊设置心仪功能缺失」）：
-                以前右键菜单里没有评分入口，只能进详情页才能打星。
-                现在直接给一排档位，点一下就落库。
-
-                1.6.0：这一行改叫「评分」——心仪已经拆成上面那个独立开关，
-                两个概念不再混用。
-              */}
-              <div className="ctx-rating">
-                <span className="ctx-rating-label">评分</span>
-                <div className="ctx-rating-stars">
-                  {[20, 40, 60, 80, 100].map((score) => (
-                    <button
-                      key={score}
-                      type="button"
-                      className={`ctx-star${
-                        cardMenu.card.rating >= score ? " is-on" : ""
-                      }`}
-                      title={`评分 ${score}`}
-                      onClick={() => {
-                        void updateRating(cardMenu.card.id, score);
-                        closeCardMenu();
-                      }}
-                    >
-                      ★
-                    </button>
-                  ))}
-                  <button
-                    type="button"
-                    className="ctx-star is-clear"
-                    title="清除评分"
-                    onClick={() => {
-                      void updateRating(cardMenu.card.id, 0);
-                      closeCardMenu();
-                    }}
-                  >
-                    ×
-                  </button>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
+          /*
+            1.6.25：画匣卡片菜单收进统一底座（原来是内联 .ctx-menu + backdrop）。
+            以前夹位先在 openCardMenu 里按 224×252 硬估一次、再在 ref 里量一次，
+            两处估算不一致；换窗口尺寸、条目增减都不会重算。现在交给 ContextMenu：
+            portal 定位 + ResizeObserver + 七路关闭。评分星条作为 custom 行保留原样。
+          */
+          <ContextMenu
+            x={cardMenu.x}
+            y={cardMenu.y}
+            width={210}
+            onClose={closeCardMenu}
+            entries={[
+              { label: cardMenu.card.title, heading: true },
+              { label: "开始阅读", onClick: () => openReader(cardMenu.card) },
+              { label: "查看详情", onClick: () => detailTransition(cardMenu.card) },
+              SEP,
+              { label: "加入待看目录", onClick: () => void addCardToQueue(cardMenu.card) },
+              { label: "收藏到…", onClick: () => setQuickEditCard(cardMenu.card) },
+              {
+                label: cardMenu.card.favorite ? "取消心仪" : "设为心仪",
+                checked: cardMenu.card.favorite,
+                onClick: () => void toggleFavorite(cardMenu.card.id, !cardMenu.card.favorite),
+              },
+              SEP,
+              {
+                label: "评分",
+                custom: (
+                  <div className="ctx-rating">
+                    <span className="ctx-rating-label">评分</span>
+                    <div className="ctx-rating-stars">
+                      {[20, 40, 60, 80, 100].map((score) => (
+                        <button
+                          key={score}
+                          type="button"
+                          className={`ctx-star${cardMenu.card.rating >= score ? " is-on" : ""}`}
+                          title={`评分 ${score}`}
+                          onClick={() => {
+                            void updateRating(cardMenu.card.id, score);
+                            closeCardMenu();
+                          }}
+                        >
+                          ★
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        className="ctx-star is-clear"
+                        title="清除评分"
+                        onClick={() => {
+                          void updateRating(cardMenu.card.id, 0);
+                          closeCardMenu();
+                        }}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  </div>
+                ),
+              },
+              SEP,
+              {
+                label: "在资源管理器中显示",
+                onClick: () => {
                   void api
                     .revealInExplorer(cardMenu.card.filePath)
                     .catch((error) => notify(`定位失败：${String(error)}`, "error"));
-                  closeCardMenu();
-                }}
-              >
-                在资源管理器中显示
-              </button>
-              <button
-                type="button"
-                onClick={() => {
+                },
+              },
+              SEP,
+              {
+                label: "进入多选",
+                onClick: () => {
                   setSelectionMode(true);
                   setSelectedIds([cardMenu.card.id]);
                   selectionAnchorRef.current = cardMenu.card.id;
-                  closeCardMenu();
-                }}
-              >
-                进入多选
-              </button>
-              <button
-                type="button"
-                className="danger"
-                onClick={() => {
-                  void trashFromMenu(cardMenu.card);
-                  closeCardMenu();
-                }}
-              >
-                移入回收站
-              </button>
-            </div>
-          </div>
+                },
+              },
+              {
+                label: "移入回收站",
+                danger: true,
+                onClick: () => void trashFromMenu(cardMenu.card),
+              },
+            ]}
+          />
+        )}
+
+        {/*
+          1.6.25：主页合集卡右键。以前合集卡完全没绑 contextmenu，右键会穿透到
+          画廊空白区，弹出「导入压缩包 / 刷新当前视图」——对着一张合集卡说这话完全不对。
+        */}
+        {seriesMenu && (
+          <ContextMenu
+            x={seriesMenu.x}
+            y={seriesMenu.y}
+            width={214}
+            onClose={closeSeriesMenu}
+            entries={[
+              {
+                label: `${seriesMenu.series.name} · ${seriesMenu.series.itemCount} 集`,
+                heading: true,
+              },
+              {
+                label: "打开合集详情",
+                onClick: () => {
+                  setSelected(null);
+                  setOpenSeries(seriesMenu.series);
+                },
+              },
+              {
+                label: "在新标签页打开",
+                disabled: !onOpenSeriesTab,
+                onClick: () => {
+                  setSelected(null);
+                  setOpenSeries(null);
+                  onOpenSeriesTab?.(seriesMenu.series);
+                },
+              },
+              SEP,
+              {
+                label: "复制合集名",
+                onClick: () => {
+                  void navigator.clipboard
+                    ?.writeText(seriesMenu.series.name)
+                    .catch(() => {});
+                },
+              },
+              SEP,
+              {
+                label: "解散合集…",
+                danger: true,
+                onClick: () => void dissolveSeriesFromMenu(seriesMenu.series),
+              },
+            ]}
+          />
+        )}
+
+        {/* 1.6.25：侧栏收藏夹行右键——重命名/换图标/删除以前只能靠行尾小按钮。 */}
+        {collectionMenu && (
+          <ContextMenu
+            x={collectionMenu.x}
+            y={collectionMenu.y}
+            width={206}
+            onClose={() => setCollectionMenu(null)}
+            entries={[
+              {
+                label: collectionMenu.collection.isDefault
+                  ? "默认收藏"
+                  : collectionMenu.collection.name,
+                heading: true,
+              },
+              {
+                label: "在画廊中打开",
+                onClick: () => {
+                  setLooseView(false);
+                  setActiveCollectionId(collectionMenu.collection.id);
+                },
+              },
+              {
+                label: "重命名…",
+                onClick: () => startRenameCollection(collectionMenu.collection),
+              },
+              {
+                label: "换图标与颜色…",
+                onClick: () =>
+                  setStyleEditing({
+                    id: collectionMenu.collection.id,
+                    x: collectionMenu.x,
+                    y: collectionMenu.y,
+                  }),
+              },
+              SEP,
+              {
+                label: "移入回收站",
+                danger: true,
+                disabled: collectionMenu.collection.isDefault,
+                onClick: () => void removeCollection(collectionMenu.collection),
+              },
+            ]}
+          />
         )}
       {queuePanelOpen && (
         <QueuePanel

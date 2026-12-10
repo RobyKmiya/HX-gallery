@@ -14,6 +14,8 @@ interface SeriesCardProps {
    * 展示合集内画廊卡片封面」）。不传就退回 onOpen。
    */
   onOpenInTab?: (series: SeriesSummary) => void;
+  /** 1.6.25：合集卡右键（不传就退回外层空白区菜单）。 */
+  onContextMenu?: (series: SeriesSummary, x: number, y: number) => void;
 }
 
 /**
@@ -22,7 +24,7 @@ interface SeriesCardProps {
  * 封面按成员轮换（默认 2.6 秒一换，鼠标悬停暂停）——所有封面都预挂载、
  * 用透明度交叉淡入，切的时候不会闪白，也不会重复请求图片。
  */
-function SeriesCard({ series, onOpen, onOpenInTab }: SeriesCardProps) {
+function SeriesCard({ series, onOpen, onOpenInTab, onContextMenu }: SeriesCardProps) {
   const items = series.items;
   const withCover = items.filter((item) => item.coverPath);
   // 指定的封面排最前，其余按集数顺序跟后面轮换。
@@ -104,6 +106,15 @@ function SeriesCard({ series, onOpen, onOpenInTab }: SeriesCardProps) {
       tabIndex={0}
       aria-label={`打开合集 ${series.name}`}
       onClick={() => onOpen(series)}
+      onContextMenu={(event) => {
+        // 1.6.25（主人：「各个功能没兼容的地方还是太多了」）：
+        // 主页合集卡以前完全没有右键，右键会穿透到画廊空白区弹「导入压缩包/刷新视图」，
+        // 语义完全不对。现在自带右键，菜单由 LibraryView 统一提供。
+        if (!onContextMenu) return;
+        event.preventDefault();
+        event.stopPropagation();
+        onContextMenu(series, event.clientX, event.clientY);
+      }}
       onDoubleClick={(event) => {
         // 1.4.20：双击开独立标签页（封面墙 + 拖拽排序）。
         if (!onOpenInTab) return;

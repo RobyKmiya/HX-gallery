@@ -16,6 +16,7 @@ import { dragRegionProps } from "../window-drag";
 import { api, vcoverUrl, vhumbUrl } from "../api";
 import { notifyModalClose, notifyModalOpen } from "../modalBus";
 import { AlertIcon, FilmIcon, PlayIcon, RevealIcon, TrashIcon } from "./Icons";
+import ContextMenu, { SEP } from "./ContextMenu";
 
 interface TrashedVideo {
   id: number;
@@ -66,6 +67,12 @@ export default function VideoTrashPanel({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
+  /** 1.6.25：影匣回收站行右键（以前零右键，还原/播放/定位只能点右侧按钮）。 */
+  const [itemMenu, setItemMenu] = useState<{
+    item: TrashedVideo;
+    x: number;
+    y: number;
+  } | null>(null);
 
   useEffect(() => {
     notifyModalOpen();
@@ -173,7 +180,15 @@ export default function VideoTrashPanel({
                 ? vhumbUrl(item.thumb)
                 : "";
             return (
-              <div className="video-trash-item" key={item.id}>
+              <div
+                className="video-trash-item"
+                key={item.id}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setItemMenu({ item, x: event.clientX, y: event.clientY });
+                }}
+              >
                 <span className="video-trash-thumb">
                   {src ? <img src={src} alt="" loading="lazy" /> : <FilmIcon width={20} height={20} />}
                 </span>
@@ -237,6 +252,47 @@ export default function VideoTrashPanel({
             );
           })}
         </div>
+
+        {itemMenu && (
+          <ContextMenu
+            x={itemMenu.x}
+            y={itemMenu.y}
+            width={214}
+            onClose={() => setItemMenu(null)}
+            entries={[
+              { label: itemMenu.item.name, heading: true },
+              {
+                label: "还原到影匣",
+                onClick: () => {
+                  void api
+                    .videoSetTrashed([itemMenu.item.id], false)
+                    .then(() => {
+                      onNotify?.("已还原到影匣", "success");
+                      void load();
+                    })
+                    .catch((e) => setError(String(e)));
+                },
+              },
+              {
+                label: "用系统播放器打开",
+                onClick: () =>
+                  void api.videoOpen(itemMenu.item.path).catch((e) => setError(String(e))),
+              },
+              SEP,
+              {
+                label: "在资源管理器中定位",
+                onClick: () => void api.videoReveal(itemMenu.item.path).catch(() => {}),
+              },
+              {
+                label: "复制路径",
+                onClick: () => {
+                  void navigator.clipboard?.writeText(itemMenu.item.path).catch(() => {});
+                  onNotify?.("已复制路径", "success");
+                },
+              },
+            ]}
+          />
+        )}
       </div>
     </div>
   );

@@ -11,6 +11,7 @@ import {
   StarIcon,
   TrashIcon,
 } from "./Icons";
+import ContextMenu, { SEP } from "./ContextMenu";
 
 interface LoosePanelProps {
   /** 弹层形态的关闭回调；整页形态（variant="page"）不需要传。 */
@@ -55,6 +56,16 @@ export default function LoosePanel({
   const [zoom, setZoom] = useState(1);
   const [rotation, setRotation] = useState(0);
   const [fitMode, setFitMode] = useState<"contain" | "actual">("contain");
+  /**
+   * 1.6.25：散图面板右键（面板本体以前零右键，右键落到外壳菜单）。
+   * 缩略图上右键 → 收藏 / 评分 / 定位文件 / 移除记录，不用再挪到角上的 ×。
+   */
+  const [imageMenu, setImageMenu] = useState<{
+    image: LooseImage;
+    index: number;
+    x: number;
+    y: number;
+  } | null>(null);
 
   const loadCollections = useCallback(async () => {
     const list = await api.looseListCollections();
@@ -453,7 +464,20 @@ export default function LoosePanel({
             {images.length > 0 && (
               <div className="loose-grid">
                 {images.map((image, index) => (
-                  <div className="loose-card" key={image.id}>
+                  <div
+                    className="loose-card"
+                    key={image.id}
+                    onContextMenu={(event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      setImageMenu({
+                        image,
+                        index,
+                        x: event.clientX,
+                        y: event.clientY,
+                      });
+                    }}
+                  >
                     <button
                       type="button"
                       className="loose-thumb"
@@ -499,6 +523,87 @@ export default function LoosePanel({
             )}
           </section>
         </div>
+
+        {imageMenu && (
+          <ContextMenu
+            x={imageMenu.x}
+            y={imageMenu.y}
+            width={208}
+            onClose={() => setImageMenu(null)}
+            entries={[
+              {
+                label:
+                  imageMenu.image.kind === "archive_page"
+                    ? `源自 ${imageMenu.image.archiveTitle ?? "画集"} · P${(imageMenu.image.pageIndex ?? 0) + 1}`
+                    : (imageMenu.image.path?.split(/[\\/]/).pop() ?? "散图"),
+                heading: true,
+              },
+              {
+                label: "打开大图",
+                onClick: () => setViewIndex(imageMenu.index),
+              },
+              {
+                label: imageMenu.image.favorite ? "取消收藏" : "收藏这张",
+                checked: imageMenu.image.favorite,
+                onClick: () => void setFavorite(imageMenu.image),
+              },
+              {
+                label: "评分",
+                custom: (
+                  <div className="ctx-rating">
+                    <span className="ctx-rating-label">评分</span>
+                    <div className="ctx-rating-stars">
+                      {[20, 40, 60, 80, 100].map((score) => (
+                        <button
+                          key={score}
+                          type="button"
+                          className={`ctx-star${imageMenu.image.rating >= score ? " is-on" : ""}`}
+                          title={`评分 ${score}`}
+                          onClick={() => {
+                            void setRating(imageMenu.image, score);
+                            setImageMenu(null);
+                          }}
+                        >
+                          ★
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        className="ctx-star is-clear"
+                        title="清除评分"
+                        onClick={() => {
+                          void setRating(imageMenu.image, 0);
+                          setImageMenu(null);
+                        }}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  </div>
+                ),
+              },
+              SEP,
+              {
+                label: "在资源管理器中显示",
+                disabled: !imageMenu.image.path,
+                onClick: () => {
+                  const filePath = imageMenu.image.path;
+                  if (!filePath) return;
+                  void api
+                    .revealInExplorer(filePath)
+                    .catch((error) => onNotify(`定位失败：${String(error)}`, "error"));
+                },
+              },
+              SEP,
+              {
+                label: "移除记录",
+                hint: "不动磁盘文件",
+                danger: true,
+                onClick: () => void removeImage(imageMenu.image),
+              },
+            ]}
+          />
+        )}
 
         {viewing && (
           <div

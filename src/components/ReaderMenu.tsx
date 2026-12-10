@@ -1,4 +1,15 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+/**
+ * 阅读器右键菜单 —— 1.6.25 起是 ContextMenu 的薄封装。
+ *
+ * 为什么还要这个文件：阅读器与画匣空白区的调用点用的是「dividerBefore」这套旧接口，
+ * 直接改所有调用点风险大（16 处 entries 字面量）。这里保留接口，内部转成统一底座，
+ * 于是这两处立刻获得：portal 定位、首帧测量、ResizeObserver 重算、
+ * wheel/scroll/blur 关闭、键盘 ↑↓/Enter。
+ *
+ * 以前它是独立实现（.reader-menu），只监听 pointerdown + Esc，
+ * 所以阅读器里滚轮翻页菜单不收起、窗口缩放后位置不跟——这两条是主人点名的兼容性缺口。
+ */
+import ContextMenu, { type MenuEntry } from "./ContextMenu";
 
 export interface ReaderMenuEntry {
   label: string;
@@ -15,73 +26,33 @@ interface ReaderMenuProps {
   y: number;
   entries: ReaderMenuEntry[];
   onClose: () => void;
+  /** 需要压在某些浮层之上时传（阅读器全屏时用 1500）。 */
+  zIndex?: number;
+  width?: number;
 }
 
-/**
- * 阅读器右键菜单（经典看图器风格：翻页/缩放/视图/播放/图片操作分组）。
- * 出现后：点外部 / Esc / 点任意条目都会关。
- */
-export default function ReaderMenu({ x, y, entries, onClose }: ReaderMenuProps) {
-  const ref = useRef<HTMLDivElement | null>(null);
-  const [position, setPosition] = useState({ x, y });
-
-  // 贴边回弹：菜单快出屏时往回收，别让用户够不到。
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const nextX = Math.min(Math.max(4, x), window.innerWidth - rect.width - 4);
-    const nextY = Math.min(Math.max(4, y), window.innerHeight - rect.height - 4);
-    setPosition({ x: nextX, y: nextY });
-  }, [x, y]);
-
-  useEffect(() => {
-    const onPointerDown = (event: MouseEvent) => {
-      if (!ref.current?.contains(event.target as Node)) onClose();
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener("pointerdown", onPointerDown, true);
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => {
-      window.removeEventListener("pointerdown", onPointerDown, true);
-      window.removeEventListener("keydown", onKeyDown, true);
-    };
-  }, [onClose]);
+export default function ReaderMenu({ x, y, entries, onClose, zIndex, width }: ReaderMenuProps) {
+  const converted: MenuEntry[] = [];
+  entries.forEach((entry) => {
+    if (entry.dividerBefore && converted.length > 0) {
+      converted.push({ label: "", separator: true });
+    }
+    converted.push({
+      label: entry.label,
+      hint: entry.hint,
+      disabled: entry.disabled,
+      onClick: entry.onClick,
+    });
+  });
 
   return (
-    <div
-      ref={ref}
-      className="reader-menu"
-      style={{ left: position.x, top: position.y }}
-      role="menu"
-      aria-label="阅读器菜单"
-    >
-      {entries.map((entry) => (
-        <div key={entry.label}>
-          {entry.dividerBefore && <hr className="reader-menu-divider" />}
-          <button
-            type="button"
-            className="reader-menu-item"
-            role="menuitem"
-            disabled={entry.disabled}
-            onClick={() => {
-              onClose();
-              entry.onClick();
-            }}
-          >
-            <span className="reader-menu-label">{entry.label}</span>
-            {entry.hint && (
-              <span className="reader-menu-hint">{entry.hint}</span>
-            )}
-          </button>
-        </div>
-      ))}
-    </div>
+    <ContextMenu
+      x={x}
+      y={y}
+      entries={converted}
+      onClose={onClose}
+      zIndex={zIndex}
+      width={width}
+    />
   );
 }

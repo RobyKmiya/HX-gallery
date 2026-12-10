@@ -13,6 +13,7 @@ import {
   StarIcon,
   TrashIcon,
 } from "./Icons";
+import ContextMenu, { SEP } from "./ContextMenu";
 
 interface SeriesDrawerProps {
   series: SeriesSummary;
@@ -41,6 +42,16 @@ export default function SeriesDrawer({
   const [name, setName] = useState(series.name);
   const [note, setNote] = useState(series.note ?? "");
   const [busy, setBusy] = useState(false);
+  /**
+   * 1.6.25：合集详情里每一话的右键（以前合集详情零右键，右键落到画廊空白区）。
+   * 阅读 / 设封面 / 调序 / 移出，全都能在这一处点完，不必横移到右侧小图标。
+   */
+  const [itemMenu, setItemMenu] = useState<{
+    item: SeriesItem;
+    index: number;
+    x: number;
+    y: number;
+  } | null>(null);
   /**
    * 1.4.16（管理员点名「合集打开默认打开封面墙」）：
    * 默认视图从 detail 改成 grid——打开合集第一眼就该看到里面有哪些画集，
@@ -315,6 +326,16 @@ export default function SeriesDrawer({
                   type="button"
                   className="series-grid-card"
                   onClick={() => onReadArchive(item.archiveId)}
+                  onContextMenu={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    setItemMenu({
+                      item,
+                      index: realIndex,
+                      x: event.clientX,
+                      y: event.clientY,
+                    });
+                  }}
                   title={`阅读 ${item.title}`}
                   aria-label={`阅读 ${item.title}`}
                 >
@@ -478,6 +499,16 @@ export default function SeriesDrawer({
           <div
             className={`series-item${item.archiveId === series.coverArchiveId ? " is-cover" : ""}`}
             key={item.archiveId}
+            onContextMenu={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              setItemMenu({
+                item,
+                index,
+                x: event.clientX,
+                y: event.clientY,
+              });
+            }}
           >
             <span className="series-item-index">{index + 1}</span>
 
@@ -580,6 +611,52 @@ export default function SeriesDrawer({
           拆散合集
         </button>
       </footer>
+
+      {itemMenu && (
+        <ContextMenu
+          x={itemMenu.x}
+          y={itemMenu.y}
+          width={212}
+          onClose={() => setItemMenu(null)}
+          entries={[
+            {
+              label: `${itemMenu.index + 1}. ${itemMenu.item.label || itemMenu.item.title}`,
+              heading: true,
+            },
+            {
+              label: "阅读这一话",
+              onClick: () => onReadArchive(itemMenu.item.archiveId),
+            },
+            {
+              label:
+                itemMenu.item.archiveId === series.coverArchiveId
+                  ? "已是合集封面"
+                  : "设为合集封面",
+              checked: itemMenu.item.archiveId === series.coverArchiveId,
+              disabled: itemMenu.item.archiveId === series.coverArchiveId,
+              onClick: () => void setCover(itemMenu.item.archiveId),
+            },
+            SEP,
+            {
+              label: "上移一位",
+              disabled: sortBy !== "position" || itemMenu.index === 0,
+              onClick: () => void move(itemMenu.index, -1),
+            },
+            {
+              label: "下移一位",
+              disabled: sortBy !== "position" || itemMenu.index === items.length - 1,
+              onClick: () => void move(itemMenu.index, 1),
+            },
+            SEP,
+            {
+              label: "移出合集",
+              hint: "回到画廊",
+              danger: true,
+              onClick: () => void removeItem(itemMenu.item.archiveId),
+            },
+          ]}
+        />
+      )}
     </aside>
   );
 }

@@ -4,6 +4,7 @@ import { api } from "../api";
 import type { Queue, QueueFillReport, Tag } from "../types";
 import { tagMatchesKeyword } from "../tags";
 import { CloseIcon, PlusIcon, RefreshIcon, TrashIcon } from "./Icons";
+import ContextMenu, { SEP } from "./ContextMenu";
 
 interface QueuePanelProps {
   tags: Tag[];
@@ -41,6 +42,12 @@ export default function QueuePanel({
   const [createBusy, setCreateBusy] = useState(false);
   const [lastReport, setLastReport] = useState<QueueFillReport | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState<number | null>(null);
+  /** 1.6.25：待看目录卡右键（面板以前零右键）。 */
+  const [queueMenu, setQueueMenu] = useState<{
+    queue: Queue;
+    x: number;
+    y: number;
+  } | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -388,7 +395,15 @@ export default function QueuePanel({
               const finished = queue.finished;
               const percent = total > 0 ? Math.round((finished / total) * 100) : 0;
               return (
-                <div className="queue-card" key={queue.id}>
+                <div
+                  className="queue-card"
+                  key={queue.id}
+                  onContextMenu={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    setQueueMenu({ queue, x: event.clientX, y: event.clientY });
+                  }}
+                >
                   <div className="queue-card-main">
                     <button
                       type="button"
@@ -432,6 +447,40 @@ export default function QueuePanel({
             })}
           </section>
         </div>
+
+        {queueMenu && (
+          <ContextMenu
+            x={queueMenu.x}
+            y={queueMenu.y}
+            width={206}
+            onClose={() => setQueueMenu(null)}
+            entries={[
+              {
+                label: `${queueMenu.queue.name} · ${queueMenu.queue.finished}/${queueMenu.queue.count}`,
+                heading: true,
+              },
+              {
+                label: "在画廊里打开",
+                onClick: () => onOpenQueue(queueMenu.queue),
+              },
+              {
+                label: "复制目录名",
+                onClick: () => {
+                  void navigator.clipboard
+                    ?.writeText(queueMenu.queue.name)
+                    .catch(() => {});
+                },
+              },
+              SEP,
+              {
+                label: "删除这个目录…",
+                hint: "再点按钮确认",
+                danger: true,
+                onClick: () => void remove(queueMenu.queue),
+              },
+            ]}
+          />
+        )}
       </div>
     </div>
   );

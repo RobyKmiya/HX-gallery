@@ -21,6 +21,7 @@ import { formatBytes } from "../format";
 import type { SeriesItem, SeriesSummary } from "../types";
 import { BookIcon, ChevronLeftIcon, CloseIcon } from "./Icons";
 import { readEpisodes, writeEpisodes } from "../series-episodes";
+import ContextMenu, { SEP } from "./ContextMenu";
 
 interface SeriesTabProps {
   seriesId: number;
@@ -39,6 +40,13 @@ export default function SeriesTab({
   const [items, setItems] = useState<SeriesItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  /** 1.6.25：封面墙卡片右键（独立标签页以前零右键）。 */
+  const [itemMenu, setItemMenu] = useState<{
+    item: SeriesItem;
+    index: number;
+    x: number;
+    y: number;
+  } | null>(null);
   /** 正在拖的卡片 id（用于画虚线框与落点高亮）。 */
   const [draggingId, setDraggingId] = useState<number | null>(null);
   const [overId, setOverId] = useState<number | null>(null);
@@ -326,6 +334,11 @@ export default function SeriesTab({
               if (suppressClick.current) return;
               onReadArchive(item.archiveId);
             }}
+            onContextMenu={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              setItemMenu({ item, index, x: event.clientX, y: event.clientY });
+            }}
             title={`第 ${index + 1} 话 · ${item.title}\n点击阅读 · 拖拽改顺序`}
           >
             <span className="series-tab-index">{index + 1}</span>
@@ -384,6 +397,54 @@ export default function SeriesTab({
           </article>
         ))}
       </div>
+
+      {itemMenu && (
+        <ContextMenu
+          x={itemMenu.x}
+          y={itemMenu.y}
+          width={212}
+          onClose={() => setItemMenu(null)}
+          entries={[
+            {
+              label: `第 ${itemMenu.index + 1} 话 · ${itemMenu.item.label || itemMenu.item.title}`,
+              heading: true,
+            },
+            {
+              label: "阅读这一话",
+              onClick: () => onReadArchive(itemMenu.item.archiveId),
+            },
+            {
+              label: itemMenu.item.coverPath ? "用第 1 页重建封面" : "补封面（第 1 页）",
+              onClick: () => void fixCover(itemMenu.item.archiveId),
+            },
+            SEP,
+            {
+              label: "复制标题",
+              onClick: () => {
+                void navigator.clipboard
+                  ?.writeText(itemMenu.item.title)
+                  .catch(() => {});
+              },
+            },
+            {
+              label: "移出合集",
+              hint: "回到画廊",
+              danger: true,
+              disabled: !series,
+              onClick: () => {
+                if (!series) return;
+                void api
+                  .seriesRemoveArchive(series.id, itemMenu.item.archiveId)
+                  .then(() => {
+                    onNotify("已移出合集，回到画廊", "success");
+                    void load();
+                  })
+                  .catch((e) => onNotify(`移出失败：${String(e)}`, "error"));
+              },
+            },
+          ]}
+        />
+      )}
     </div>
   );
 }

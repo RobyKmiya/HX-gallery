@@ -1,10 +1,11 @@
 import HoldButton from "./HoldButton";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, assetUrl } from "../api";
 import { useLibraryActions } from "../libraryActions";
 import { formatBytes, formatDateTime } from "../format";
 import type { Collection, Tag, TrashedArchive } from "../types";
 import { CheckIcon, CloseIcon, LogoIcon, TrashIcon } from "./Icons";
+import ContextMenu, { SEP } from "./ContextMenu";
 
 type TrashTab = "archives" | "collections" | "tags";
 
@@ -41,6 +42,40 @@ export default function TrashCenter({
   const [loading, setLoading] = useState(true);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [pendingPurgeKey, setPendingPurgeKey] = useState<string | null>(null);
+
+  /**
+   * 1.6.25：回收站行的右键菜单。
+   * 以前整页没有右键，右键落到外壳菜单（回到画匣新页/刷新库列表），
+   * 恢复与彻底删除只能挪鼠标去找右侧按钮。
+   * 彻底删除在菜单里不可逆，所以走「3 秒内再点一次」的二次确认，
+   * 与列表按钮的按住确认是两套入口、同一后果。
+   */
+  const [rowMenu, setRowMenu] = useState<{
+    x: number;
+    y: number;
+    title: string;
+    kind: TrashTab;
+    restore: () => void;
+    purge: () => void;
+  } | null>(null);
+  const purgeAtRef = useRef(0);
+  const closeRowMenu = useCallback(() => {
+    purgeAtRef.current = 0;
+    setRowMenu(null);
+  }, []);
+  const guardedPurge = useCallback(
+    (purge: () => void) => {
+      const now = performance.now();
+      if (now - purgeAtRef.current > 3000) {
+        purgeAtRef.current = now;
+        onNotify("再点一次「彻底删除」确认（3 秒内）——此操作不可撤销", "info");
+        return;
+      }
+      purgeAtRef.current = 0;
+      purge();
+    },
+    [onNotify],
+  );
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -323,7 +358,22 @@ export default function TrashCenter({
               </div>
             ) : (
               archives.map((item) => (
-                <div className="trash-row" key={item.id}>
+                <div
+                  className="trash-row"
+                  key={item.id}
+                  onContextMenu={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    setRowMenu({
+                      x: event.clientX,
+                      y: event.clientY,
+                      title: item.title,
+                      kind: "archives",
+                      restore: () => void restoreArchive(item),
+                      purge: () => void purgeArchive(item),
+                    });
+                  }}
+                >
                   <div className="trash-row-main trash-archive-main">
                     <span className="trash-cover">
                       {item.coverPath ? (
@@ -358,7 +408,22 @@ export default function TrashCenter({
               </div>
             ) : (
               collections.map((collection) => (
-                <div className="trash-row" key={collection.id}>
+                <div
+                  className="trash-row"
+                  key={collection.id}
+                  onContextMenu={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    setRowMenu({
+                      x: event.clientX,
+                      y: event.clientY,
+                      title: collection.name,
+                      kind: "collections",
+                      restore: () => void restoreCollection(collection),
+                      purge: () => void purgeCollection(collection),
+                    });
+                  }}
+                >
                   <div className="trash-row-main">
                     <strong title={collection.name}>{collection.name}</strong>
                     <span>
@@ -381,7 +446,22 @@ export default function TrashCenter({
             </div>
           ) : (
             tags.map((tag) => (
-              <div className="trash-row" key={tag.id}>
+              <div
+                className="trash-row"
+                key={tag.id}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setRowMenu({
+                    x: event.clientX,
+                    y: event.clientY,
+                    title: `#${tag.number} ${tag.translatedName || tag.name}`,
+                    kind: "tags",
+                    restore: () => void restoreTag(tag),
+                    purge: () => void purgeTag(tag),
+                  });
+                }}
+              >
                 <div className="trash-row-main">
                   <strong title={tag.name}>
                     #{tag.number} {tag.translatedName || tag.name}
@@ -413,6 +493,31 @@ export default function TrashCenter({
             </button>
           </div>
         </footer>
+
+        {rowMenu && (
+          <ContextMenu
+            x={rowMenu.x}
+            y={rowMenu.y}
+            width={204}
+            onClose={closeRowMenu}
+            entries={[
+              { label: `${TAB_LABELS[rowMenu.kind]} · ${rowMenu.title}`, heading: true },
+              {
+                label: "恢复",
+                hint: "回到原位置",
+                disabled: busyKey !== null,
+                onClick: rowMenu.restore,
+              },
+              SEP,
+              {
+                label: "彻底删除…",
+                danger: true,
+                disabled: busyKey !== null,
+                onClick: () => guardedPurge(rowMenu.purge),
+              },
+            ]}
+          />
+        )}
       </div>
     </div>
   );
