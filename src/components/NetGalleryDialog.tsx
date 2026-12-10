@@ -255,18 +255,31 @@ export default function NetGalleryDialog({
         const all = await api.netDlStatusAll();
         if (!alive) return;
         const map = new Map(all);
-        setItems((prev) =>
-          prev.map((item) => {
+        // 1.6.19：状态没变就不换对象，避免每轮轮询把整个列表重渲染一遍（下载时尤其卡）。
+        setItems((prev) => {
+          let changed = false;
+          const next = prev.map((item) => {
             const status = map.get(item.id);
             if (!status) return item;
+            const same =
+              item.status.running === status.running &&
+              item.status.done === status.done &&
+              item.status.total === status.total &&
+              item.status.finished === status.finished &&
+              item.status.pack_done === status.pack_done &&
+              item.status.pack_total === status.pack_total &&
+              item.status.stage === status.stage &&
+              item.status.error === status.error;
+            if (same) return item;
+            changed = true;
             return {
               ...item,
               status,
               previewed: item.previewed || Boolean(status.title),
             };
-          }),
-        );
-        // 全部结束且至少完成过一项 → 刷新库一次。
+          });
+          return changed ? next : prev;
+        });
         const allDone = all.length > 0 && all.every(([, s]) => !s.running);
         if (allDone && !doneNotified.current) {
           doneNotified.current = true;
@@ -278,7 +291,11 @@ export default function NetGalleryDialog({
       }
     };
     void tick();
-    pollRef.current = window.setInterval(() => void tick(), 600);
+    // 1.6.19：600ms → 1500ms；窗口在后台时不轮询。
+    pollRef.current = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      void tick();
+    }, 1500);
     return () => {
       alive = false;
       if (pollRef.current !== null) window.clearInterval(pollRef.current);

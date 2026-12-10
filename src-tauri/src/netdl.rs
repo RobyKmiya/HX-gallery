@@ -28,10 +28,13 @@ use tauri::{AppHandle, Manager, Url};
 use crate::applog;
 
 /// 单本内部的图片并发上限：图站高峰期 8 路足够，再高只会触发限速。
-const CONCURRENCY: usize = 8;
+// 1.6.19：8 路 → 6 路。每页要起两个 curl 进程，8 路时同时有 16 个进程在抢 IO，
+// 浏览网页就会被拖住；6 路总量降下来、速度差别很小，但页面明显顺。
+const CONCURRENCY: usize = 6;
 /// 全局图片并发闸门：多本并行时也别把 WebView2 / 系统代理打爆。
 /// 2026-11-26 卡死根因之一：8 路 worker × 多本同时请求，WebView2 探针互等。
-const GLOBAL_CONCURRENCY: usize = 12;
+// 1.6.19：多本并行时的总闸门跟着从 12 收到 8。
+const GLOBAL_CONCURRENCY: usize = 8;
 /// 单页缩略图数量（站点固定 20，用来算总页数）。
 const THUMBS_PER_PAGE: usize = 20;
 
@@ -1893,10 +1896,14 @@ fn run_download(app: &AppHandle, url: &str) -> Result<String, String> {
             scope.spawn(move || {
                 // 子线程继承任务身份，set_status / fetch_file 才能认领这一项。
                 CURRENT_TASK.with(|cell| *cell.borrow_mut() = worker_task);
+                // 1.6.19：下载线程低于正常优先级，CPU 优先给网页渲染。
+                crate::priority::lower_current_thread();
                 loop {
                 if task_is_canceled() {
                     return;
                 }
+                // 1.6.19：每页之间小幅让出，避开十几路同时开满的尖峰。
+                std::thread::sleep(std::time::Duration::from_millis(25));
                 let index = cursor.fetch_add(1, Ordering::SeqCst);
                 if index >= count {
                     return;

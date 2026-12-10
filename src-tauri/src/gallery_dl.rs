@@ -358,10 +358,14 @@ fn run_download(app: AppHandle, plan: Plan, opts: Opt) -> Result<(), String> {
         let webview = webview.clone();
         let temp = temp.clone();
         let gallery_url = plan.url.clone();
-        handles.push(std::thread::spawn(move || loop {
+        handles.push(std::thread::spawn(move || {
+            // 1.6.19：下载线程降到 below-normal，下载时浏览网页不再一卡一卡。
+            crate::priority::lower_current_thread();
+            loop {
             if CANCEL.load(Ordering::SeqCst) {
                 return;
             }
+            std::thread::sleep(std::time::Duration::from_millis(20));
             let item = queue.lock().ok().and_then(|mut queue| queue.pop_front());
             let Some((index, entry)) = item else { return };
             match fetch_one(&webview, &entry, &temp, index, &gallery_url) {
@@ -381,6 +385,7 @@ fn run_download(app: AppHandle, plan: Plan, opts: Opt) -> Result<(), String> {
                 status.failed = failed.load(Ordering::SeqCst);
                 status.stage = format!("已下 {finished}/{count}");
             });
+            }
         }));
     }
     for handle in handles {

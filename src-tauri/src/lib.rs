@@ -10,6 +10,7 @@ mod d2;
 mod diag;
 mod gallery_dl;
 mod netdl;
+mod priority;
 pub mod db;
 pub mod fsutil;
 pub mod importer;
