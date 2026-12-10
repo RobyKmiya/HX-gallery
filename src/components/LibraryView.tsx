@@ -850,6 +850,12 @@ export default function LibraryView({
     false,
   );
 
+  /** 1.6.15：「散集」= 合集之外的零散画集，同样给标题、可折叠。 */
+  const [looseCollapsed, setLooseCollapsed] = usePersistentFlag(
+    "huaxia.layout.looseCollapsed",
+    false,
+  );
+
   /** 侧栏「收藏夹」大类是否折叠（记在本机，重开也保持）。 */
   const [collectionsCollapsed, setCollectionsCollapsed] = useState(() => {
     try {
@@ -5164,8 +5170,35 @@ export default function LibraryView({
                   </div>
                 </section>
               )}
+              {seriesList.length > 0 && !selectionMode && (
+                <section className="series-strip" aria-label="散集">
+                  <header
+                    className="series-strip-head is-toggle"
+                    role="button"
+                    tabIndex={0}
+                    aria-expanded={!looseCollapsed}
+                    title={looseCollapsed ? "展开散集" : "折叠散集（下次进入保持）"}
+                    onClick={() => setLooseCollapsed(!looseCollapsed)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        setLooseCollapsed(!looseCollapsed);
+                      }
+                    }}
+                  >
+                    <span className="eyebrow">LOOSE</span>
+                    <strong>散集 · {items.length}</strong>
+                    <span
+                      className={`series-strip-caret${looseCollapsed ? "" : " is-open"}`}
+                      aria-hidden="true"
+                    >
+                      ▾
+                    </span>
+                  </header>
+                </section>
+              )}
               <div
-                className={`archive-grid${gridIntro ? " hx-grid-intro" : ""}${gridStagger ? " stagger" : ""}${viewSwitching ? " hx-view-switch" : ""}${refreshing ? " is-refreshing" : ""}${items.length <= 40 ? " is-light" : ""}${idle ? " is-idle" : ""}`}
+                className={`archive-grid${looseCollapsed ? " is-loose-collapsed" : ""}${gridIntro ? " hx-grid-intro" : ""}${gridStagger ? " stagger" : ""}${viewSwitching ? " hx-view-switch" : ""}${refreshing ? " is-refreshing" : ""}${items.length <= 40 ? " is-light" : ""}${idle ? " is-idle" : ""}`}
                 ref={gridRef}
                 style={{ gridTemplateColumns: gridTemplateFor(cardsPerRow) }}
                 onPointerDown={startMarquee}

@@ -14083,3 +14083,8 @@ body.reader-immersive .workspace-tabs {
   border-radius: 4px;
   background: rgba(255, 255, 255, 0.1);
 }
+
+/* 1.6.15: 「散集」折叠后隐藏主网格 */
+.archive-grid.is-loose-collapsed {
+  display: none;
+}
