@@ -860,12 +860,25 @@ export default function LibraryView({
 
   /** 1.6.16：「图集」= 散图文件夹，主页单独成区，封面取文件夹里第一张图。 */
   const [looseCollections, setLooseCollections] = useState<LooseImageCollection[]>([]);
-  const [looseCovers, setLooseCovers] = useState<Record<number, string>>({});
+  /** 1.6.24：每个图集存一组候选封面，悬停时轮播（主人：封面未定义时轮播） */
+  const [looseCovers, setLooseCovers] = useState<Record<number, string[]>>({});
   const [looseSetCollapsed, setLooseSetCollapsed] = usePersistentFlag(
     "huaxia.layout.looseSetCollapsed",
     false,
   );
   const [looseEntryId, setLooseEntryId] = useState<number | null>(null);
+
+  /** 1.6.24（主人：补充散图封面自定义）：右键或卡片上的「换封面」都走这里 */
+  const pickLooseCover = useCallback(async (collectionId: number) => {
+    const picked = await open({
+      multiple: false,
+      filters: [{ name: "图片", extensions: ["jpg", "jpeg", "png", "webp", "gif", "bmp"] }],
+    });
+    const path = Array.isArray(picked) ? picked[0] : picked;
+    if (typeof path !== "string") return;
+    localStorage.setItem(`huaxia.loose.cover.${collectionId}`, path);
+    setLooseCovers((prev) => ({ ...prev, [collectionId]: [path, ...(prev[collectionId] ?? []).filter((x) => x !== path)] }));
+  }, []);
 
   useEffect(() => {
     if (looseView) return;
@@ -878,19 +891,21 @@ export default function LibraryView({
         const pairs = await Promise.all(
           list.slice(0, 24).map(async (collection) => {
             const override = localStorage.getItem(`huaxia.loose.cover.${collection.id}`);
-            if (override) return [collection.id, override] as const;
             try {
               const images = await api.looseListImages(collection.id);
-              const first = images.find((image) => image.kind === "file" && image.path);
-              return [collection.id, first?.path ?? null] as const;
+              const files = images
+                .filter((image) => image.kind === "file" && image.path)
+                .map((image) => image.path as string);
+              const covers = override ? [override, ...files.filter((x) => x !== override)] : files;
+              return [collection.id, covers.slice(0, 6)] as const;
             } catch {
-              return [collection.id, null] as const;
+              return [collection.id, override ? [override] : []] as const;
             }
           }),
         );
         if (!alive) return;
-        const next: Record<number, string> = {};
-        for (const [id, path] of pairs) if (path) next[id] = path;
+        const next: Record<number, string[]> = {};
+        for (const [id, paths] of pairs) if (paths.length) next[id] = paths;
         setLooseCovers(next);
       } catch {
         // 散图库读不到时不影响主页
@@ -5180,24 +5195,9 @@ export default function LibraryView({
                           type="button"
                           className="loose-set-card"
                           onContextMenu={(event) => {
-                            // 1.6.17：右键换封面（本机记住这个文件夹的封面图）
+                            // 1.6.17/1.6.24：右键换封面，本机记住这个文件夹的封面图
                             event.preventDefault();
-                            void (async () => {
-                              const picked = await open({
-                                multiple: false,
-                                filters: [
-                                  {
-                                    name: "图片",
-                                    extensions: ["jpg", "jpeg", "png", "webp", "gif", "bmp"],
-                                  },
-                                ],
-                              });
-                              const path = Array.isArray(picked) ? picked[0] : picked;
-                              if (typeof path !== "string") return;
-                              localStorage.setItem(`huaxia.loose.cover.${collection.id}`, path);
-                              setLooseCovers((prev) => ({ ...prev, [collection.id]: path }));
-                              notify("封面已更新", "success");
-                            })();
+                            void pickLooseCover(collection.id);
                           }}
                           title={`${collection.name}（${collection.count} 张）· 右键换封面`}
                           onClick={() => {
@@ -5206,11 +5206,25 @@ export default function LibraryView({
                           }}
                         >
                           <div className="loose-set-cover">
-                            {looseCovers[collection.id] ? (
-                              <img src={assetUrl(looseCovers[collection.id])} alt="" loading="lazy" draggable={false} />
-                            ) : (
-                              <span aria-hidden="true">▥</span>
-                            )}
+                            <LooseSetCover covers={looseCovers[collection.id] ?? []} />
+                            <span
+                              className="loose-set-swap"
+                              role="button"
+                              tabIndex={0}
+                              title="换封面"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                void pickLooseCover(collection.id);
+                              }}
+                              onKeyDown={(event) => {
+                                if (event.key !== "Enter" && event.key !== " ") return;
+                                event.stopPropagation();
+                                event.preventDefault();
+                                void pickLooseCover(collection.id);
+                              }}
+                            >
+                              换封面
+                            </span>
                           </div>
                           <span className="loose-set-name">{collection.name}</span>
                           <span className="loose-set-count">{collection.count} 张</span>
@@ -6349,5 +6363,28 @@ function SkeletonGrid({ count = 12 }: { count?: number }) {
         </div>
       ))}
     </div>
+  );
+}
+
+
+/** 1.6.24：图集封面轮播——不悬停就停在第一张，悬停才换（参照合集卡的 1.6.20 修法） */
+function LooseSetCover({ covers }: { covers: string[] }) {
+  const [index, setIndex] = useState(0);
+  const [hovered, setHovered] = useState(false);
+  useEffect(() => {
+    if (covers.length < 2 || !hovered || motionIsOff()) return;
+    const timer = window.setInterval(() => setIndex((i) => (i + 1) % covers.length), 1200);
+    return () => window.clearInterval(timer);
+  }, [covers.length, hovered]);
+  useEffect(() => { setIndex(0); }, [covers]);
+  if (!covers.length) return <span aria-hidden="true">☁</span>;
+  return (
+    <span
+      className="loose-set-cover-inner"
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+    >
+      <img src={assetUrl(covers[index] ?? covers[0])} alt="" loading="lazy" draggable={false} />
+    </span>
   );
 }

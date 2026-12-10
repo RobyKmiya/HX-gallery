@@ -35,12 +35,24 @@ export default function ContextMenu({ x, y, entries, width = 220, onClose }: Con
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const rect = el.getBoundingClientRect();
-    setPos({
-      left: Math.max(4, Math.min(x, window.innerWidth - rect.width - 6)),
-      top: Math.max(4, Math.min(y, window.innerHeight - rect.height - 6)),
-    });
-  }, [x, y]);
+    const clamp = () => {
+      const rect = el.getBoundingClientRect();
+      setPos({
+        left: Math.max(6, Math.min(x, window.innerWidth - rect.width - 6)),
+        top: Math.max(6, Math.min(y, window.innerHeight - rect.height - 6)),
+      });
+    };
+    clamp();
+    // 1.6.24（主人：右键菜单继续优化适配）：条目增减、窗口变窄导致高度/宽度变化时重算一次，
+    // 避免菜单进子级后超出下边界；超高时由容器内部滚动接住。
+    const ro = new ResizeObserver(clamp);
+    ro.observe(el);
+    window.addEventListener("resize", clamp);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", clamp);
+    };
+  }, [x, y, entries]);
 
   /**
    * 1.5.26（主人：「影匣内右键以后，菜单难以取消」）：
@@ -86,7 +98,14 @@ export default function ContextMenu({ x, y, entries, width = 220, onClose }: Con
     <div
       ref={ref}
       className="hx-ctx-menu"
-      style={{ ...menuStyle, left: pos.left, top: pos.top, minWidth: width }}
+      style={{
+        ...menuStyle,
+        left: pos.left,
+        top: pos.top,
+        minWidth: width,
+        maxHeight: "calc(100vh - 12px)",
+        overflowY: "auto",
+      }}
       onContextMenu={(event) => event.preventDefault()}
     >
       {entries.map((entry, index) =>

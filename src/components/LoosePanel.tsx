@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { dragRegionProps } from "../window-drag";
+import { dragRegionProps, toggleFullscreen } from "../window-drag";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { api } from "../api";
 import type { LooseImage, LooseImageCollection } from "../types";
@@ -51,6 +51,10 @@ export default function LoosePanel({
   const [viewIndex, setViewIndex] = useState<number | null>(null);
   const [dropping, setDropping] = useState(false);
   const [importing, setImporting] = useState(false);
+  // 1.6.24（主人：散图看图不能全屏、功能键太少）：缩放 / 旋转 / 适配
+  const [zoom, setZoom] = useState(1);
+  const [rotation, setRotation] = useState(0);
+  const [fitMode, setFitMode] = useState<"contain" | "actual">("contain");
 
   const loadCollections = useCallback(async () => {
     const list = await api.looseListCollections();
@@ -226,15 +230,20 @@ export default function LoosePanel({
   const active = collections.find((collection) => collection.id === activeId) ?? null;
   const viewing = viewIndex !== null ? images[viewIndex] ?? null : null;
 
-  // 查看器键盘：左右切换、Esc 关
+  // 查看器键盘：左右切换、Esc 关；1.6.24 补缩放、旋转、全屏
   useEffect(() => {
     if (viewIndex === null) return;
     const onKey = (event: KeyboardEvent) => {
+      const tag = (event.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA") return;
       if (event.key === "Escape") setViewIndex(null);
       else if (event.key === "ArrowLeft" && viewIndex > 0) setViewIndex(viewIndex - 1);
-      else if (event.key === "ArrowRight" && viewIndex < images.length - 1) {
-        setViewIndex(viewIndex + 1);
-      }
+      else if (event.key === "ArrowRight" && viewIndex < images.length - 1) setViewIndex(viewIndex + 1);
+      else if (event.key === "+" || event.key === "=") setZoom((z) => Math.min(6, Math.round((z + 0.25) * 100) / 100));
+      else if (event.key === "-") setZoom((z) => Math.max(0.1, Math.round((z - 0.25) * 100) / 100));
+      else if (event.key === "0") { setZoom(1); setRotation(0); setFitMode("contain"); }
+      else if (event.key === "r" || event.key === "R") setRotation((d) => (d + 90) % 360);
+      else if (event.key === "f" || event.key === "F") void toggleFullscreen();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -502,7 +511,18 @@ export default function LoosePanel({
               className="loose-viewer-body"
               onClick={(event) => event.stopPropagation()}
             >
-              <img src={api.looseImageUrl("img", viewing.id)} alt="" draggable={false} />
+              <img
+                src={api.looseImageUrl("img", viewing.id)}
+                alt=""
+                draggable={false}
+                className={`loose-viewer-img${fitMode === "actual" ? " is-actual" : ""}`}
+                style={{ transform: `scale(${zoom}) rotate(${rotation}deg)` }}
+                onWheel={(event) => {
+                  setZoom((z) =>
+                    Math.min(6, Math.max(0.1, Math.round((z - Math.sign(event.deltaY) * 0.15) * 100) / 100)),
+                  );
+                }}
+              />
               <div className="loose-viewer-bar">
                 <span className="queue-hint">
                   {viewIndex !== null ? `${viewIndex + 1} / ${images.length}` : ""}
@@ -550,6 +570,70 @@ export default function LoosePanel({
                   }}
                 >
                   移除记录
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-quiet btn-compact"
+                  title="上一张（←）"
+                  disabled={viewIndex === 0}
+                  onClick={() => setViewIndex((i) => (i === null ? i : Math.max(0, i - 1)))}
+                >
+                  ‹
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-quiet btn-compact"
+                  title="下一张（→）"
+                  disabled={viewIndex === images.length - 1}
+                  onClick={() =>
+                    setViewIndex((i) => (i === null ? i : Math.min(images.length - 1, i + 1)))
+                  }
+                >
+                  ›
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-quiet btn-compact"
+                  title="缩小（-）"
+                  onClick={() => setZoom((z) => Math.max(0.1, Math.round((z - 0.25) * 100) / 100))}
+                >
+                  −
+                </button>
+                <span className="queue-hint">{Math.round(zoom * 100)}%</span>
+                <button
+                  type="button"
+                  className="btn btn-quiet btn-compact"
+                  title="放大（+）"
+                  onClick={() => setZoom((z) => Math.min(6, Math.round((z + 0.25) * 100) / 100))}
+                >
+                  +
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-quiet btn-compact"
+                  title="适应窗口 / 原始尺寸（数字 0）"
+                  onClick={() => {
+                    setFitMode((m) => (m === "contain" ? "actual" : "contain"));
+                    setZoom(1);
+                  }}
+                >
+                  {fitMode === "contain" ? "1:1" : "适应"}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-quiet btn-compact"
+                  title="旋转 90°（R）"
+                  onClick={() => setRotation((d) => (d + 90) % 360)}
+                >
+                  ⟳
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-quiet btn-compact"
+                  title="全屏（F）"
+                  onClick={() => void toggleFullscreen()}
+                >
+                  ⛶
                 </button>
                 <button
                   type="button"

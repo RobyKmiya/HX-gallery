@@ -14179,3 +14179,74 @@ body.reader-immersive .workspace-tabs {
   padding-inline: var(--card-gap-x);
   justify-content: space-evenly;
 }
+
+/* 1.6.24（主人：散图看图不能全屏、功能键太少）：查看器支持缩放 / 旋转 / 1:1，
+   窗口本身可切全屏（F 键或工具栏⛶），图片不再被 94vw 死卡住。 */
+.loose-viewer-body .loose-viewer-img {
+  max-width: 94vw;
+  max-height: calc(94vh - 64px);
+  object-fit: contain;
+  border-radius: 8px;
+  cursor: grab;
+  transition: transform 120ms ease-out;
+  will-change: transform;
+}
+.loose-viewer-body .loose-viewer-img.is-actual {
+  max-width: none;
+  max-height: none;
+  width: auto;
+  height: auto;
+}
+.loose-viewer-bar .queue-hint {
+  min-width: 44px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 1.6.24（主人：补充散图封面自定义 / 未定义时轮播）：封面容器能盖一层「换封面」按钮，
+   轮播时两张图的切换用淡入，不闪。 */
+.loose-set-card .loose-set-cover {
+  position: relative;
+  overflow: hidden;
+}
+.loose-set-cover-inner {
+  position: absolute;
+  inset: 0;
+  display: block;
+}
+.loose-set-cover-inner img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
+  animation: loose-set-cover-fade 220ms ease-out;
+}
+@keyframes loose-set-cover-fade {
+  from { opacity: 0.35; }
+  to { opacity: 1; }
+}
+.loose-set-swap {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: var(--text, #e8eaef);
+  background: rgba(12, 14, 18, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  opacity: 0;
+  transform: translateY(4px);
+  transition: opacity 140ms ease-out, transform 140ms ease-out;
+  cursor: pointer;
+}
+.loose-set-card:hover .loose-set-swap,
+.loose-set-card:focus-visible .loose-set-swap {
+  opacity: 1;
+  transform: translateY(0);
+}
+@media (prefers-reduced-motion: reduce) {
+  .loose-set-cover-inner img { animation: none; }
+  .loose-set-swap { transition: none; }
+}
