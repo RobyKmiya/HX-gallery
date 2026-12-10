@@ -1561,6 +1561,11 @@ export default function DetailDrawer({
                       : ""
                   }`
                 : "未开始"}
+              {card.readCount > 0 && (
+                <span className="detail-read-count">
+                  看过 {card.readCount} 次
+                </span>
+              )}
             </dd>
           </div>
           <div>

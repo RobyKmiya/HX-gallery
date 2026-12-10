@@ -14250,3 +14250,14 @@ body.reader-immersive .workspace-tabs {
   .loose-set-cover-inner img { animation: none; }
   .loose-set-swap { transition: none; }
 }
+
+/* 详情：看过次数（1.6.26） */
+.detail-read-count {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--muted);
+  font-size: 11px;
+}

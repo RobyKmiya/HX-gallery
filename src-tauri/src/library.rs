@@ -409,8 +409,20 @@ pub fn query_archives(
       page_count 为 0（还没扫过页数）的按进度 0 处理，别让它除零。
     */
     let progress_order = if query.sort.as_deref() == Some("progress") {
+        /*
+          1.6.26（管理员 12-10）：「看过次数多的靠后，一次没看完的进度排序依旧是
+          进度少的靠前」。
+
+          所以进度排序是四层键：
+          1. 读完的沉底（不变）；
+          2. **看过次数少的靠前**（read_count 升序）——翻过很多遍的往后排，
+             反复重温的那几本不会一直压在列表最前面；
+          3. 进度比例升序（没读完的里，看得越少越靠前）；
+          4. 同进度按最近阅读时间：读得早的靠后。
+        */
         Some(
             "(CASE WHEN a.page_count > 0 AND a.last_page >= a.page_count THEN 1 ELSE 0 END) ASC, \
+             a.read_count ASC, \
              (CASE WHEN a.last_page <= 0 THEN 0.0 \
                    WHEN a.page_count > 0 THEN (a.last_page * 1.0 / a.page_count) \
                    ELSE 0.0 END) ASC, \

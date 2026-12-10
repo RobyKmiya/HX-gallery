@@ -243,6 +243,79 @@ fn import_scan_and_query_pipeline() {
     assert_eq!(first_page.total, 2);
 }
 
+/// 1.6.26（管理员 12-10）：进度排序里「看过次数多的靠后」，没读完的仍按进度升序。
+#[test]
+fn progress_sort_puts_often_read_archives_later() {
+    let fixture = Fixture::new();
+    let unopened = fixture.source.join("没翻过.cbz");
+    let once = fixture.source.join("翻过一次.cbz");
+    let thrice = fixture.source.join("翻过三次.cbz");
+    let done = fixture.source.join("已读完.cbz");
+    write_zip(&unopened, &["001.png", "002.png", "003.png", "004.png", "005.png"], 11);
+    write_zip(&once, &["001.png", "002.png", "003.png", "004.png", "005.png"], 12);
+    write_zip(&thrice, &["001.png", "002.png", "003.png", "004.png", "005.png"], 13);
+    write_zip(&done, &["001.png", "002.png", "003.png", "004.png", "005.png"], 14);
+    importer::import_with_progress(
+        &fixture.library,
+        &fixture.covers,
+        vec![unopened, once, thrice, done],
+        ImportOptions::default(),
+        |_| {},
+    );
+
+    let context = db::open_library(&fixture.library).unwrap();
+    let all = library::query_archives(
+        &context.conn,
+        &fixture.library,
+        &fixture.covers,
+        &ArchiveQuery {
+            sort: Some("title".to_string()),
+            direction: Some("asc".to_string()),
+            ..ArchiveQuery::default()
+        },
+    )
+    .unwrap();
+    let id_of = |keyword: &str| {
+        all.items
+            .iter()
+            .find(|item| item.title.contains(keyword))
+            .map(|item| item.id)
+            .unwrap()
+    };
+
+    // 一次没读完：进度 1/5；看过三次：进度 3/5；已读完：5/5
+    let once_id = id_of("翻过一次");
+    db::record_read(&context.conn, once_id).unwrap();
+    db::set_reading_progress(&context.conn, once_id, 1).unwrap();
+
+    let thrice_id = id_of("翻过三次");
+    for _ in 0..3 {
+        db::record_read(&context.conn, thrice_id).unwrap();
+    }
+    db::set_reading_progress(&context.conn, thrice_id, 3).unwrap();
+
+    let done_id = id_of("已读完");
+    db::record_read(&context.conn, done_id).unwrap();
+    db::set_reading_progress(&context.conn, done_id, 5).unwrap();
+
+    let sorted = library::query_archives(
+        &context.conn,
+        &fixture.library,
+        &fixture.covers,
+        &ArchiveQuery {
+            sort: Some("progress".to_string()),
+            ..ArchiveQuery::default()
+        },
+    )
+    .unwrap();
+    let order: Vec<&str> = sorted.items.iter().map(|item| item.title.as_str()).collect();
+    assert_eq!(
+        order,
+        vec!["没翻过", "翻过一次", "翻过三次", "已读完"],
+        "进度排序：次数少的靠前、读完沉底；实际顺序 {order:?}"
+    );
+}
+
 #[test]
 fn combined_filters_narrow_results() {
     let fixture = Fixture::new();

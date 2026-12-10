@@ -1,4 +1,3 @@
-import HoldButton from "./HoldButton";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, assetUrl } from "../api";
 import { useLibraryActions } from "../libraryActions";
@@ -166,7 +165,6 @@ export default function TrashCenter({
 
   async function purgeArchive(item: TrashedArchive) {
     if (busyKey !== null) return;
-    if (!confirmPurge(`archives-${item.id}`)) return;
     setBusyKey(`archives-${item.id}`);
     try {
       await api.purgeArchive(item.id);
@@ -196,7 +194,6 @@ export default function TrashCenter({
 
   async function purgeCollection(collection: Collection) {
     if (busyKey !== null) return;
-    if (!confirmPurge(`collections-${collection.id}`)) return;
     setBusyKey(`collections-${collection.id}`);
     try {
       await api.purgeCollection(collection.id);
@@ -226,7 +223,6 @@ export default function TrashCenter({
 
   async function purgeTag(tag: Tag) {
     if (busyKey !== null) return;
-    if (!confirmPurge(`tags-${tag.id}`)) return;
     setBusyKey(`tags-${tag.id}`);
     try {
       await api.purgeTag(tag.id);
@@ -239,6 +235,13 @@ export default function TrashCenter({
     }
   }
 
+  /**
+   * 1.6.26：彻底删除改回「点两次」。
+   * 之前是按住 0.6 秒的 HoldButton，而处理函数里又套了一层 3 秒二次确认——
+   * 两层叠加意味着必须「按住→松手→再按住」才生效，第一下松手毫无反应，
+   * 用起来就是「按钮坏了」。现在只保留一层：点一下变红「确认彻底删除」，
+   * 3 秒内再点执行；超时自动退回。
+   */
   function renderActions(key: string, onRestore: () => void, onPurge: () => void) {
     const confirming = pendingPurgeKey === key;
     const busy = busyKey === key;
@@ -253,18 +256,22 @@ export default function TrashCenter({
           <CheckIcon width={12} height={12} />
           恢复
         </button>
-        <HoldButton
-          className={`btn btn-compact${confirming ? " btn-danger" : " btn-quiet"}`}
+        <button
+          type="button"
+          className={`btn btn-compact ${confirming ? "btn-danger" : "btn-quiet"}`}
           disabled={busyKey !== null}
-          onConfirm={onPurge}
           title={
             confirming
-              ? "按住 0.6 秒确认彻底删除"
-              : "从数据库彻底删除，不可恢复（按住 0.6 秒生效）"
+              ? "再点一次就彻底删除，无法恢复"
+              : "从数据库彻底删除（需再点一次确认）"
           }
+          onClick={() => {
+            if (!confirmPurge(key)) return;
+            onPurge();
+          }}
         >
-          {busy ? "处理中…" : confirming ? "按住确认删除" : "彻底删除"}
-        </HoldButton>
+          {busy ? "处理中…" : confirming ? "确认彻底删除" : "彻底删除"}
+        </button>
       </div>
     );
   }

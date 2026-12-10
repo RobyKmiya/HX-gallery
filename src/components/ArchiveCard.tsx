@@ -461,7 +461,7 @@ function ArchiveCard({
             className={`progress-badge${finished ? " is-finished" : ""}`}
             title={`上次读到第 ${card.lastPage} 页${
               card.lastReadAt ? ` · ${formatDateTime(card.lastReadAt)}` : ""
-            }`}
+            }${card.readCount > 0 ? ` · 看过 ${card.readCount} 次` : ""}`}
           >
             <BookIcon width={10} height={10} />
             {finished ? "已读完" : `${card.lastPage} / ${card.pageCount}`}
