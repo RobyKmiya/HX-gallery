@@ -1256,6 +1256,8 @@ body.is-splitting {
   gap: 18px 16px;
   /* 1.5.29：卡宽改绝对像素后，行尾的零头靠左排，不再拉伸卡片。 */
   justify-content: start;
+  /* 1.6.21：最左/最右也留出与卡片间隔同宽的空（间隔-卡片-间隔） */
+  padding-inline: 16px;
 }
 
 .archive-group-header {
@@ -7372,6 +7374,8 @@ body.is-splitting {
   gap: 16px;
   /* 1.5.29：合集卡也走绝对宽度（scope=series），零头靠左。 */
   justify-content: start;
+  /* 1.6.21：最左/最右也留出与卡片间隔同宽的空（间隔-卡片-间隔） */
+  padding-inline: 16px;
 }
 
 /* 合集卡：封面叠在一起交叉淡入，切图不闪白 */
@@ -12673,7 +12677,7 @@ body.is-marquee-dragging {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
   gap: 14px 12px;
-  padding: 16px;
+  padding: 16px 12px;
   overflow-y: auto;
   align-content: start;
   justify-content: stretch;
@@ -14094,7 +14098,7 @@ body.reader-immersive .workspace-tabs {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
   gap: 16px;
-  padding: 4px 2px 12px;
+  padding: 4px 16px 12px;
 }
 .loose-set-card {
   display: flex;

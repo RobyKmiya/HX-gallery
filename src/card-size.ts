@@ -63,6 +63,12 @@ const LEGACY_ROW_KEY = "huaxia.layout.cardsPerRow";
 export const CARD_SIZE_EVENT = "huaxia:card-size";
 
 /** 把卡宽夹到该作用域的合法范围并取整。 */
+/** 1.6.21（主人：散集/图集/合集用同一大小区间，仍与影匣视频独立）：
+ * 合集作用域并进画匣——读/写都落到 `gallery`，只留影匣 `video` 独立。 */
+function resolveScope(scope: CardSizeScope): CardSizeScope {
+  return scope === "series" ? "gallery" : scope;
+}
+
 export function clampCardWidth(
   value: number,
   scope: CardSizeScope = "gallery",
@@ -97,6 +103,7 @@ function widthFromRows(rows: number, scope: CardSizeScope): number {
 
 /** 读某个作用域的卡宽（px）。读不到就迁移旧值，再读不到用默认。 */
 export function readCardSize(scope: CardSizeScope = "gallery"): number {
+  scope = resolveScope(scope);
   try {
     const own = window.localStorage.getItem(SCOPE_KEYS[scope]);
     if (own !== null) {
@@ -136,6 +143,7 @@ export function writeCardSize(
   value: number,
   scope: CardSizeScope = "gallery",
 ): number {
+  scope = resolveScope(scope);
   const next = clampCardWidth(value, scope);
   try {
     window.localStorage.setItem(SCOPE_KEYS[scope], String(next));

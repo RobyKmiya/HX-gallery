@@ -588,8 +588,8 @@ export default function LibraryView({
    * 最少一行 2 个，并记忆布局」。默认 6 个 = 保持 1.4.13 的观感。
    */
   const [cardsPerRow, setCardsPerRow] = useState(() => readCardSize("gallery"));
-  /** 1.5.29：合集卡与合集封面墙自己的卡宽（px），和主网格互不影响。 */
-  const [seriesCardWidth, setSeriesCardWidth] = useState(() => readCardSize("series"));
+  /** 1.6.21（主人：散集/图集/合集用同一大小区间）：合集不再是独立作用域，直接用画匣卡宽 */
+  const seriesCardWidth = cardsPerRow;
   /** 1.4.14：框选用的两个 ref（框本身 + 卡片网格容器）。 */
   const marqueeRef = useRef<HTMLDivElement | null>(null);
   const gridRef = useRef<HTMLDivElement | null>(null);
@@ -642,8 +642,9 @@ export default function LibraryView({
       );
       if (zone) {
         if (zone.classList.contains("video-grid") || zone.classList.contains("video-strip-grid")) return;
-        setSeriesCardWidth((current) =>
-          writeCardSize(stepFromWheel(current, delta, "series"), "series"),
+        // 1.6.21：合集/散集/图集共用一个宽度，不再单独调。
+        setCardsPerRow((current) =>
+          writeCardSize(stepFromWheel(current, delta, "gallery"), "gallery"),
         );
         return;
       }
@@ -664,12 +665,6 @@ export default function LibraryView({
       const detail = (event as CustomEvent<{ scope: string; value: number }>)
         .detail;
       if (!detail) return;
-      if (detail.scope === "series") {
-        if (typeof detail.value === "number") {
-          setSeriesCardWidth(clampCardWidth(detail.value, "series"));
-        }
-        return;
-      }
       if (detail.scope !== "gallery") return;
       if (typeof detail.value === "number") {
         setCardsPerRow(clampCardWidth(detail.value, "gallery"));
@@ -5178,7 +5173,7 @@ export default function LibraryView({
                     </span>
                   </header>
                   {!looseSetCollapsed && (
-                    <div className="loose-set-grid">
+                    <div className="loose-set-grid" style={{ gridTemplateColumns: gridTemplateFor(cardsPerRow) }}>
                       {looseCollections.map((collection) => (
                         <button
                           key={collection.id}
