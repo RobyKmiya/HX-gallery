@@ -3,6 +3,7 @@ import { assetUrl } from "../api";
 import type { SeriesSummary } from "../types";
 import { BookIcon } from "./Icons";
 import { holoActiveFor, readHoloStrength } from "./PersonalizeSettings";
+import { motionIsOff } from "../motion";
 import { EPISODES_EVENT, readEpisodes } from "../series-episodes";
 
 interface SeriesCardProps {
@@ -64,10 +65,16 @@ function SeriesCard({ series, onOpen, onOpenInTab }: SeriesCardProps) {
    * 想看这一合集里其它几本的封面，把鼠标放上去就会自己翻。
    */
   useEffect(() => {
-    if (covers.length < 2 || hovered) return;
+    // 1.6.20（主人：「画匣主页闪烁抽搐」）：这里原来的条件写反了——写成 `|| hovered`
+    // ，意思是「只要鼠标没悬停就一直每 2.6 秒换一张」，于是主页上十几张合集卡
+    // 永远在各自交叉淡入淡出（0.55s 过渡 + 模糊层每步换背景图），整页一直在闪。
+    // 1.5.29 的注释写的是「只有指针停在卡上才轮换」，代码却没跟着改。
+    // 现在：静止时一张封面也不换，只有鼠标悬停才轮换；关掉动效时也不轮换。
+    if (covers.length < 2 || !hovered) return;
+    if (motionIsOff()) return;
     const timer = window.setInterval(() => {
       setIndex((current) => (current + 1) % covers.length);
-    }, 2600);
+    }, 1200);
     return () => window.clearInterval(timer);
   }, [covers.length, hovered]);
 
