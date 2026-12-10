@@ -14144,3 +14144,38 @@ body.reader-immersive .workspace-tabs {
   font-size: 11px;
   color: rgba(235, 238, 245, 0.6);
 }
+
+/* 1.6.23（主人：「主页视图内卡片间隔应等宽，边界不停止于卡片区域」）：
+   等距的真正前提是「两侧留白 = 列间隔」。之前各网格的列间隔被设计令牌
+   （--sp-5=20px / --sp-4=16px）和多处媒体查询改来改去，写死的 padding 跟不上，
+   于是卡间 25px、两侧 21px —— 一眼就能看出不匀。这里把两个值绑到同一个变量上，
+   再由 space-evenly 把剩余空间平均分给「边距 + 卡间隔」，两边和中间永远同一个宽度。 */
+.archive-grid {
+  --card-gap-x: var(--sp-5, 20px);
+  column-gap: var(--card-gap-x);
+  padding-inline: var(--card-gap-x);
+  justify-content: space-evenly;
+}
+.series-strip-grid {
+  --card-gap-x: var(--sp-4, 16px);
+  column-gap: var(--card-gap-x);
+  padding-inline: var(--card-gap-x);
+  justify-content: space-evenly;
+}
+.loose-set-grid {
+  --card-gap-x: var(--sp-4, 16px);
+  column-gap: var(--card-gap-x);
+  padding-inline: var(--card-gap-x);
+  justify-content: space-evenly;
+}
+.series-tab-grid {
+  --card-gap-x: var(--sp-3, 12px);
+  column-gap: var(--card-gap-x);
+  padding-inline: var(--card-gap-x);
+}
+.video-grid {
+  --card-gap-x: var(--sp-3, 12px);
+  column-gap: var(--card-gap-x);
+  padding-inline: var(--card-gap-x);
+  justify-content: space-evenly;
+}
