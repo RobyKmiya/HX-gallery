@@ -14050,3 +14050,36 @@ body.reader-immersive .workspace-tabs {
   opacity: 0;
   pointer-events: none;
 }
+
+/* 1.6.14: 详情页只留必要信息，说明收在 i 键面板里 */
+.detail-help {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  top: 56px;
+  z-index: 40;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(14, 16, 22, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
+  font-size: 12px;
+  line-height: 1.55;
+  color: rgba(235, 238, 245, 0.9);
+}
+.detail-help-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+.detail-help ul {
+  margin: 0;
+  padding-left: 16px;
+}
+.detail-help li { margin: 3px 0; }
+.detail-help code {
+  padding: 0 4px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.1);
+}

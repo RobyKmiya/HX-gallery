@@ -158,6 +158,8 @@ export default function DetailDrawer({
   /* 1.5.5：详情页封面的镭射反光。复用「画廊卡片」开关 —— 详情页看的就是
    * 画集本身，不另开一个设置项免得设置页越来越长。 */
   const [holoOn] = useState(() => holoActiveFor("archive"));
+  /** 1.6.14：详情页只留必要信息，详细说明收在 i 键里。 */
+  const [helpOpen, setHelpOpen] = useState(false);
   const [holoStrength] = useState(readHoloStrength);
   const [ratingDraft, setRatingDraft] = useState(card.rating);
   const [saveState, setSaveState] = useState<RatingSaveState>("idle");
@@ -747,6 +749,20 @@ export default function DetailDrawer({
       ? "继续阅读"
       : "开始阅读";
 
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const el = event.target as HTMLElement | null;
+      if (el && el.closest("input, textarea, select, [contenteditable='true']")) return;
+      if (event.key === "Escape") { setHelpOpen(false); return; }
+      if (event.key === "i" || event.key === "I") {
+        event.preventDefault();
+        setHelpOpen((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   return (
     <div
       className={`drawer-backdrop${docked ? " is-docked" : ""}${
@@ -778,7 +794,6 @@ export default function DetailDrawer({
           title={docked ? undefined : "拖动标题栏：越过中线自动贴到另一边"}
         >
           <div className="drawer-title-block">
-            <p className="eyebrow">ARCHIVE DETAIL</p>
             <div className="drawer-title-row">
               <h2
                 title={`${card.title}（右键复制）`}
@@ -794,6 +809,15 @@ export default function DetailDrawer({
             </div>
           </div>
           <div className="drawer-header-tools">
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="详情说明"
+              title="详情说明（i）"
+              onClick={() => setHelpOpen((v) => !v)}
+            >
+              i
+            </button>
             {onDockChange && (
               <button
                 className="icon-button"
@@ -1274,11 +1298,6 @@ export default function DetailDrawer({
                       : `导入 ${bulkNewNames.length} 个`}
                 </button>
               </div>
-              <p className="tag-bulk-hint">
-                命名空间（female / character / artist / parody / language /
-                other …）会自动映射到大类，新标签直接落进对应分组；
-                <code>分类/子类: 标签</code> 可以指定路径。
-              </p>
               {bulkParsed.rejected.length > 0 && (
                 <p className="tag-bulk-warn">
                   <AlertIcon width={12} height={12} />
@@ -1498,6 +1517,24 @@ export default function DetailDrawer({
           </section>
         )}
 
+
+        {helpOpen && (
+          <div className="detail-help" role="dialog" aria-label="详情说明">
+            <div className="detail-help-head">
+              <strong>详情页说明</strong>
+              <button type="button" className="icon-button" aria-label="关闭说明" onClick={() => setHelpOpen(false)}>×</button>
+            </div>
+            <ul>
+              <li><b>页数 / 大小 / 进度</b>：决定要不要读就看这三格；进度满格会标「读完」。</li>
+              <li><b>评分</b>：点星星打分，再点同一颗清零。</li>
+              <li><b>心仪</b>：打开后主页可只看心仪的。</li>
+              <li><b>标签</b>：逐个点选；批量框支持逗号分隔，<code>分类/子类: 标签</code> 可以指定分组。</li>
+              <li><b>文件信息</b>：文件、格式、类别、进度、时间、路径；路径点一下可复制。</li>
+              <li><b>标题</b>：右键可复制；按住顶部空白拖动可移动窗口，双击切换全屏。</li>
+              <li><b>i</b>：随时打开/关闭本说明。</li>
+            </ul>
+          </div>
+        )}
         <div className="detail-section-title">文件信息</div>
         <dl className="detail-list">
           <div>
@@ -1512,7 +1549,6 @@ export default function DetailDrawer({
             <dt>类别</dt>
             <dd>
               {mediaKind.label}
-              <span className="media-kind-reason">（{mediaKind.reason}）</span>
             </dd>
           </div>
           <div>
