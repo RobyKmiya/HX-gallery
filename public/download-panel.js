@@ -184,7 +184,20 @@
   window.requestAnimationFrame(function () {
     void scan();
   });
-  setInterval(function () {
-    void poll();
-  }, 400);
+  // 状态查询串行执行，慢盘时不累积请求。恢复前台立即同步一次。
+  var pollTimer = 0;
+  var polling = false;
+  async function refreshStatus() {
+    clearTimeout(pollTimer);
+    if (document.hidden || polling) return;
+    polling = true;
+    try {
+      await poll();
+    } finally {
+      polling = false;
+      if (!document.hidden) pollTimer = setTimeout(refreshStatus, state.running ? 600 : 3000);
+    }
+  }
+  document.addEventListener("visibilitychange", refreshStatus);
+  pollTimer = setTimeout(refreshStatus, 400);
 })();

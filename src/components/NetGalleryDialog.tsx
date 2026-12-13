@@ -118,7 +118,9 @@ export default function NetGalleryDialog({
   const [ctx, setCtx] = useState<{ x: number; y: number; item: DownloadItem | null } | null>(null);
   /** 1.3.0：下载项缩略图预览开关（settings.json 唯一真源）。 */
   const [previewOn, setPreviewOn] = useState(false);
-  const pollRef = useRef<number | null>(null);
+  const onDoneRef = useRef(onDone);
+  onDoneRef.current = onDone;
+  const hasItems = items.length > 0;
   const doneNotified = useRef(false);
   /** 本轮任务里至少有一项下载完成过（关对话框时据此补刷库）。 */
   const completedRef = useRef(false);
@@ -159,7 +161,6 @@ export default function NetGalleryDialog({
     if (!embedded) notifyModalOpen();
     return () => {
       if (!embedded) notifyModalClose();
-      if (pollRef.current !== null) window.clearInterval(pollRef.current);
     };
   }, [embedded]);
 
@@ -248,9 +249,14 @@ export default function NetGalleryDialog({
 
   // 一次轮询拉回所有任务进度；这是唯一的定时器，不会再每项各开一个。
   useEffect(() => {
-    if (items.length === 0) return;
+    if (!hasItems) return;
     let alive = true;
+    let busy = false;
+    let timer = 0;
     const tick = async () => {
+      if (!alive || busy || document.hidden) return;
+      busy = true;
+      let delay = 1500;
       try {
         const all = await api.netDlStatusAll();
         if (!alive) return;
@@ -269,6 +275,10 @@ export default function NetGalleryDialog({
               item.status.pack_done === status.pack_done &&
               item.status.pack_total === status.pack_total &&
               item.status.stage === status.stage &&
+              item.status.title === status.title &&
+              item.status.path === status.path &&
+              item.status.cover === status.cover &&
+              item.status.site === status.site &&
               item.status.error === status.error;
             if (same) return item;
             changed = true;
@@ -281,26 +291,31 @@ export default function NetGalleryDialog({
           return changed ? next : prev;
         });
         const allDone = all.length > 0 && all.every(([, s]) => !s.running);
-        if (allDone && !doneNotified.current) {
+        if (allDone) delay = 5000;
+        if (allDone && !doneNotified.current && all.some(([, status]) => status.finished && !status.error)) {
           doneNotified.current = true;
-          onDone?.();
+          onDoneRef.current?.();
         }
         if (!allDone) doneNotified.current = false;
       } catch {
-        /* 轮询失败下次再来，不打断 */
+        delay = 3000;
+      } finally {
+        busy = false;
+        if (alive && !document.hidden) timer = window.setTimeout(tick, delay);
       }
     };
+    const resume = () => {
+      window.clearTimeout(timer);
+      if (!document.hidden) void tick();
+    };
+    document.addEventListener("visibilitychange", resume);
     void tick();
-    // 1.6.19：600ms → 1500ms；窗口在后台时不轮询。
-    pollRef.current = window.setInterval(() => {
-      if (typeof document !== "undefined" && document.hidden) return;
-      void tick();
-    }, 1500);
     return () => {
       alive = false;
-      if (pollRef.current !== null) window.clearInterval(pollRef.current);
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", resume);
     };
-  }, [items.length, onDone]);
+  }, [hasItems]);
 
   /** 关闭：本轮有下载完成过、且轮询还没来得及触发刷新 → 先补刷一次库再关。
    *  管理员 2026-11-27：下好了画廊、直接点返回主页，看到的还是旧库。 */

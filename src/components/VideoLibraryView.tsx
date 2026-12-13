@@ -1225,6 +1225,8 @@ export default function VideoLibraryView({
             onContextMenu={(event) => {
               event.preventDefault();
               event.stopPropagation();
+              clearClickTimer();
+              stopHoverPreview();
               setCtx({ x: event.clientX, y: event.clientY, item });
             }}
             title={`${item.name}\n单击看详情 · 双击直接播 · 右键更多`}
@@ -1580,11 +1582,17 @@ export default function VideoLibraryView({
           x={ctx.x}
           y={ctx.y}
           entries={[
-            menuItem("看详情", () => openDetail(ctx.item, false)),
+            { label: ctx.item.name, heading: true },
             menuItem("内置播放", () => openDetail(ctx.item, true)),
+            menuItem("查看详情", () => openDetail(ctx.item, false)),
             menuItem("用系统播放器打开", () => play(ctx.item)),
             menuItem("在资源管理器中定位", () => reveal(ctx.item)),
             SEP,
+            menuItem(selectedIds.includes(ctx.item.id) ? "取消选择此视频" : "加入多选", () => {
+              const id = ctx.item.id;
+              setSelectedIds((prev) => prev.includes(id) ? prev.filter((v) => v !== id) : [...prev, id]);
+              setAnchorId(id);
+            }),
             menuItem("复制文件路径", () => {
               void navigator.clipboard?.writeText(ctx.item.path).catch(() => {});
             }),
@@ -1596,7 +1604,7 @@ export default function VideoLibraryView({
               { disabled: ctx.item.tags.length === 0 },
             ),
             menuItem(
-              "只筛这个 tag",
+              ctx.item.tags.length ? `筛选标签：${ctx.item.tags[0]}` : "没有可筛选的标签",
               () => {
                 const tag = ctx.item.tags[0] ?? "";
                 setSearch(tag);

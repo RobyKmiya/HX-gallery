@@ -233,3 +233,29 @@
     display: none;
   }
 }
+
+/* 窄窗也保留相同的翻页、缩放和播放入口。上下册由顶栏负责。 */
+.reader .reader-head, .reader .reader-bar { padding: 5px 12px; gap: 8px; }
+.reader .reader-head-title { gap: 8px; min-width: 0; }
+.reader .reader-head-title > div { min-width: 0; }
+.reader .reader-head-tools, .reader .reader-nav, .reader .reader-zoom { gap: 4px; }
+.reader .reader-head-tools .icon-button, .reader .reader-icon { width: 28px; height: 28px; }
+.reader .reader-nav > button { min-height: 28px; height: 28px; padding: 0 7px; }
+.reader .reader-page-jump { gap: 5px; white-space: nowrap; padding: 0 4px; }
+.reader .reader-page-jump input { width: 46px; text-align: center; }
+.reader .reader-zoom-presets button { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; min-height: 26px; }
+.reader .reader-zoom-presets button.is-active { background: var(--accent-18); color: var(--accent-strong); }
+.reader .reader-bar { flex-wrap: wrap; }
+@media (max-width: 960px) {
+  .reader .reader-page-name, .reader .reader-profile-chip { display: none; }
+  .reader .reader-head-meta { gap: 5px; }
+  .reader .reader-head-tools { gap: 2px; }
+  .reader .reader-zoom-presets button { padding-inline: 6px; }
+}
+@media (max-width: 760px) {
+  .reader .reader-icon { display: none; }
+  .reader .reader-bar { justify-content: center; gap: 3px; }
+  .reader .reader-nav, .reader .reader-zoom { width: auto; max-width: 100%; }
+  .reader .reader-zoom { flex-wrap: wrap; justify-content: center; }
+  .reader .reader-head-tools .icon-button { width: 25px; }
+}

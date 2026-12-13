@@ -2280,6 +2280,7 @@ export default function LibraryView({
       // 「已有导入或扫描正在进行」——这不是失败，静默等下一轮就好（管理员
       // 2026-11-27 截图：启动就弹「扫描失败」红条）。
       if (scanInFlightRef.current) return;
+      initialScanStartedRef.current = true;
       scanInFlightRef.current = true;
       setScanning(true);
       try {
@@ -2316,10 +2317,20 @@ export default function LibraryView({
   );
 
   useEffect(() => {
-    if (initialScanStartedRef.current) return;
-    initialScanStartedRef.current = true;
-    void runScan(true);
-  }, [runScan]);
+    if (initialScanStartedRef.current || !library.libraryPath) return;
+    // 先用已存在的索引显示画廊。仅在主页可见时补一次扫描，避免和开书、网页抢盘。
+    const schedule = () => {
+      if (initialScanStartedRef.current || document.hidden || activeKind !== "home" || videoMode) return;
+      if (!contentRef.current?.checkVisibility({ visibilityProperty: true })) return;
+      initialScanStartedRef.current = true;
+      void runScan(true);
+    };
+    const timer = window.setInterval(() => {
+      schedule();
+      if (initialScanStartedRef.current) window.clearInterval(timer);
+    }, 4000);
+    return () => window.clearInterval(timer);
+  }, [activeKind, library.libraryPath, runScan, videoMode]);
 
   useEffect(() => {
     const unlistenPromise = listen<ImportProgress>(
@@ -3292,26 +3303,6 @@ export default function LibraryView({
     window.addEventListener("huaxia:open-detail", onOpenDetail);
     return () => window.removeEventListener("huaxia:open-detail", onOpenDetail);
   }, [items]);
-
-  // 管理员 2026-11-27：每次进主界面检测一次新画廊——轻量扫描目录，
-  // 只在真的 added>0 时刷新列表并提示，没新增就零打扰（资源消耗低）。
-  const autoScannedRef = useRef(false);
-  useEffect(() => {
-    if (autoScannedRef.current) return;
-    autoScannedRef.current = true;
-    void (async () => {
-      try {
-        const report = await api.scanLibrary();
-        if (report.added > 0) {
-          await refreshLibrary();
-          notify(`发现 ${report.added} 个新画集，已刷新画廊`, "success");
-        }
-      } catch {
-        // 维护锁被占（导入/下载中）或库不可用：静默跳过，不影响进主界面。
-      }
-    })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   const libraryActions = useMemo(
     () => ({ notify, refresh: refreshLibrary, browseTag }),
@@ -6166,11 +6157,13 @@ export default function LibraryView({
               },
               SEP,
               {
-                label: "进入多选",
+                label: selectedIds.includes(cardMenu.card.id) ? "取消选择此画集" : "加入多选",
                 onClick: () => {
-                  setSelectionMode(true);
-                  setSelectedIds([cardMenu.card.id]);
-                  selectionAnchorRef.current = cardMenu.card.id;
+                  const id = cardMenu.card.id;
+                  const next = selectedIds.includes(id) ? selectedIds.filter((v) => v !== id) : [...selectedIds, id];
+                  setSelectionMode(next.length > 0);
+                  setSelectedIds(next);
+                  selectionAnchorRef.current = next.includes(id) ? id : next[next.length - 1] ?? null;
                 },
               },
               {

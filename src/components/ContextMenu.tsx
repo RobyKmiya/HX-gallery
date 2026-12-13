@@ -79,6 +79,11 @@ export default function ContextMenu({
     return acc;
   }, []);
 
+  useLayoutEffect(() => {
+    if (activeIndex < 0) return;
+    ref.current?.querySelector(".hx-ctx-item.is-active")?.scrollIntoView({ block: "nearest" });
+  }, [activeIndex]);
+
   const clamp = useCallback(() => {
     const el = ref.current;
     if (!el) return;
@@ -129,12 +134,23 @@ export default function ContextMenu({
       onClose();
     };
     const onKey = (event: KeyboardEvent) => {
+      if (event.isComposing) return;
+      if (["Escape", "ArrowUp", "ArrowDown", "Enter", "Home", "End", " "].includes(event.key)) {
+        // 拦在捕获阶段，避免读图快捷键和菜单响应同一次按键。
+        if ((event.key === "Enter" || event.key === " ") && event.target instanceof HTMLElement && ref.current?.contains(event.target) && event.target.closest("button")) return;
+        event.stopImmediatePropagation();
+      }
       if (event.key === "Escape") {
         event.preventDefault();
         onClose();
         return;
       }
       if (!itemIndexes.length) return;
+      if (event.key === "Home" || event.key === "End") {
+        event.preventDefault();
+        setActiveIndex(itemIndexes[event.key === "Home" ? 0 : itemIndexes.length - 1]);
+        return;
+      }
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
         const step = event.key === "ArrowDown" ? 1 : -1;
@@ -146,7 +162,9 @@ export default function ContextMenu({
         });
         return;
       }
-      if (event.key === "Enter" && activeIndex >= 0) {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        if (event.repeat || !itemIndexes.includes(activeIndex)) return;
         const entry = entries[activeIndex];
         if (entry && !entry.disabled && !entry.separator && !entry.heading) {
           event.preventDefault();
@@ -189,14 +207,22 @@ export default function ContextMenu({
         zIndex,
         left: pos.left,
         top: pos.top,
-        minWidth: width,
-        maxWidth,
+        minWidth: `min(${width}px, calc(100vw - 12px))`,
+        maxWidth: `min(${maxWidth}px, calc(100vw - 12px))`,
+        boxSizing: "border-box",
+        overscrollBehavior: "contain",
         maxHeight: "calc(100vh - 12px)",
         overflowY: "auto",
         overflowX: "hidden",
         visibility: placed ? "visible" : "hidden",
       }}
-      onContextMenu={(event) => event.preventDefault()}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+      }}
+      onKeyDown={(event) => event.stopPropagation()}
+      onPointerDown={(event) => event.stopPropagation()}
+      onClick={(event) => event.stopPropagation()}
     >
       {entries.map((entry, index) =>
         entry.separator ? (
@@ -206,7 +232,7 @@ export default function ContextMenu({
             {entry.custom}
           </div>
         ) : entry.heading ? (
-          <div key={`head-${index}`} style={headingStyle}>
+          <div key={`head-${index}`} title={entry.label} style={headingStyle}>
             {entry.label}
           </div>
         ) : (
@@ -227,10 +253,11 @@ export default function ContextMenu({
             }}
             disabled={entry.disabled}
             onMouseEnter={() => onItemHover(index)}
-            onMouseDown={(event) => {
-              event.preventDefault();
+            title={entry.label}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={(event) => {
               event.stopPropagation();
-              if (entry.disabled) return;
+              if (event.button !== 0 || entry.disabled) return;
               entry.onClick?.();
               onClose();
             }}

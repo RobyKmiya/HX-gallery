@@ -147,15 +147,8 @@ function isVideoEntryName(name: string): boolean {
   return VIDEO_PAGE_EXT.has(ext);
 }
 
-/** 页元数据缓存上限。条目只有页号/文件名/版本号，没有字节——放开到整包都装得下，
- *  配合「已显示的页不再卸载」（管理员要求随机翻页流畅）：不再 trim 已经看过的页。 */
+/** 页名和版本号很小。大图只在当前视窗前后保留，避免打开一本书就解压整包。 */
 const CACHE_LIMIT = 4096;
-/**
- * 常驻挂载池：当前页前 / 后各留 N 张 <img> 优先准备（隐藏挂载）。
- * 翻页时目标页已经在 DOM 里、字节已经就位——翻页只是显隐切换：不 remount、
- * 不重新走协议拷贝十几 MB、不闪黑。邻页的加载成本在翻到之前就付清了。
- * 已进池的页**常驻不卸载**（管理员明确要求），滑出窗口只是不再优先准备。
- */
 const POOL_AHEAD = 3;
 const POOL_BEHIND = 1;
 /** 加载失败后的静默重试退避：第 n 次失败等 min(500ms·2^(n-1), 8s) 再试，
@@ -780,7 +773,18 @@ const archiveEpochRef = useRef(0);
   playingRef.current = playing;
   const playbackRef = useRef(playback);
   playbackRef.current = playback;
-  const metaInflightRef = useRef<Set<number>>(new Set());
+  // 后台阅读标签不抢磁盘，也不在用户浏览网页期间偷偷翻页。
+  const [readerActive, setReaderActive] = useState(true);
+  useEffect(() => {
+    const sync = () => setReaderActive(!document.hidden && isReaderVisible(rootRef.current));
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    window.addEventListener("huaxia:active-tab-change", sync);
+    return () => {
+      document.removeEventListener("visibilitychange", sync);
+      window.removeEventListener("huaxia:active-tab-change", sync);
+    };
+  }, []);
   const panSamplesRef = useRef<Array<{ t: number; x: number; y: number }>>([]);
   const panRef = useRef<{
     pointerId: number;
@@ -801,15 +805,17 @@ const archiveEpochRef = useRef(0);
       const inflight = inflightRef.current.get(index);
       if (inflight) return inflight;
 
+      const epoch = archiveEpochRef.current;
       const request = api
         .readReaderPage(card.id, index, current)
         .then((data) => {
+          if (epoch !== archiveEpochRef.current) return data;
           cacheRef.current.set(data.index, data);
           trimPageCache(cacheRef.current, pageRef.current - 1);
           return data;
         })
         .finally(() => {
-          inflightRef.current.delete(index);
+          if (inflightRef.current.get(index) === request) inflightRef.current.delete(index);
         });
 
       inflightRef.current.set(index, request);
@@ -820,6 +826,7 @@ const archiveEpochRef = useRef(0);
 
   const preparePage = useCallback(
     (data: ReaderPage): Promise<void> => {
+      if (isVideoEntryName(data.name)) return Promise.resolve();
       const existing = decodedRef.current.get(data.index);
       if (existing) return existing;
 
@@ -839,19 +846,12 @@ const archiveEpochRef = useRef(0);
         };
         const finish = () => {
           if (settled) return;
-          settled = true;
-          window.clearTimeout(timer);
-          if (typeof image.decode === "function") {
-            image.decode().then(
-              () => resolve(),
-              () => resolve(),
-            );
-          } else {
-            resolve();
-          }
+          // 动图等字节就绪即可，由原生播放器解码。静态图的 decode 也受超时保护。
+          if (isAnimName(data.name) || typeof image.decode !== "function") bail();
+          else void image.decode().then(bail, bail);
         };
         const image = new Image();
-        image.decoding = "sync";
+        image.decoding = "async";
         image.onload = finish;
         image.onerror = () => {
           // 记成「已解码」会让这一页永远停在破图上：把记忆删掉，下次重来时
@@ -865,7 +865,6 @@ const archiveEpochRef = useRef(0);
           assetToken,
           data.version,
         );
-        if (image.complete) finish();
         timer = window.setTimeout(bail, PAGE_DECODE_TIMEOUT);
       });
 
@@ -901,7 +900,6 @@ const archiveEpochRef = useRef(0);
     thumbCacheRef.current.clear();
     inflightRef.current.clear();
     decodedRef.current.clear();
-    metaInflightRef.current.clear();
     setPool({});
     setPoolTokens({});
     poolRetryRef.current.clear();
@@ -934,6 +932,8 @@ const archiveEpochRef = useRef(0);
 
     return () => {
       cancelled = true;
+      archiveEpochRef.current += 1;
+      requestSeqRef.current += 1;
     };
   }, [card.id, openToken, onNotify]);
 
@@ -981,6 +981,7 @@ const archiveEpochRef = useRef(0);
           : Promise.resolve(null),
       ])
         .then(async ([first, second]) => {
+          if (seq !== requestSeqRef.current) return;
           await Promise.all([
             preparePage(first),
             second ? preparePage(second) : Promise.resolve(),
@@ -1015,80 +1016,41 @@ const archiveEpochRef = useRef(0);
     }
   }, [spread]);
 
-  // —— 常驻挂载池管理 ——
-  // 优先确保 [当前页前 1 / 后 3] 的页 fetch + prepare 完并挂进池里；
-  // 已进池的页**常驻不卸载**（管理员要求：显示好了就保存好状态，不要翻回去
-  // 又重新加载），只有换本时整池清空。滑出窗口只是不再被优先准备。
+  // 先让当前页出图，再逐张准备邻页。双页模式把同一跨页的两张都算入窗口。
   useEffect(() => {
-    if (!info || info.pageCount === 0) return;
-
+    if (!info || !readerActive || !pageData || pageData.index !== page || isVideoPage) return;
     const step = spread ? 2 : 1;
-    const targets: number[] = [];
-    for (let i = 0; i <= POOL_AHEAD; i += 1) {
-      const idx = page + i * step;
-      if (idx >= 0 && idx < info.pageCount) targets.push(idx);
+    const start = Math.max(0, page - POOL_BEHIND * step);
+    const end = Math.min(info.pageCount, page + (POOL_AHEAD + 1) * step);
+    const targets = new Set<number>();
+    for (let i = page; i < end; i++) targets.add(i);
+    for (let i = page - 1; i >= start; i--) targets.add(i);
+    setPool((prev) => Object.fromEntries(Object.entries(prev).filter(([key]) => targets.has(Number(key)))));
+    for (const index of decodedRef.current.keys()) {
+      if (!targets.has(index)) decodedRef.current.delete(index);
     }
-    for (let i = 1; i <= POOL_BEHIND; i += 1) {
-      const idx = page - i * step;
-      if (idx >= 0 && idx < info.pageCount && !targets.includes(idx)) targets.push(idx);
-    }
-
     let cancelled = false;
-    void (async () => {
-      for (const idx of targets) {
+    const warm = async () => {
+      for (const index of targets) {
         if (cancelled) return;
         try {
-          const data = cacheRef.current.get(idx) ?? (await fetchPageData(idx));
+          const data = await fetchPageData(index);
           if (cancelled) return;
-          /*
-            1.5.27：视频页不进池、也不预热。
-            以前这里对每一页都 preparePage —— 视频条目会被整条解压进内存缓存，
-            一本 5GB 的包里 104 个 mp4 等于把整包解一遍，播放时磁盘和 CPU 全被抢光。
-          */
           if (isVideoEntryName(data.name)) continue;
           await preparePage(data);
           if (cancelled) return;
-          setPool((prev) => (prev[idx] ? prev : { ...prev, [idx]: data }));
+          setPool((prev) => prev[index] ? prev : { ...prev, [index]: data });
         } catch {
-          // 单页进池失败不拖累其他页；该页的错误重试兜底会继续尝试。
+          // 预读失败时仍允许手动翻到此页，由可见页加载逻辑重试。
         }
       }
-    })();
-
+    };
+    const timer = window.setTimeout(() => void warm(), 100);
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
-  }, [info, page, spread, card.id, reloadToken, fetchPageData, preparePage]);
-
-  // —— 全包后台预热 ——
-  // 从头到尾串行把整本每一页 fetch + prepare 进池（一次一页，不与当前页抢）。
-  // 几秒后整本就是热的：随机跳到任何一页（拖进度条 / 输页码 / 到底）都直接出图，
-  // 管理员要求「整个压缩包随机翻到任何地方都流畅阅读」。
-  // 特大包里后端字节缓存按预算淘汰最早的页，但已显示的页在前端池里始终保留。
-  useEffect(() => {
-    if (!info || info.pageCount === 0) return;
-    const epoch = archiveEpochRef.current;
-    let cancelled = false;
-    void (async () => {
-      for (let i = 0; i < info.pageCount; i += 1) {
-        if (cancelled) return;
-        try {
-          const data = cacheRef.current.get(i) ?? (await fetchPageData(i));
-          if (cancelled || archiveEpochRef.current !== epoch) return;
-          // 1.5.27：视频页不预热（见上：整包预热会把 mp4 全解出来）。
-          if (isVideoEntryName(data.name)) continue;
-          await preparePage(data);
-          if (cancelled || archiveEpochRef.current !== epoch) return;
-          setPool((prev) => (prev[i] ? prev : { ...prev, [i]: data }));
-        } catch {
-          // 单页预热失败不中断；该页被翻到时由静默重试兜底。
-        }
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [info, card.id, reloadToken, fetchPageData, preparePage]);
+  }, [readerActive, info, pageData, page, spread, isVideoPage, fetchPageData, preparePage]);
 
   useEffect(() => {
     try {
@@ -1104,12 +1066,10 @@ const archiveEpochRef = useRef(0);
   // 元数据只影响播放模式的停留时长；正常阅读时不需要，所以不取——动图多时
   // 「扫一遍帧头」也是开销，能省则省。显示本身完全不依赖它。
   useEffect(() => {
-    if (!playback) return;
-    if (!pageData || !isAnimName(pageData.name)) return;
+    if (!readerActive || !playback) return;
+    if (!pageData || pageData.index !== page || !isAnimName(pageData.name)) return;
     const index = pageData.index;
-    if (animMetas[index] || metaInflightRef.current.has(index)) return;
-
-    metaInflightRef.current.add(index);
+    if (animMetas[index]) return;
     let cancelled = false;
     api
       .readAnimMeta(card.id, index)
@@ -1132,14 +1092,11 @@ const archiveEpochRef = useRef(0);
             },
           }));
         }
-      })
-      .finally(() => {
-        metaInflightRef.current.delete(index);
       });
     return () => {
       cancelled = true;
     };
-  }, [playback, pageData, card.id, animMetas]);
+  }, [readerActive, playback, pageData, page, card.id, animMetas]);
 
   // —— 动图播放 ——
   // 动图页直接把原图（gif / 动画 webp）交给 webview，由 Chromium 内核原生播放：
@@ -1206,7 +1163,7 @@ const archiveEpochRef = useRef(0);
   // 衔接不连贯（管理员反馈）。等 3 秒还等不到 load（如正静默重试）就按
   // 兜底起点计整段时长，宁可稍长也不把播放卡死。
   useEffect(() => {
-    if (!playing || !info || info.pageCount === 0 || !pageData) return;
+    if (!readerActive || !playing || !info || !pageData || pageData.index !== page) return;
     const looksAnim = isAnimName(pageData.name);
     const meta = animMetas[pageData.index];
     // 动图页等元数据到位再计时：否则长动图会被当成静态页 2 秒翻走。
@@ -1256,6 +1213,7 @@ const archiveEpochRef = useRef(0);
     }, duration);
     return () => window.clearTimeout(timer);
   }, [
+    readerActive,
     playing,
     info,
     pageData,
@@ -1271,7 +1229,7 @@ const archiveEpochRef = useRef(0);
   // 幻灯播放：每 slideSeconds 秒翻一页，不看动图帧数。读完换下一本/下一话
   // （与 GIF 播放同一条路，走 onSwitchArchive，所以合集连读在幻灯下也生效）。
   useEffect(() => {
-    if (!slideshow || slidePaused) return;
+    if (!readerActive || !slideshow || slidePaused || pageData?.index !== page) return;
     const timer = window.setTimeout(() => {
       const count = info?.pageCount ?? 0;
       const nextIndex = page + (spread ? 2 : 1);
@@ -1288,6 +1246,8 @@ const archiveEpochRef = useRef(0);
     }, Math.max(1, slideSeconds) * 1000);
     return () => window.clearTimeout(timer);
   }, [
+    readerActive,
+    pageData,
     slideshow,
     slidePaused,
     slideSeconds,
@@ -1365,12 +1325,14 @@ const archiveEpochRef = useRef(0);
     // 两种播放互斥：开 GIF 播放就关幻灯，反之亦然。
     setSlideshow(false);
     setSlidePaused(false);
+    setPageShownAt(Date.now());
     setPlayback((value) => !value);
   }, []);
 
   const toggleSlideshow = useCallback(() => {
     setPlaying(false);
     setSlidePaused(false);
+    setPlayback(false);
     setSlideshow((value) => !value);
   }, []);
 
@@ -1868,6 +1830,7 @@ const archiveEpochRef = useRef(0);
           pausePlayback();
           goPrev();
         } else if (playback) {
+          setPageShownAt(Date.now());
           setPlaying((value) => !value);
         } else if (slideshow) {
           setSlidePaused((value) => !value);
@@ -2089,7 +2052,9 @@ const archiveEpochRef = useRef(0);
     );
     window.setTimeout(() => {
       // 换本之后这本的定时器全部作废（epoch 不匹配）。
-      if (archiveEpochRef.current !== epoch) return;
+      if (archiveEpochRef.current !== epoch || !poolRetryRef.current.has(index)) return;
+      if (Math.abs(index - (pageRef.current - 1)) > (POOL_AHEAD + 1) * 2) return;
+      cacheRef.current.delete(index);
       setPoolTokens((prev) => ({ ...prev, [index]: (prev[index] ?? 0) + 1 }));
       // 404 的根因多半是后端缓存被淘汰：重新拉进缓存再重挂。
       void fetchPageDataRef(index, isVisible)
@@ -2117,7 +2082,7 @@ const archiveEpochRef = useRef(0);
       }));
       // 记录当前页真实显示时刻：播放模式的动图计时从这一刻起算，
       // 和 Chromium 实际开始播动画对齐（否则翻页会切在动画中段）。
-      if (index === (pageDataRef.current?.index ?? -1)) {
+      if (index === pageRef.current - 1 && index === pageDataRef.current?.index) {
         setPageShownAt(Date.now());
       }
       // 成功即清零退避计数：之后若再失败，退避从头算。
@@ -2289,7 +2254,8 @@ const archiveEpochRef = useRef(0);
     setDragging(false);
   };
 
-  const pageCount = info?.pageCount ?? 0;  const lastVisible =
+  const pageCount = info?.pageCount ?? 0;
+  const lastVisible =
     spread && page + 1 < pageCount ? page + 1 : page;
   const visibleSecond =
     pageData && secondData && secondData.index === pageData.index + 1
@@ -2350,7 +2316,7 @@ const archiveEpochRef = useRef(0);
     { label: "原始大小", onClick: () => { setZoomMode("actual"); setZoom(1); } },
     {
       label: playback ? "关闭 GIF 播放" : "GIF 播放",
-      hint: "P",
+      hint: describeBinding(shortcuts.togglePlayback),
       dividerBefore: true,
       onClick: togglePlayback,
     },
@@ -2463,7 +2429,6 @@ const archiveEpochRef = useRef(0);
             <BookIcon width={16} height={16} />
           </span>
           <div>
-            <p className="eyebrow">READER</p>
             <h2 title={card.title}>{card.title}</h2>
           </div>
         </div>
@@ -3170,42 +3135,30 @@ const archiveEpochRef = useRef(0);
 
       <footer className="reader-bar">
         <div className="reader-nav">
-          {onSwitchArchive && (
-            <button
-              type="button"
-              className="btn btn-ghost btn-compact"
-              disabled={!hasPrevArchive}
-              onClick={() => onSwitchArchive(-1)}
-              title="上一本画集 ([)"
-            >
-              <ChevronLeftIcon width={14} height={14} />
-              上一本
-            </button>
-          )}
           <button
             type="button"
+            title="首页 (Home)"
+            aria-label="到顶"
             className="btn btn-ghost btn-compact"
             disabled={pageCount === 0 || page <= 0}
             onClick={() => {
               pausePlayback();
               goTo(0);
             }}
-            title="到顶 (Home)"
           >
             <FirstPageIcon width={14} height={14} />
-            到顶
           </button>
           <button
             type="button"
+            title="上一页"
+            aria-label="上一页"
             className="btn btn-ghost btn-compact"
             disabled={page <= 0}
             onClick={goPrev}
           >
             <ChevronLeftIcon width={14} height={14} />
-            上一页
           </button>
           <label className="reader-page-jump">
-            第
             <input
               value={pageInput}
               inputMode="numeric"
@@ -3227,43 +3180,31 @@ const archiveEpochRef = useRef(0);
                 }
               }}
             />
-            页
             <span>/ {pageCount || "—"}</span>
           </label>
           <button
             type="button"
+            title="下一页"
+            aria-label="下一页"
             className="btn btn-ghost btn-compact"
             disabled={!canNext}
             onClick={goNext}
           >
-            下一页
             <ChevronRightIcon width={14} height={14} />
           </button>
           <button
             type="button"
+            title="末页 (End)"
+            aria-label="到底"
             className="btn btn-ghost btn-compact"
             disabled={!canNext}
             onClick={() => {
               pausePlayback();
               goTo(pageCount - 1);
             }}
-            title="到底 (End)"
           >
-            到底
             <LastPageIcon width={14} height={14} />
           </button>
-          {onSwitchArchive && (
-            <button
-              type="button"
-              className="btn btn-ghost btn-compact"
-              disabled={!hasNextArchive}
-              onClick={() => onSwitchArchive(1)}
-              title="下一本画集 (])"
-            >
-              下一本
-              <ChevronRightIcon width={14} height={14} />
-            </button>
-          )}
         </div>
 
         <div className="reader-zoom">
@@ -3323,14 +3264,14 @@ const archiveEpochRef = useRef(0);
               type="button"
               className={playback ? "is-active" : ""}
               onClick={togglePlayback}
-              title="GIF 播放 (P)：动图播完整段再翻页，翻完换下一本；空格暂停/继续"
+              title={`GIF 播放 (${describeBinding(shortcuts.togglePlayback)}) · 空格暂停或继续`}
             >
               {playback && playing ? (
                 <PauseIcon width={11} height={11} />
               ) : (
                 <PlayIcon width={11} height={11} />
               )}
-              GIF播放
+              GIF
             </button>
             <button
               type="button"

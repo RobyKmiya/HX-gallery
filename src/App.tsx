@@ -65,8 +65,20 @@ export default function App() {
       // 后台开库模式：Rust 侧在独立线程打开库（外接硬盘唤醒可能要十几秒），
       // 第一次请求多半返回 loading=true——停在加载屏轮询，开好自动进库。
       const deadline = Date.now() + 120_000;
+      let startupRetries = 0;
       for (;;) {
-        const state = await api.getLibraryState();
+        let state: LibraryState;
+        try {
+          state = await api.getLibraryState();
+        } catch (error) {
+          // 首屏可能早于 Rust 注册状态。只重试这个瞬时错误，成功后统一处理开库结果。
+          if (!/state not managed/.test(String(error)) || startupRetries >= 20 || Date.now() >= deadline) {
+            throw error;
+          }
+          startupRetries += 1;
+          await new Promise((resolve) => setTimeout(resolve, 250));
+          continue;
+        }
         if (state.libraryPath) {
           // 拆窗是新窗，没有启动屏也没有动效，库已由主窗开好：立即进库。
           const remaining = IS_DETACHED_WINDOW
@@ -94,29 +106,7 @@ export default function App() {
         await new Promise((resolve) => setTimeout(resolve, 400));
       }
     } catch (bootError) {
-      const message = String(bootError);
-      // 双保险：Tauri 窗口先于 setup 闭包创建，首屏命令有极小概率撞上
-      // Rust 侧 manage 之前（报 "state not managed"）。退避重试而不是把
-      // 欢迎页钉死在报错上（管理员三轮反馈的启动报错）。
-      if (/state not managed/.test(message)) {
-        for (let attempt = 0; attempt < 20; attempt++) {
-          await new Promise((resolve) => setTimeout(resolve, 250));
-          try {
-            const state = await api.getLibraryState();
-            if (state.libraryPath) {
-              setLastLibraryPath(state.lastLibraryPath);
-              setError(state.error);
-              setLibrary(state);
-              setPhase("library");
-              return;
-            }
-            if (!state.loading) break;
-          } catch (retryError) {
-            if (!/state not managed/.test(String(retryError))) break;
-          }
-        }
-      }
-      setError(`启动失败：${message}`);
+      setError(`启动失败：${String(bootError)}`);
       setPhase("welcome");
     }
   }, []);

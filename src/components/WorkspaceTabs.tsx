@@ -396,31 +396,40 @@ function BrowserHost({
     };
   }, [label]);
 
-  // 摆位：ResizeObserver + resize + 低频兜底（布局抖动不丢跟随）。
+  // 只同步可见引擎。相同矩形不重复过桥，窗口拖动期间每帧最多量一次。
   useEffect(() => {
     const el = holderRef.current;
-    if (!el) return;
+    if (!el || !label || !visible || modalCount.current > 0) return;
+    let last = "";
+    let frame = 0;
     const sync = () => {
-      if (!label) return;
-      const rect = el.getBoundingClientRect();
-      // rect 是 CSS 像素 = 逻辑像素，直接给 Rust（Tauri 自己乘 scale）。
-      void api
-        .d2EmbedSync({ label, x: rect.left, y: rect.top, w: rect.width, h: rect.height })
-        .catch(() => {});
-      // 1.3.1：登记引擎矩形，bm-context 菜单落点与归属判定用。
-      engineRects.set(label, { left: rect.left, top: rect.top });
+      frame = 0;
+      if (document.hidden) return;
+      const { left: x, top: y, width: w, height: h } = el.getBoundingClientRect();
+      if (!w || !h) return;
+      const key = [x, y, w, h, window.devicePixelRatio].join(":");
+      if (last === key) return;
+      last = key;
+      engineRects.set(label, { left: x, top: y });
+      void api.d2EmbedSync({ label, x, y, w, h }).catch(() => {
+        if (last === key) last = "";
+      });
     };
-    sync();
-    const observer = new ResizeObserver(sync);
+    const schedule = () => { if (!frame) frame = requestAnimationFrame(sync); };
+    const observer = new ResizeObserver(schedule);
     observer.observe(el);
-    window.addEventListener("resize", sync);
-    const timer = window.setInterval(sync, 800);
+    window.addEventListener("resize", schedule);
+    document.addEventListener("visibilitychange", schedule);
+    const timer = window.setInterval(schedule, 1800);
+    schedule();
     return () => {
       observer.disconnect();
-      window.removeEventListener("resize", sync);
+      window.removeEventListener("resize", schedule);
+      document.removeEventListener("visibilitychange", schedule);
       window.clearInterval(timer);
+      cancelAnimationFrame(frame);
     };
-  }, [label]);
+  }, [label, visible, modalTick]);
 
   // 显隐 = 标签激活 且 没有模态挡着。
   useEffect(() => {

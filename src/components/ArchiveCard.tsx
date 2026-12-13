@@ -360,6 +360,8 @@ function ArchiveCard({
         onContextMenu
           ? (event) => {
               event.preventDefault();
+              event.stopPropagation();
+              clearClickTimer();
               onContextMenu(card, event.clientX, event.clientY);
             }
           : undefined
