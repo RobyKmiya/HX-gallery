@@ -3810,6 +3810,8 @@ pub fn run() {
             loose_images::loose_scan_collection,
             loose_images::loose_import_files,
             loose_images::loose_list_images,
+            loose_images::loose_list_trash,
+            loose_images::loose_change_trash,
             loose_images::loose_set_rating,
             loose_images::loose_set_favorite,
             loose_images::loose_remove_image,

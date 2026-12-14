@@ -151,7 +151,7 @@ pub fn list_collections(conn: &Connection) -> Result<Vec<LooseCollection>, Strin
                     COUNT(r.id),
                     COALESCE(SUM(r.favorite), 0)
              FROM image_collections c
-             LEFT JOIN image_records r ON r.collection_id = c.id
+             LEFT JOIN image_records r ON r.collection_id = c.id AND r.deleted_at IS NULL
              GROUP BY c.id
              ORDER BY c.created_at ASC, c.id ASC",
         )
@@ -174,6 +174,10 @@ pub fn list_collections(conn: &Connection) -> Result<Vec<LooseCollection>, Strin
 /// 删除区：只删记录，磁盘文件夹原样保留（里面的文件是管理员自己的）。
 pub fn delete_collection(conn: &mut Connection, id: i64) -> Result<(), String> {
     let transaction = db::begin_write(conn)?;
+    let pending: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM image_records WHERE collection_id = ?1 AND deleted_at IS NOT NULL)", [id], |r| r.get(0)
+    ).map_err(|e| e.to_string())?;
+    if pending { return Err("请先恢复或清理本区回收站中的散图".into()); }
     transaction
         .execute("DELETE FROM image_records WHERE collection_id = ?1", [id])
         .map_err(|e| format!("清理散图记录失败: {e}"))?;
@@ -204,17 +208,17 @@ pub fn scan_collection(
     }
 
     let now = crate::fsutil::now_ms();
-    let existing: Vec<String> = {
+    let existing: std::collections::HashMap<String, (bool, bool)> = {
         let mut statement = conn
             .prepare(
-                "SELECT path FROM image_records
+                "SELECT path, missing, deleted_at IS NOT NULL FROM image_records
                  WHERE collection_id = ?1 AND kind = 'file'",
             )
             .map_err(|e| format!("读取已有记录失败: {e}"))?;
         let rows = statement
-            .query_map([collection_id], |row| row.get::<_, String>(0))
+            .query_map([collection_id], |row| Ok((row.get(0)?, (row.get(1)?, row.get(2)?))))
             .map_err(|e| format!("读取已有记录失败: {e}"))?;
-        rows.collect::<Result<Vec<_>, _>>()
+        rows.collect::<Result<_, _>>()
             .map_err(|e| format!("读取已有记录失败: {e}"))?
     };
 
@@ -237,7 +241,13 @@ pub fn scan_collection(
     let mut added = 0i64;
     for (index, (path, size)) in disk_paths.iter().enumerate() {
         let path_text = path.to_string_lossy().to_string();
-        if existing.iter().any(|record| record == &path_text) {
+        if let Some(&(was_missing, _)) = existing.get(&path_text) {
+            if was_missing {
+                transaction.execute(
+                    "UPDATE image_records SET missing = 0, file_size = ?3 WHERE collection_id = ?1 AND kind = 'file' AND path = ?2",
+                    rusqlite::params![collection_id, path_text, size],
+                ).map_err(|e| format!("更新散图状态失败: {e}"))?;
+            }
             continue;
         }
         transaction
@@ -257,8 +267,11 @@ pub fn scan_collection(
     }
     // 缺失检测：登记过的文件路径在磁盘上不存在 → 标 missing（不静默删记录）。
     let mut missing = 0i64;
-    for path in &existing {
-        if !Path::new(path).exists() {
+    let on_disk: std::collections::HashSet<_> = disk_paths.iter().map(|(p, _)| p.to_string_lossy().into_owned()).collect();
+    for (path, &(was_missing, trashed)) in &existing {
+        if trashed || on_disk.contains(path) { continue; }
+        if was_missing { missing += 1; continue; }
+        if matches!(Path::new(path).try_exists(), Ok(false)) {
             transaction
                 .execute(
                     "UPDATE image_records SET missing = 1
@@ -273,7 +286,7 @@ pub fn scan_collection(
         .commit()
         .map_err(|e| format!("提交扫描结果失败: {e}"))?;
 
-    let total = (existing.len() as i64) + added;
+    let total = existing.values().filter(|flags| !flags.1).count() as i64 + added;
     Ok((added, missing, total - missing))
 }
 
@@ -359,19 +372,26 @@ fn with_collection<R>(
 
 /// 列出区里的记录（源页型带画集标题角标）。
 pub fn list_images(conn: &Connection, collection_id: i64) -> Result<Vec<LooseImage>, String> {
-    let mut statement = conn
-        .prepare(
-            "SELECT r.id, r.collection_id, r.kind, r.path, r.archive_id, r.page_index,
+    query_images(conn, Some(collection_id))
+}
+
+fn query_images(conn: &Connection, collection: Option<i64>) -> Result<Vec<LooseImage>, String> {
+    let filter = if collection.is_some() {
+        "r.collection_id = ?1 AND r.deleted_at IS NULL"
+    } else {
+        "?1 IS NULL AND r.deleted_at IS NOT NULL"
+    };
+    let sql = format!("SELECT r.id, r.collection_id, r.kind, r.path, r.archive_id, r.page_index,
                     COALESCE(NULLIF(a.title, ''), a.file_name),
                     r.rating, r.favorite, r.file_size, r.missing, r.added_at
              FROM image_records r
              LEFT JOIN archives a ON a.id = r.archive_id
-             WHERE r.collection_id = ?1
-             ORDER BY r.added_at ASC, r.id ASC",
-        )
+             WHERE {filter}
+             ORDER BY r.deleted_at DESC, r.added_at ASC, r.id ASC");
+    let mut statement = conn.prepare(&sql)
         .map_err(|e| format!("查询散图记录失败: {e}"))?;
     let rows = statement
-        .query_map([collection_id], |row| {
+        .query_map([collection], |row| {
             Ok(LooseImage {
                 id: row.get(0)?,
                 collection_id: row.get(1)?,
@@ -448,6 +468,8 @@ pub fn collect_archive_page(
         )
         .ok();
     if let Some(id) = existing {
+        conn.execute("UPDATE image_records SET deleted_at = NULL WHERE id = ?1 AND deleted_at IS NOT NULL", [id])
+            .map_err(|e| format!("恢复散图失败: {e}"))?;
         return list_images_by_id(conn, id).ok_or_else(|| "记录读取失败".to_string());
     }
 
@@ -538,23 +560,12 @@ pub fn extract_page(
 }
 
 fn list_images_by_id(conn: &Connection, id: i64) -> Option<LooseImage> {
-    list_images_by_collection_any(conn)
-        .into_iter()
-        .find(|image| image.id == id)
-}
-
-/// 单条记录查询（list_images 按区过滤，这里补一个按 id 的）。
-fn list_images_by_collection_any(conn: &Connection) -> Vec<LooseImage> {
-    let Ok(mut statement) = conn.prepare(
+    conn.query_row(
         "SELECT r.id, r.collection_id, r.kind, r.path, r.archive_id, r.page_index,
                 COALESCE(NULLIF(a.title, ''), a.file_name),
                 r.rating, r.favorite, r.file_size, r.missing, r.added_at
-         FROM image_records r
-         LEFT JOIN archives a ON a.id = r.archive_id",
-    ) else {
-        return Vec::new();
-    };
-    let Ok(rows) = statement.query_map([], |row| {
+         FROM image_records r LEFT JOIN archives a ON a.id = r.archive_id WHERE r.id = ?1",
+        [id], |row| {
         Ok(LooseImage {
             id: row.get(0)?,
             collection_id: row.get(1)?,
@@ -569,10 +580,7 @@ fn list_images_by_collection_any(conn: &Connection) -> Vec<LooseImage> {
             missing: row.get::<_, i64>(10)? != 0,
             added_at: row.get(11)?,
         })
-    }) else {
-        return Vec::new();
-    };
-    rows.filter_map(Result::ok).collect()
+    }).ok()
 }
 
 fn mime_to_ext(mime: &str) -> String {
@@ -830,6 +838,35 @@ pub async fn loose_list_images(
         crate::with_library(state, |library| list_images(&library.conn, collection_id))
     })
     .await
+}
+
+#[tauri::command]
+pub async fn loose_list_trash(
+    state: tauri::State<'_, crate::AppState>,
+) -> Result<Vec<LooseImage>, String> {
+    crate::run_blocking(state, |state| {
+        crate::with_library(state, |library| query_images(&library.conn, None))
+    }).await
+}
+
+pub(crate) fn change_trash(conn: &Connection, id: i64, action: &str) -> Result<(), String> {
+    let result = match action {
+        "trash" => conn.execute("UPDATE image_records SET deleted_at = ?2 WHERE id = ?1 AND deleted_at IS NULL", rusqlite::params![id, crate::fsutil::now_ms()]),
+        "restore" => conn.execute("UPDATE image_records SET deleted_at = NULL WHERE id = ?1 AND deleted_at IS NOT NULL", [id]),
+        "purge" => conn.execute("DELETE FROM image_records WHERE id = ?1 AND deleted_at IS NOT NULL", [id]),
+        _ => return Err("无效的散图操作".into()),
+    }.map_err(|e| format!("更新散图回收站失败: {e}"))?;
+    if result == 0 { return Err("散图状态已改变，请刷新".into()); }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn loose_change_trash(
+    state: tauri::State<'_, crate::AppState>, id: i64, action: String,
+) -> Result<(), String> {
+    crate::run_blocking(state, move |state| {
+        crate::with_library(state, |library| change_trash(&library.conn, id, &action))
+    }).await
 }
 
 #[tauri::command]

@@ -410,6 +410,8 @@ fn migrate(conn: &Connection, gallery_dir: &Path) -> Result<(), String> {
             .map_err(|e| format!("提交升级事务失败: {e}"))?;
     }
 
+    // 旧库同样补上散图回收时间。原图仍留在原处，重新扫描时按路径去重。
+    add_column_if_missing(conn, "image_records", "deleted_at", "INTEGER")?;
     ensure_browser_tables(conn)?;
     unify_dictionary_tags(conn)?;
     ensure_full_text(conn)?;

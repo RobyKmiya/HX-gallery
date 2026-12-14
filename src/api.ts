@@ -323,6 +323,9 @@ export const api = {
     invoke<[number, number, number]>("loose_import_files", { collectionId, paths }),
   looseListImages: (collectionId: number) =>
     invoke<LooseImage[]>("loose_list_images", { collectionId }),
+  looseListTrash: () => invoke<LooseImage[]>("loose_list_trash"),
+  looseChangeTrash: (id: number, action: "trash" | "restore" | "purge") =>
+    invoke<void>("loose_change_trash", { id, action }),
   looseSetRating: (id: number, rating: number) =>
     invoke<void>("loose_set_rating", { id, rating }),
   looseSetFavorite: (id: number, favorite: boolean) =>

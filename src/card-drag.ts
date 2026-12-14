@@ -235,3 +235,88 @@ export function findCardAt(
   }
   return null;
 }
+
+/** 独立于卡片克隆绘制。即使卡片被裁切，落点说明也始终在视口内。 */
+export function showDropHint(x: number, y: number, text: string, danger = false) {
+  let el = document.querySelector<HTMLElement>(".hx-drop-tip");
+  if (!el) {
+    el = document.createElement("div");
+    el.className = "hx-drop-tip";
+    el.setAttribute("role", "status");
+    document.body.append(el);
+  }
+  if (el.textContent !== text) el.textContent = text;
+  el.classList.toggle("danger", danger);
+  const right = x > window.innerWidth / 2;
+  const above = y > window.innerHeight / 2;
+  el.style.transform = `translate3d(${x + (right ? -16 : 16)}px,${y + (above ? -18 : 18)}px,0) translate(${right ? "-100%" : "0"},${above ? "-100%" : "0"})`;
+}
+export function hideDropHint() { document.querySelector(".hx-drop-tip")?.remove(); }
+
+export function dragLooseCard(
+  event: React.PointerEvent<HTMLElement>, sourceId: number,
+  onDrop: (kind: string, id: number, after: boolean) => void,
+  suppressClick: () => void,
+) {
+  if (event.button !== 0 || !event.isPrimary || event.pointerType === "touch") return;
+  const source = event.currentTarget;
+  const { clientX: x, clientY: y, pointerId } = event;
+  let ghost: HTMLElement | null = null;
+  let target: HTMLElement | null = null;
+  let after = false;
+  const clearTarget = () => target?.classList.remove("is-drop-hover", "insert-left", "insert-right");
+  const move = (e: PointerEvent) => {
+    if (e.pointerId !== pointerId) return;
+    const dx = e.clientX - x, dy = e.clientY - y;
+    if (!ghost) {
+      if (Math.hypot(dx, dy) < 8) return;
+      ghost = createCardGhost(source).el;
+      source.classList.add("is-drag-origin");
+      document.body.classList.add("is-card-dragging");
+    }
+    followCardGhost(ghost, dx, dy);
+    const host = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>("[data-loose-drop]") ?? null;
+    const next = host?.dataset.looseDrop === "order" && Number(host.dataset.id) === sourceId ? null : host;
+    if (target !== next) { clearTarget(); target = next; }
+    let hint = "拖到卡片之间排序，或拖到收藏和分区";
+    if (target) {
+      target.classList.add("is-drop-hover");
+      if (target.dataset.looseDrop === "order") {
+        const r = target.getBoundingClientRect();
+        after = e.clientX > r.left + r.width / 2;
+        target.classList.toggle("insert-left", !after);
+        target.classList.toggle("insert-right", after);
+        hint = `松开排在「${target.dataset.name}」${after ? "之后" : "之前"}`;
+      } else hint = target.dataset.hint || hint;
+    }
+    showDropHint(e.clientX, e.clientY, hint, target?.dataset.looseDrop === "trash");
+  };
+  let stopped = false;
+  const cleanup = () => {
+    if (stopped) return;
+    stopped = true;
+    if (ghost) { suppressClick(); ghost.remove(); hideDropHint(); }
+    clearTarget(); source.classList.remove("is-drag-origin");
+    document.body.classList.remove("is-card-dragging");
+    window.removeEventListener("pointermove", move, true);
+    window.removeEventListener("pointerup", finish, true);
+    window.removeEventListener("pointercancel", cleanup, true);
+    window.removeEventListener("blur", cleanup);
+    window.removeEventListener("keydown", key, true);
+  };
+  const finish = (e: PointerEvent) => {
+    if (e.pointerId !== pointerId) return;
+    if (ghost) move(e);
+    cleanup();
+    if (ghost && source.isConnected && target?.isConnected) onDrop(target.dataset.looseDrop!, Number(target.dataset.id), after);
+  };
+  const key = (e: KeyboardEvent) => {
+    if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); cleanup(); }
+  };
+  window.addEventListener("pointermove", move, true);
+  window.addEventListener("pointerup", finish, true);
+  window.addEventListener("pointercancel", cleanup, true);
+  window.addEventListener("blur", cleanup);
+  window.addEventListener("keydown", key, true);
+  return cleanup;
+}

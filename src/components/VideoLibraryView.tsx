@@ -16,7 +16,7 @@ import { useLayoutEffect, useCallback, useEffect, useMemo, useRef, useState } fr
 import { assetUrl, api, vcoverUrl, vhumbUrl } from "../api";
 import { motionIsOff, startViewTransition } from "../motion";
 import { startHoverPreview, stopHoverPreview } from "./VideoHoverPreview";
-import { createCardGhost, findCardAt, findDropHostAt, followCardGhost } from "../card-drag";
+import { showDropHint, hideDropHint, createCardGhost, findCardAt, findDropHostAt, followCardGhost } from "../card-drag";
 import { dragRegionProps } from "../window-drag";
 import ContextMenu, { SEP, item as menuItem } from "./ContextMenu";
 import { holoActiveFor, readHoloStrength } from "./PersonalizeSettings";
@@ -881,6 +881,8 @@ export default function VideoLibraryView({
 
       const cleanup = () => {
         line.remove();
+        hideDropHint();
+        window.removeEventListener("blur", cancel);
         originEl.classList.remove("is-drag-origin");
         document.body.classList.remove("is-card-dragging");
       };
@@ -929,6 +931,14 @@ export default function VideoLibraryView({
           }
         }
         if (!insertAnchor) line.style.display = "none";
+        const action = host?.dataset.dropAction;
+        const label = host?.dataset.dropLabel?.replace(/^加入「(.+)」$/, "$1");
+        const prefix = dragIds.length > 1 ? `${dragIds.length} 个视频 · ` : "";
+        const text = action === "trash" ? `${prefix}松开移入影匣回收站 · 可恢复` :
+          action === "collection" ? `${prefix}松开加入「${label}」` :
+          action === "newtab" || action === "taganalyze" ? "松开播放此视频" :
+          insertAnchor ? `${prefix}松开插入标记位置` : "拖到收藏夹或回收站 · Esc 取消";
+        showDropHint(moveEvent.clientX, moveEvent.clientY, text, action === "trash");
         if (badge) {
           badge.textContent = host?.dataset.dropLabel ?? (insertAnchor ? "调整顺序" : "");
           badge.classList.toggle("is-hidden", !badge.textContent);
@@ -944,7 +954,7 @@ export default function VideoLibraryView({
         cleanup();
         highlight(null);
         if (moved) suppressCardClickRef.current = performance.now();
-        if (!moved) return;
+        if (!moved || upEvent.type === "pointercancel" || !originEl.isConnected) return;
 
         if (
           upEvent.clientX < 0 ||
@@ -1037,8 +1047,11 @@ export default function VideoLibraryView({
         }
       };
 
+      const cancel = () => finish(new PointerEvent("pointercancel"));
+      window.addEventListener("blur", cancel);
       const onKey = (keyEvent: KeyboardEvent) => {
         if (keyEvent.key !== "Escape") return;
+        keyEvent.stopImmediatePropagation();
         keyEvent.preventDefault();
         moved = false;
         ghost?.remove();

@@ -2,11 +2,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, assetUrl } from "../api";
 import { useLibraryActions } from "../libraryActions";
 import { formatBytes, formatDateTime } from "../format";
-import type { Collection, Tag, TrashedArchive } from "../types";
+import { imageName } from "./LooseViewer";
+import type { Collection, Tag, TrashedArchive, LooseImage } from "../types";
 import { CheckIcon, CloseIcon, LogoIcon, TrashIcon } from "./Icons";
 import ContextMenu, { SEP } from "./ContextMenu";
 
-type TrashTab = "archives" | "collections" | "tags";
+type TrashTab = "archives" | "collections" | "tags" | "loose";
 
 interface TrashCenterProps {
   onClose: () => void;
@@ -22,6 +23,7 @@ const TAB_LABELS: Record<TrashTab, string> = {
   archives: "画集",
   collections: "收藏夹",
   tags: "标签",
+  loose: "散图",
 };
 
 export default function TrashCenter({
@@ -35,6 +37,7 @@ export default function TrashCenter({
   const onNotify = onNotifyProp ?? actions.notify;
   const onChanged = onChangedProp ?? actions.refresh;
   const [tab, setTab] = useState<TrashTab>("archives");
+  const [loose, setLoose] = useState<LooseImage[]>([]);
   const [archives, setArchives] = useState<TrashedArchive[]>([]);
   const [collections, setCollections] = useState<Collection[]>([]);
   const [tags, setTags] = useState<Tag[]>([]);
@@ -42,61 +45,66 @@ export default function TrashCenter({
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [pendingPurgeKey, setPendingPurgeKey] = useState<string | null>(null);
 
-  /**
-   * 1.6.25：回收站行的右键菜单。
-   * 以前整页没有右键，右键落到外壳菜单（回到画匣新页/刷新库列表），
-   * 恢复与彻底删除只能挪鼠标去找右侧按钮。
-   * 彻底删除在菜单里不可逆，所以走「3 秒内再点一次」的二次确认，
-   * 与列表按钮的按住确认是两套入口、同一后果。
-   */
   const [rowMenu, setRowMenu] = useState<{
     x: number;
     y: number;
     title: string;
     kind: TrashTab;
     restore: () => void;
-    purge: () => void;
+    id: number;
   } | null>(null);
-  const purgeAtRef = useRef(0);
-  const closeRowMenu = useCallback(() => {
-    purgeAtRef.current = 0;
-    setRowMenu(null);
-  }, []);
-  const guardedPurge = useCallback(
-    (purge: () => void) => {
-      const now = performance.now();
-      if (now - purgeAtRef.current > 3000) {
-        purgeAtRef.current = now;
-        onNotify("再点一次「彻底删除」确认（3 秒内）——此操作不可撤销", "info");
-        return;
-      }
-      purgeAtRef.current = 0;
-      purge();
-    },
-    [onNotify],
-  );
-
+  type Target = { kind: TrashTab; id: number };
+  const [plan, setPlan] = useState<{ title: string; targets: Target[] } | null>(null);
+  const [progress, setProgress] = useState(0);
+  const running = useRef(false);
+  const loadSeq = useRef(0);
+  const closeRowMenu = useCallback(() => setRowMenu(null), []);
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current;
     setLoading(true);
     try {
-      const [archiveItems, collectionItems, tagItems] = await Promise.all([
+      const [archiveItems, collectionItems, tagItems, looseItems] = await Promise.all([
         api.listDeletedArchives(),
         api.listDeletedCollections(),
         api.listDeletedTags(),
+        api.looseListTrash(),
       ]);
+      if (loadSeq.current !== seq) return;
       setArchives(archiveItems);
       setCollections(collectionItems);
       setTags(tagItems);
+      setLoose(looseItems);
     } catch (error) {
       onNotify(`回收站加载失败：${String(error)}`, "error");
     } finally {
-      setLoading(false);
+      if (loadSeq.current === seq) setLoading(false);
     }
   }, [onNotify]);
-
+  async function purgePlan() {
+    if (!plan || running.current || busyKey !== null) return;
+    running.current = true;
+    setBusyKey("batch"); setProgress(0); setPendingPurgeKey(null);
+    let failed = 0;
+    try {
+      for (const [i, item] of plan.targets.entries()) {
+        try {
+          if (item.kind === "archives") await api.purgeArchive(item.id);
+          else if (item.kind === "collections") await api.purgeCollection(item.id);
+          else if (item.kind === "loose") await api.looseChangeTrash(item.id, "purge");
+          else await api.purgeTag(item.id);
+        } catch { failed++; }
+        setProgress(i + 1);
+      }
+      await load();
+      try { await onChanged(); } catch { onNotify("清理已结束，画廊刷新失败，请重试刷新", "error"); return; }
+      onNotify(`已清理 ${plan.targets.length - failed} 项${failed ? `，${failed} 项失败，请检查剩余记录` : ""}`, failed ? "error" : "success");
+    } finally {
+      running.current = false; setBusyKey(null); setPlan(null);
+    }
+  }
   useEffect(() => {
-    void load();
-  }, [load]);
+    if (!active) { closeRowMenu(); if (!running.current) setPlan(null); }
+  }, [active, closeRowMenu]);
 
   /**
    * 1.4.16（管理员点名「回收站被删除的文件没有即刻刷新，删除进入回收站的
@@ -125,11 +133,13 @@ export default function TrashCenter({
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (active && event.key === "Escape") onClose();
+      if (!active || event.key !== "Escape") return;
+      if (plan) { event.preventDefault(); if (!running.current) setPlan(null); return; }
+      onClose();
     };
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [active, onClose]);
+  }, [active, onClose, plan]);
 
   function confirmPurge(key: string): boolean {
     if (pendingPurgeKey !== key) {
@@ -276,18 +286,30 @@ export default function TrashCenter({
     );
   }
 
-  const total = archives.length + collections.length + tags.length;
+  async function changeLoose(id: number, action: "restore" | "purge") {
+    if (busyKey !== null) return;
+    setBusyKey(`loose-${id}`);
+    try {
+      await api.looseChangeTrash(id, action);
+      await load();
+      onNotify(action === "restore" ? "已恢复到原散图区" : "散图记录已清理，原图保留", "success");
+    } catch (error) { onNotify(`操作失败：${String(error)}`, "error"); }
+    finally { setBusyKey(null); }
+  }
+  const total = archives.length + collections.length + tags.length + loose.length;
   const tabCounts: Record<TrashTab, number> = {
     archives: archives.length,
     collections: collections.length,
     tags: tags.length,
+    loose: loose.length,
   };
 
   const hints: Record<TrashTab, string> = {
     archives:
-      "移入回收站不会删除原始文件；恢复后收藏夹、标签、阅读进度与书签一并回来。彻底删除只移除库记录和封面缓存。",
+      "移入回收站后可恢复。彻底删除会移除库记录，并尝试将画集文件移至库内 .gallery/trash。",
     collections:
       "删除的收藏夹会保留画集关联，恢复后原样回来；彻底删除不可撤销，但不会删除画集文件。",
+    loose: "恢复会保留评分和收藏。彻底删除只清除记录，原图保留，重新扫描文件夹时可能再次登记。",
     tags: "删除标签会保留画集关联，恢复后重新生效；已合并的标签不能直接恢复。",
   };
 
@@ -318,10 +340,17 @@ export default function TrashCenter({
                   ? "正在读取回收站…"
                   : total === 0
                     ? "回收站是空的"
-                    : `${archives.length} 个画集 · ${collections.length} 个收藏夹 · ${tags.length} 个标签`}
+                    : `${archives.length} 个画集 · ${collections.length} 个收藏夹 · ${tags.length} 个标签 · ${loose.length} 张散图`}
               </p>
             </div>
           </div>
+          <button type="button" className="btn btn-quiet hx-empty-trash" disabled={!total || loading || busyKey !== null || !!plan}
+            onClick={() => setPlan({ title: "清空画匣回收站", targets: [
+              ...archives.map(({ id }): Target => ({ kind: "archives", id })),
+              ...collections.map(({ id }): Target => ({ kind: "collections", id })),
+              ...tags.map(({ id }): Target => ({ kind: "tags", id })),
+              ...loose.map(({ id }): Target => ({ kind: "loose", id })),
+            ] })}><TrashIcon width={15} height={15}/>清空回收站</button>
           {!embedded && (
             <button
               type="button"
@@ -377,7 +406,7 @@ export default function TrashCenter({
                       title: item.title,
                       kind: "archives",
                       restore: () => void restoreArchive(item),
-                      purge: () => void purgeArchive(item),
+                      id: item.id,
                     });
                   }}
                 >
@@ -427,7 +456,7 @@ export default function TrashCenter({
                       title: collection.name,
                       kind: "collections",
                       restore: () => void restoreCollection(collection),
-                      purge: () => void purgeCollection(collection),
+                      id: collection.id,
                     });
                   }}
                 >
@@ -446,6 +475,18 @@ export default function TrashCenter({
                 </div>
               ))
             )
+          ) : tab === "loose" ? (
+            loose.length === 0 ? <div className="collection-editor-empty">没有已删除的散图。</div> :
+            loose.map(item => <div className="trash-row" key={item.id} onContextMenu={event => {
+              event.preventDefault(); event.stopPropagation();
+              setRowMenu({ x: event.clientX, y: event.clientY, title: imageName(item), kind: "loose", id: item.id,
+                restore: () => void changeLoose(item.id, "restore") });
+            }}>
+              <div className="trash-row-main"><strong>{imageName(item)}</strong>
+                <span>{item.kind === "file" ? "本地图片" : "画集源页"} · {item.favorite ? "已收藏 · " : ""}{item.rating} 分</span>
+              </div>
+              {renderActions(`loose-${item.id}`, () => void changeLoose(item.id, "restore"), () => void changeLoose(item.id, "purge"))}
+            </div>)
           ) : tags.length === 0 ? (
             <div className="collection-editor-empty">
               <TrashIcon width={20} height={20} />
@@ -465,7 +506,7 @@ export default function TrashCenter({
                     title: `#${tag.number} ${tag.translatedName || tag.name}`,
                     kind: "tags",
                     restore: () => void restoreTag(tag),
-                    purge: () => void purgeTag(tag),
+                    id: tag.id,
                   });
                 }}
               >
@@ -501,6 +542,22 @@ export default function TrashCenter({
           </div>
         </footer>
 
+        {plan && <div className="hx-purge-backdrop" onClick={e => e.stopPropagation()}>
+          <section className="hx-purge" role="alertdialog" aria-modal="true" aria-labelledby="purge-title"
+            onKeyDown={e => {
+              if (e.key !== "Tab") return;
+              e.preventDefault();
+              const controls = e.currentTarget.querySelectorAll("button");
+              controls[document.activeElement === controls[0] ? 1 : 0]?.focus();
+            }}>
+            <h3 id="purge-title">{plan.title}</h3>
+            <p>{(Object.keys(TAB_LABELS) as TrashTab[]).map(k => `${TAB_LABELS[k]} ${plan.targets.filter(t => t.kind === k).length}`).join(" · ")}</p>
+            <p>删除后无法从画匣恢复。散图原文件保留，画集文件将尝试移到库内 .gallery/trash。影匣不受影响。</p>
+            <div><button autoFocus className="btn btn-quiet" disabled={!!busyKey} onClick={() => setPlan(null)}>取消</button>
+            <button className="btn btn-danger" disabled={!!busyKey} onClick={() => void purgePlan()}>
+            {busyKey ? `处理中 ${progress}/${plan.targets.length}` : `确认删除 ${plan.targets.length} 项`}</button></div>
+          </section>
+        </div>}
         {rowMenu && (
           <ContextMenu
             x={rowMenu.x}
@@ -520,7 +577,7 @@ export default function TrashCenter({
                 label: "彻底删除…",
                 danger: true,
                 disabled: busyKey !== null,
-                onClick: () => guardedPurge(rowMenu.purge),
+                onClick: () => setPlan({ title: `彻底删除「${rowMenu.title}」`, targets: [{ kind: rowMenu.kind, id: rowMenu.id }] }),
               },
             ]}
           />

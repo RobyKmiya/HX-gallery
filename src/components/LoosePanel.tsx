@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { dragRegionProps, toggleFullscreen } from "../window-drag";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { dragRegionProps } from "../window-drag";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { api } from "../api";
 import type { LooseImage, LooseImageCollection } from "../types";
@@ -12,6 +12,10 @@ import {
   TrashIcon,
 } from "./Icons";
 import ContextMenu, { SEP } from "./ContextMenu";
+import LooseViewer, { imageName } from "./LooseViewer";
+import { dragLooseCard } from "../card-drag";
+import { formatBytes } from "../format";
+import "../design/loose.css";
 
 interface LoosePanelProps {
   /** 弹层形态的关闭回调；整页形态（variant="page"）不需要传。 */
@@ -26,7 +30,9 @@ interface LoosePanelProps {
   initialCollectionId?: number | null;
 }
 
-const DEFAULT_RATING_STEP = 10;
+const sorts = { added: "添加时间", name: "文件名", rating: "评分", size: "文件大小", favorite: "收藏优先", source: "来源", manual: "手动顺序" };
+type Sort = keyof typeof sorts;
+const collator = new Intl.Collator("zh-CN", { numeric: true, sensitivity: "base" });
 
 /**
  * 散图收藏夹面板。
@@ -43,19 +49,70 @@ export default function LoosePanel({
   const isPage = variant === "page";
   const [collections, setCollections] = useState<LooseImageCollection[]>([]);
   const [activeId, setActiveId] = useState<number | null>(initialCollectionId ?? null);
-  const [images, setImages] = useState<LooseImage[]>([]);
+  const [records, setImages] = useState<LooseImage[]>([]);
   const [loading, setLoading] = useState(true);
   const [scanning, setScanning] = useState(false);
   const [createDraft, setCreateDraft] = useState("");
   const [createBusy, setCreateBusy] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState<number | null>(null);
-  const [viewIndex, setViewIndex] = useState<number | null>(null);
+  const [viewId, setViewId] = useState<number | null>(null);
+  const [query, setQuery] = useState("");
+  const [favorites, setFavorites] = useState(false);
+  const [sort, setSort] = useState<Sort>("added");
+  const [reverse, setReverse] = useState(false);
+  const [order, setOrder] = useState<number[]>([]);
+  const [size, setSize] = useState(() => {
+    try { const n = Number(localStorage.getItem("hx.loose.size")); return n >= 128 && n <= 320 ? n : 186; }
+    catch { return 186; }
+  });
+  const imageSeq = useRef(0);
+  const listSeq = useRef(0);
+  const writes = useRef(new Set<string>());
+  const stopDrag = useRef<(() => void) | undefined>(undefined);
+  const ignoreUntil = useRef(0);
+  const panel = useRef<HTMLDivElement>(null);
+  const activeIdRef = useRef(activeId);
+  const active = collections.find(c => c.id === activeId) ?? null;
+  const storageKey = active ? `hx.loose.v1:${active.folder}:${active.id}` : "";
+  useEffect(() => {
+    if (!storageKey) return;
+    try {
+      const saved = JSON.parse(localStorage.getItem(storageKey) || "{}") ?? {};
+      setOrder(Array.isArray(saved.order) ? saved.order.filter(Number.isSafeInteger) : []);
+      setSort(Object.hasOwnProperty.call(sorts, saved.sort) ? saved.sort : "added");
+      setReverse(saved.reverse === true);
+    } catch { setOrder([]); setSort("added"); setReverse(false); }
+  }, [storageKey]);
+  function changeSort(by: Sort, reversed = false, ids = order) {
+    setSort(by); setReverse(reversed); setOrder(ids);
+    try { localStorage.setItem(storageKey, JSON.stringify({ sort: by, reverse: reversed, order: ids })); }
+    catch { onNotify("本次顺序已调整，本机未能保存", "info"); }
+  }
+  const sorted = useMemo(() => {
+    const rank = new Map(order.map((id, i) => [id, i]));
+    const compare = (a: LooseImage, b: LooseImage) => {
+      switch (sort) {
+        case "rating": return b.rating - a.rating;
+        case "favorite": return Number(b.favorite) - Number(a.favorite);
+        case "name": return collator.compare(imageName(a), imageName(b));
+        case "size": return (b.fileSize ?? -1) - (a.fileSize ?? -1);
+        case "source": return a.kind.localeCompare(b.kind) || collator.compare(a.archiveTitle ?? "", b.archiveTitle ?? "");
+        case "manual": return (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity);
+        default: return b.addedAt - a.addedAt;
+      }
+    };
+    return [...records].sort((a,b) => (compare(a,b) || b.addedAt - a.addedAt || b.id - a.id) * (reverse ? -1 : 1));
+  }, [records, order, sort, reverse]);
+  const images = useMemo(() => {
+    const q = query.trim().toLocaleLowerCase();
+    return sorted.filter(i => (!favorites || i.favorite) && (!q || imageName(i).toLocaleLowerCase().includes(q)));
+  }, [sorted, favorites, query]);
+  const viewIndex = images.findIndex(item => item.id === viewId);
+  const viewing = images[viewIndex];
+  useEffect(() => { if (!viewing) setViewId(null); }, [viewing]);
+  useEffect(() => () => { stopDrag.current?.(); imageSeq.current++; listSeq.current++; }, []);
   const [dropping, setDropping] = useState(false);
   const [importing, setImporting] = useState(false);
-  // 1.6.24（主人：散图看图不能全屏、功能键太少）：缩放 / 旋转 / 适配
-  const [zoom, setZoom] = useState(1);
-  const [rotation, setRotation] = useState(0);
-  const [fitMode, setFitMode] = useState<"contain" | "actual">("contain");
   /**
    * 1.6.25：散图面板右键（面板本体以前零右键，右键落到外壳菜单）。
    * 缩略图上右键 → 收藏 / 评分 / 定位文件 / 移除记录，不用再挪到角上的 ×。
@@ -68,17 +125,25 @@ export default function LoosePanel({
   } | null>(null);
 
   const loadCollections = useCallback(async () => {
+    const seq = ++listSeq.current;
     const list = await api.looseListCollections();
-    setCollections(list);
+    if (seq === listSeq.current) setCollections(list);
     return list;
   }, []);
 
   const loadImages = useCallback(async (collectionId: number) => {
-    setImages(await api.looseListImages(collectionId));
+    if (activeIdRef.current !== collectionId) return;
+    const seq = ++imageSeq.current;
+    const list = await api.looseListImages(collectionId);
+    if (seq === imageSeq.current && collectionId === activeIdRef.current) setImages(list);
   }, []);
 
   const selectCollection = useCallback(
     async (id: number) => {
+      if (activeIdRef.current !== id) {
+        setImages([]); setQuery(""); setFavorites(false); setViewId(null); setImageMenu(null);
+      }
+      activeIdRef.current = id;
       setActiveId(id);
       setLoading(true);
       try {
@@ -86,7 +151,7 @@ export default function LoosePanel({
       } catch (error) {
         onNotify(`读取散图失败：${String(error)}`, "error");
       } finally {
-        setLoading(false);
+        if (activeIdRef.current === id) setLoading(false);
       }
     },
     [loadImages, onNotify],
@@ -104,21 +169,17 @@ export default function LoosePanel({
   }, [activeId, loadCollections, loadImages, selectCollection]);
 
   useEffect(() => {
-    void (async () => {
-      setLoading(true);
-      try {
-        const list = await loadCollections();
-        if (list[0]) {
-          await loadImages(list[0].id);
-          setActiveId(list[0].id);
-        }
-      } catch (error) {
-        onNotify(`读取散图区失败：${String(error)}`, "error");
-      } finally {
-        setLoading(false);
-      }
-    })();
-  }, [loadCollections, loadImages, onNotify]);
+    let live = true;
+    void loadCollections().then(async list => {
+      if (!live) return;
+      const target = list.find(c => c.id === initialCollectionId) ?? list[0];
+      if (target) await selectCollection(target.id);
+      else setLoading(false);
+    }).catch(error => {
+      if (live) { setLoading(false); onNotify(`读取散图区失败：${String(error)}`, "error"); }
+    });
+    return () => { live = false; };
+  }, [initialCollectionId, loadCollections, selectCollection, onNotify]);
 
   async function createCollection() {
     const name = createDraft.trim();
@@ -191,9 +252,10 @@ export default function LoosePanel({
         `已删除「${collection.name}」的记录——磁盘文件夹与图片原样保留`,
         "success",
       );
-      setActiveId(null);
-      setImages([]);
-      await loadCollections();
+      const rest = await loadCollections();
+      if (activeIdRef.current !== collection.id) return;
+      if (rest.length) await selectCollection(rest[0].id);
+      else { activeIdRef.current = null; setActiveId(null); setImages([]); }
     } catch (error) {
       onNotify(`删除失败：${String(error)}`, "error");
     }
@@ -202,67 +264,60 @@ export default function LoosePanel({
   async function removeImage(image: LooseImage) {
     try {
       // 只移除记录，不动磁盘文件（文件可能是管理员自己放的）
-      await api.looseRemoveImage(image.id, false);
+      await api.looseChangeTrash(image.id, "trash");
+      window.dispatchEvent(new Event("huaxia:trash-changed"));
       setImages((previous) => previous.filter((item) => item.id !== image.id));
-      if (viewIndex !== null) {
-        if (images.length <= 1) setViewIndex(null);
-        else if (viewIndex >= images.length - 1) setViewIndex(images.length - 2);
-      }
-      onNotify("已移除记录（磁盘文件未动）", "success");
+      setCollections(prev => prev.map(c => c.id === image.collectionId ? { ...c, count: Math.max(0,c.count - 1), favorites: Math.max(0,c.favorites - Number(image.favorite)) } : c));
+      onNotify("已移入回收站，可恢复 · 原图未动", "success");
     } catch (error) {
       onNotify(`移除失败：${String(error)}`, "error");
     }
   }
 
-  async function setRating(image: LooseImage, rating: number) {
-    const next = Math.min(100, Math.max(0, rating));
-    setImages((previous) =>
-      previous.map((item) => (item.id === image.id ? { ...item, rating: next } : item)),
-    );
+  async function updateImage(image: LooseImage, field: "favorite" | "rating", next: boolean | number) {
+    const key = `${image.id}-${field}`;
+    if (writes.current.has(key)) return;
+    writes.current.add(key);
     try {
-      await api.looseSetRating(image.id, next);
-    } catch (error) {
-      onNotify(`评分保存失败：${String(error)}`, "error");
-    }
+      if (field === "favorite") await api.looseSetFavorite(image.id, Boolean(next));
+      else await api.looseSetRating(image.id, Number(next));
+      setImages(prev => prev.map(i => i.id === image.id ? { ...i, [field]: next } : i));
+      if (field === "favorite") {
+        setCollections(prev => prev.map(c => c.id === image.collectionId ? { ...c, favorites: Math.max(0, c.favorites + (next ? 1 : -1)) } : c));
+        if (favorites && !next && viewId === image.id) setViewId(images[viewIndex + 1]?.id ?? images[viewIndex - 1]?.id ?? null);
+      }
+    } catch (error) { onNotify(`保存失败：${String(error)}`, "error"); }
+    finally { writes.current.delete(key); }
   }
+  const setFavorite = (image: LooseImage) => updateImage(image, "favorite", !image.favorite);
+  const setRating = (image: LooseImage, rating: number) => updateImage(image, "rating", Math.min(100, Math.max(0, rating)));
 
-  async function setFavorite(image: LooseImage) {
-    const next = !image.favorite;
-    setImages((previous) =>
-      previous.map((item) => (item.id === image.id ? { ...item, favorite: next } : item)),
-    );
+  async function drop(image: LooseImage, kind: string, id: number, after: boolean) {
+    if (kind === "trash") { await removeImage(image); return; }
+    if (kind === "favorite") { if (!image.favorite) await setFavorite(image); return; }
+    if (kind === "order") {
+      const ids = sorted.map(i => i.id).filter(n => n !== image.id);
+      const at = ids.indexOf(id);
+      if (at < 0) return;
+      ids.splice(at + Number(after), 0, image.id);
+      changeSort("manual", false, ids);
+      return;
+    }
+    const target = collections.find(c => c.id === id);
+    if (kind !== "copy" || !target || id === activeId || importing) return;
+    setImporting(true);
     try {
-      await api.looseSetFavorite(image.id, next);
-    } catch (error) {
-      onNotify(`收藏标记失败：${String(error)}`, "error");
-    }
+      if (image.kind === "archive_page" && image.archiveId != null && image.pageIndex != null) {
+        await api.looseCollectPage(id, image.archiveId, image.pageIndex);
+      } else if (image.path && !image.missing) {
+        const [added] = await api.looseImportFiles(id, [image.path]);
+        if (!added) throw new Error("没有导入新图片，请检查文件");
+      } else throw new Error("原图不可用");
+      await loadCollections();
+      onNotify(`已加入「${target.name}」，原图仍保留`, "success");
+    } catch (error) { onNotify(`加入失败：${String(error)}`, "error"); }
+    finally { setImporting(false); }
   }
-
-  const active = collections.find((collection) => collection.id === activeId) ?? null;
-  const viewing = viewIndex !== null ? images[viewIndex] ?? null : null;
-
-  // 查看器键盘：左右切换、Esc 关；1.6.24 补缩放、旋转、全屏
-  useEffect(() => {
-    if (viewIndex === null) return;
-    const onKey = (event: KeyboardEvent) => {
-      const tag = (event.target as HTMLElement | null)?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA") return;
-      if (event.key === "Escape") setViewIndex(null);
-      else if (event.key === "ArrowLeft" && viewIndex > 0) setViewIndex(viewIndex - 1);
-      else if (event.key === "ArrowRight" && viewIndex < images.length - 1) setViewIndex(viewIndex + 1);
-      else if (event.key === "+" || event.key === "=") setZoom((z) => Math.min(6, Math.round((z + 0.25) * 100) / 100));
-      else if (event.key === "-") setZoom((z) => Math.max(0.1, Math.round((z - 0.25) * 100) / 100));
-      else if (event.key === "0") { setZoom(1); setRotation(0); setFitMode("contain"); }
-      else if (event.key === "r" || event.key === "R") setRotation((d) => (d + 90) % 360);
-      else if (event.key === "f" || event.key === "F") void toggleFullscreen();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [viewIndex, images.length]);
-
-  // 整页形态支持把图片直接拖进来：复制进当前散图区的文件夹，再走扫描登记。
-  const activeIdRef = useRef<number | null>(null);
-  activeIdRef.current = activeId;
 
   useEffect(() => {
     if (!isPage) return;
@@ -271,6 +326,7 @@ export default function LoosePanel({
 
     void getCurrentWebview()
       .onDragDropEvent((event) => {
+        if (disposed || !panel.current?.checkVisibility({ visibilityProperty: true }) || viewing || importing) return;
         const payload = event.payload;
         if (payload.type === "enter") {
           setDropping(true);
@@ -321,10 +377,11 @@ export default function LoosePanel({
       disposed = true;
       unlisten?.();
     };
-  }, [isPage, loadCollections, loadImages, onNotify]);
+  }, [isPage, loadCollections, loadImages, onNotify, viewing, importing]);
 
   const inner = (
     <div
+      ref={panel}
       className={isPage ? "loose-page" : "queue-panel loose-panel"}
       role={isPage ? undefined : "dialog"}
       aria-modal={isPage ? undefined : true}
@@ -333,14 +390,14 @@ export default function LoosePanel({
     >
         <header className="queue-panel-head" {...dragRegionProps()}>
           <div>
-            <p className="eyebrow">LOOSE IMAGES</p>
+            <p className="eyebrow">图像库 · {records.length} 张</p>
             <h2>散图收藏夹</h2>
           </div>
           <div className="queue-panel-head-actions">
             <button
               type="button"
               className="icon-button"
-              onClick={() => void refreshAll()}
+              onClick={() => void refreshAll().catch(e => onNotify(String(e), "error"))}
               aria-label="刷新"
               title="刷新"
             >
@@ -356,14 +413,8 @@ export default function LoosePanel({
 
         <div className={isPage ? "loose-page-body" : "queue-panel-body"}>
           <section className="queue-generate">
-            <div className="queue-generate-row">
-              <div>
-                <strong>新建散图区</strong>
-                <p className="queue-hint">
-                  每个区是一个真实文件夹（默认在库旁「散图」目录下）。把图片丢进去，
-                  点「重新扫描」登记——画匣只记录路径，不迁移不复制。
-                </p>
-              </div>
+            <details className="hx-create" open={!collections.length || undefined}>
+              <summary>＋ 新建散图区</summary>
               <div style={{ display: "flex", gap: 6 }}>
                 <input
                   value={createDraft}
@@ -392,14 +443,17 @@ export default function LoosePanel({
                   {createBusy ? "创建中…" : "新建"}
                 </button>
               </div>
-            </div>
-            <div className="queue-generate-row" style={{ flexWrap: "wrap", gap: 6 }}>
+            </details>
+            <div className="queue-generate-row hx-folders" style={{ flexWrap: "wrap", gap: 6 }}>
               {(collections.length > 0
                 ? collections
                 : []
               ).map((collection) => (
                 <button
                   key={collection.id}
+                  data-loose-drop={collection.id !== activeId && !importing ? "copy" : undefined}
+                  data-id={collection.id}
+                  data-hint={`松开加入「${collection.name}」 · 保留原图`}
                   type="button"
                   className={`queue-tag-pick${collection.id === activeId ? " is-active" : ""}`}
                   onClick={() => void selectCollection(collection.id)}
@@ -445,27 +499,44 @@ export default function LoosePanel({
                   <TrashIcon width={14} height={14} />
                   {confirmingDelete === active.id ? "确认删除" : "删除此区"}
                 </button>
-                <span className="queue-hint">
-                  {active.folder} · {active.count} 张 · 收藏 {active.favorites}
+                <span className="queue-hint hx-folder-path" title={active.folder}>
+                  {active.folder}
                   {importing ? " · 导入中…" : ""}
                 </span>
               </div>
             )}
           </section>
 
+          {active && <div className="hx-loose-tools">
+            <input aria-label="搜索散图" placeholder="搜索文件名或画集" value={query} onChange={e => setQuery(e.target.value)} />
+            <button data-loose-drop="favorite" data-hint="松开收藏这张图" aria-pressed={favorites} onClick={() => setFavorites(v => !v)}>{favorites ? "♥" : "♡"} 只看收藏 · {active.favorites}</button>
+            <select aria-label="散图排序" value={sort} onChange={e => changeSort(e.target.value as Sort)}>
+              {Object.entries(sorts).map(([key,label]) => <option value={key} key={key}>{label}</option>)}
+            </select>
+            <button aria-label="反转排序" title="反转排序" onClick={() => changeSort(sort, !reverse)}>{reverse ? "↑" : "↓"}</button>
+            <input type="range" title="卡片大小" aria-label="卡片大小" min="128" max="320" step="2" value={size} onChange={e => { setSize(+e.target.value); try { localStorage.setItem("hx.loose.size", e.target.value); } catch { /* 仍在本次会话生效 */ } }} />
+            <span>{images.length} 张</span>
+          </div>}
           <section className="loose-grid-wrap">
             {loading && <p className="queue-hint">读取中…</p>}
-            {!loading && images.length === 0 && (
+            {!loading && images.length === 0 && records.length > 0 && <button className="btn btn-quiet" onClick={() => {setQuery("");setFavorites(false);}}>没有匹配的散图 · 清空筛选</button>}
+            {!loading && records.length === 0 && (
               <p className="queue-hint">
                 这个区还是空的——点「打开文件夹」把图片复制进去，回来「重新扫描」。
                 从画廊收藏的页也会出现在这里。
               </p>
             )}
             {images.length > 0 && (
-              <div className="loose-grid">
+              <div className="loose-grid hx-cards" style={{ gridTemplateColumns: `repeat(auto-fill,minmax(min(100%,${size}px),1fr))` }}>
                 {images.map((image, index) => (
                   <div
-                    className="loose-card"
+                    className="loose-card hx-loose-card"
+                    data-loose-drop="order" data-id={image.id} data-name={imageName(image)}
+                    onPointerDown={e => {
+                      if (!(e.target as HTMLElement).closest(".loose-thumb")) return;
+                      stopDrag.current?.();
+                      stopDrag.current = dragLooseCard(e, image.id, (kind, id, after) => void drop(image, kind, id, after), () => { ignoreUntil.current = performance.now() + 300; });
+                    }}
                     key={image.id}
                     onContextMenu={(event) => {
                       event.preventDefault();
@@ -481,7 +552,8 @@ export default function LoosePanel({
                     <button
                       type="button"
                       className="loose-thumb"
-                      onClick={() => setViewIndex(index)}
+                      aria-label={`查看 ${imageName(image)}`}
+                      onClick={() => { if (performance.now() >= ignoreUntil.current) setViewId(image.id); }}
                       title={image.path ?? `源自画集 P${(image.pageIndex ?? 0) + 1}`}
                     >
                       {image.missing ? (
@@ -500,7 +572,7 @@ export default function LoosePanel({
                           源自：{image.archiveTitle ?? "画集"}
                         </span>
                       )}
-                      {image.favorite && <span className="loose-fav">♥</span>}
+
                       {image.rating > 0 && (
                         <span className="loose-rating">
                           <StarIcon width={10} height={10} />
@@ -508,11 +580,15 @@ export default function LoosePanel({
                         </span>
                       )}
                     </button>
+                    <div className="hx-card-caption"><div><strong title={imageName(image)}>{imageName(image)}</strong>
+                      <small>{image.fileSize != null ? formatBytes(image.fileSize) : "画集源页"}</small></div>
+                      <button className="hx-fav" aria-pressed={image.favorite} title={image.favorite ? "取消收藏" : "收藏这张"} onClick={() => void setFavorite(image)}>{image.favorite ? "♥" : "♡"}</button>
+                    </div>
                     <button
                       type="button"
                       className="loose-remove"
-                      title="移除记录（不动磁盘文件）"
-                      aria-label="移除记录"
+                      title="移入回收站（保留原图）"
+                      aria-label="移入回收站"
                       onClick={() => void removeImage(image)}
                     >
                       ×
@@ -540,7 +616,7 @@ export default function LoosePanel({
               },
               {
                 label: "打开大图",
-                onClick: () => setViewIndex(imageMenu.index),
+                onClick: () => setViewId(imageMenu.image.id),
               },
               {
                 label: imageMenu.image.favorite ? "取消收藏" : "收藏这张",
@@ -596,7 +672,7 @@ export default function LoosePanel({
               },
               SEP,
               {
-                label: "移除记录",
+                label: "移入回收站",
                 hint: "不动磁盘文件",
                 danger: true,
                 onClick: () => void removeImage(imageMenu.image),
@@ -605,152 +681,8 @@ export default function LoosePanel({
           />
         )}
 
-        {viewing && (
-          <div
-            className="loose-viewer"
-            role="dialog"
-            aria-modal="true"
-            onClick={() => setViewIndex(null)}
-          >
-            <div
-              className="loose-viewer-body"
-              onClick={(event) => event.stopPropagation()}
-            >
-              <img
-                src={api.looseImageUrl("img", viewing.id)}
-                alt=""
-                draggable={false}
-                className={`loose-viewer-img${fitMode === "actual" ? " is-actual" : ""}`}
-                style={{ transform: `scale(${zoom}) rotate(${rotation}deg)` }}
-                onWheel={(event) => {
-                  setZoom((z) =>
-                    Math.min(6, Math.max(0.1, Math.round((z - Math.sign(event.deltaY) * 0.15) * 100) / 100)),
-                  );
-                }}
-              />
-              <div className="loose-viewer-bar">
-                <span className="queue-hint">
-                  {viewIndex !== null ? `${viewIndex + 1} / ${images.length}` : ""}
-                </span>
-                {viewing.kind === "archive_page" && (
-                  <span className="queue-hint">
-                    源自：{viewing.archiveTitle ?? "画集"} P{(viewing.pageIndex ?? 0) + 1}
-                  </span>
-                )}
-                <span style={{ flex: 1 }} />
-                <button
-                  type="button"
-                  className="btn btn-quiet btn-compact"
-                  onClick={() => void setRating(viewing, viewing.rating - DEFAULT_RATING_STEP)}
-                  title="评分 −10"
-                >
-                  −
-                </button>
-                <span className="loose-rating" style={{ padding: "0 6px" }}>
-                  <StarIcon width={12} height={12} />
-                  {viewing.rating}
-                </span>
-                <button
-                  type="button"
-                  className="btn btn-quiet btn-compact"
-                  onClick={() => void setRating(viewing, viewing.rating + DEFAULT_RATING_STEP)}
-                  title="评分 +10"
-                >
-                  +
-                </button>
-                <button
-                  type="button"
-                  className={`btn btn-compact${viewing.favorite ? " btn-danger" : " btn-quiet"}`}
-                  onClick={() => void setFavorite(viewing)}
-                  title="收藏（红心）"
-                >
-                  {viewing.favorite ? "♥ 已收藏" : "♡ 收藏"}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-quiet btn-compact"
-                  onClick={() => {
-                    void removeImage(viewing);
-                    setViewIndex(null);
-                  }}
-                >
-                  移除记录
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-quiet btn-compact"
-                  title="上一张（←）"
-                  disabled={viewIndex === 0}
-                  onClick={() => setViewIndex((i) => (i === null ? i : Math.max(0, i - 1)))}
-                >
-                  ‹
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-quiet btn-compact"
-                  title="下一张（→）"
-                  disabled={viewIndex === images.length - 1}
-                  onClick={() =>
-                    setViewIndex((i) => (i === null ? i : Math.min(images.length - 1, i + 1)))
-                  }
-                >
-                  ›
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-quiet btn-compact"
-                  title="缩小（-）"
-                  onClick={() => setZoom((z) => Math.max(0.1, Math.round((z - 0.25) * 100) / 100))}
-                >
-                  −
-                </button>
-                <span className="queue-hint">{Math.round(zoom * 100)}%</span>
-                <button
-                  type="button"
-                  className="btn btn-quiet btn-compact"
-                  title="放大（+）"
-                  onClick={() => setZoom((z) => Math.min(6, Math.round((z + 0.25) * 100) / 100))}
-                >
-                  +
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-quiet btn-compact"
-                  title="适应窗口 / 原始尺寸（数字 0）"
-                  onClick={() => {
-                    setFitMode((m) => (m === "contain" ? "actual" : "contain"));
-                    setZoom(1);
-                  }}
-                >
-                  {fitMode === "contain" ? "1:1" : "适应"}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-quiet btn-compact"
-                  title="旋转 90°（R）"
-                  onClick={() => setRotation((d) => (d + 90) % 360)}
-                >
-                  ⟳
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-quiet btn-compact"
-                  title="全屏（F）"
-                  onClick={() => void toggleFullscreen()}
-                >
-                  ⛶
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-quiet btn-compact"
-                  onClick={() => setViewIndex(null)}
-                >
-                  关闭
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
+        {viewing && <LooseViewer images={images} index={viewIndex} onGo={setViewId}
+          onClose={() => setViewId(null)} onFavorite={setFavorite} onRating={setRating} />}
         {isPage && dropping && (
           <div className="loose-drop" aria-hidden="true">
             <strong>松开即导入到「{active?.name ?? "当前散图区"}」</strong>

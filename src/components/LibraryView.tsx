@@ -25,7 +25,7 @@ import Hint from "./Hint";
 import { rangeSelection } from "../selection";
 import { tagMatchesKeyword } from "../tags";
 import {
-  createCardGhost,
+  createCardGhost, showDropHint, hideDropHint,
   findDropHostAt,
   followCardGhost,
   isOutsideWindow,
@@ -1684,9 +1684,9 @@ export default function LibraryView({
       const dragStartedAt = performance.now();
       let moved = false;
       let ghost: HTMLElement | null = null;
-      let badge: HTMLSpanElement | null = null;
+
       let lastHost: HTMLElement | null = null;
-      let lastTarget: DropTarget | null = null;
+
 
       const highlight = (host: HTMLElement | null) => {
         if (lastHost === host) return;
@@ -1711,7 +1711,7 @@ export default function LibraryView({
           document.body.classList.add("is-card-dragging");
           const made = createCardGhost(originEl);
           ghost = made.el;
-          badge = made.badge;
+
           window.dispatchEvent(new CustomEvent("huaxia:cancel-card-click"));
         }
         if (ghost) followCardGhost(ghost, dx, dy);
@@ -1726,17 +1726,26 @@ export default function LibraryView({
                 label: host.dataset.dropLabel ?? "",
               }
             : resolveDropTarget(moveEvent.clientX, moveEvent.clientY, card.id);
-        if (target?.action !== lastTarget?.action || target?.id !== lastTarget?.id) {
-          lastTarget = target;
-          if (badge) {
-            badge.textContent = target?.label ?? "";
-            badge.classList.toggle("is-hidden", !badge.textContent);
-          }
-          ghost?.classList.toggle("has-target", Boolean(target));
-        }
+        const { clientX: x, clientY: y } = moveEvent;
+        const label = target?.label;
+        const message = y <= 24 ? "松开进入沉浸阅读" : isOutsideWindow(x, y) ? "松开在新窗口阅读" :
+          target?.action === "trash" ? "松开移入回收站 · 可恢复" :
+          target?.action === "collection" ? `松开加入收藏夹「${label}」` :
+          target?.action === "series" ? `松开加入合集「${label}」` :
+          target?.action === "newseries" ? `松开${label}` :
+          target?.action === "taganalyze" ? "松开打开标签中心" :
+          target?.action === "newtab" || document.elementFromPoint(x,y)?.closest(".sidebar") ? "松开在新标签阅读" : "移到收藏夹、合集或回收站 · Esc 取消";
+        showDropHint(x, y, message, target?.action === "trash");
+        ghost?.classList.toggle("has-target", Boolean(target));
       };
-
+      const key = (e: KeyboardEvent) => {
+        if (e.key === "Escape" && moved) { e.preventDefault(); e.stopImmediatePropagation(); cancel(); }
+      };
+      const cancel = () => finish(new PointerEvent("pointercancel"));
       const finish = (upEvent: PointerEvent) => {
+        window.removeEventListener("blur", cancel);
+        window.removeEventListener("keydown", key, true);
+        hideDropHint();
         window.removeEventListener("pointermove", onMove, true);
         window.removeEventListener("pointerup", finish, true);
         window.removeEventListener("pointercancel", finish, true);
@@ -1744,7 +1753,7 @@ export default function LibraryView({
         cleanup();
         highlight(null);
         if (moved) suppressBlankClickRef.current = performance.now();
-        if (!moved) return;
+        if (!moved || upEvent.type === "pointercancel" || !originEl.isConnected) return;
 
         const atScreenTop = upEvent.clientY <= 24;
         if (atScreenTop) {
@@ -1850,6 +1859,8 @@ export default function LibraryView({
       window.addEventListener("pointermove", onMove, true);
       window.addEventListener("pointerup", finish, true);
       window.addEventListener("pointercancel", finish, true);
+      window.addEventListener("blur", cancel);
+      window.addEventListener("keydown", key, true);
     },
     [notify, openReader, onOpenTab],
   );
@@ -2320,7 +2331,7 @@ export default function LibraryView({
     if (initialScanStartedRef.current || !library.libraryPath) return;
     // 先用已存在的索引显示画廊。仅在主页可见时补一次扫描，避免和开书、网页抢盘。
     const schedule = () => {
-      if (initialScanStartedRef.current || document.hidden || activeKind !== "home" || videoMode) return;
+      if (initialScanStartedRef.current || document.hidden || activeKind !== "home" || videoMode || looseView) return;
       if (!contentRef.current?.checkVisibility({ visibilityProperty: true })) return;
       initialScanStartedRef.current = true;
       void runScan(true);
@@ -2330,7 +2341,7 @@ export default function LibraryView({
       if (initialScanStartedRef.current) window.clearInterval(timer);
     }, 4000);
     return () => window.clearInterval(timer);
-  }, [activeKind, library.libraryPath, runScan, videoMode]);
+  }, [activeKind, library.libraryPath, runScan, videoMode, looseView]);
 
   useEffect(() => {
     const unlistenPromise = listen<ImportProgress>(
@@ -2773,7 +2784,7 @@ export default function LibraryView({
       ) {
         return;
       }
-      if (activeKind === "browser") return;
+      if (activeKind === "browser" || document.querySelector(".loose-viewer")) return;
       if (
         readerCard ||
         quickEditCard ||
@@ -3064,20 +3075,6 @@ export default function LibraryView({
     },
     [notify],
   );
-
-  // 菜单开着时：Esc 关、滚动关、点空白关（backdrop 自带 onClick）
-  useEffect(() => {
-    if (!cardMenu) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setCardMenu(null);
-    };
-    window.addEventListener("keydown", onKey);
-    window.addEventListener("scroll", () => setCardMenu(null), true);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      window.removeEventListener("scroll", () => setCardMenu(null), true);
-    };
-  }, [cardMenu]);
 
   /** 右键「加入待看」：加入最新创建的目录（没有就引导去面板新建）。 */
   const addCardToQueue = useCallback(async (card: ArchiveCardData) => {
@@ -4135,7 +4132,7 @@ export default function LibraryView({
             <button
               type="button"
               className={`nav-item${looseView ? " is-active" : ""}`}
-              onClick={() => setLooseView((open) => !open)}
+              onClick={() => { setLooseEntryId(null); setLooseView((open) => !open); }}
               title="散图收藏夹：单图多区收藏，文件夹形式只记引用"
             >
               {/* 1.4.3：散图收藏夹用「相框」图标，和普通收藏夹的爱心区分开。 */}
@@ -4252,9 +4249,10 @@ export default function LibraryView({
             type="button"
             className="nav-item"
             onClick={() => onOpenTab?.("trash")}
-            title="恢复或彻底删除画集、收藏夹与标签"
+            title="恢复或清理画集、收藏夹、标签与散图"
             data-drop-action="trash"
             data-drop-label="回收站"
+            data-loose-drop="trash" data-hint="松开移入回收站 · 可恢复，保留原图"
           >
             <TrashIcon width={16} height={16} />
             <span className="nav-label">回收站</span>
@@ -4365,7 +4363,7 @@ export default function LibraryView({
           setBgMenu({ x: event.clientX, y: event.clientY });
         }}
       >
-        {looseView && <LoosePanel variant="page" onNotify={notify} initialCollectionId={looseEntryId} />}
+        {looseView && !videoMode && activeKind === "home" && <LoosePanel variant="page" onNotify={notify} initialCollectionId={looseEntryId} />}
         {/*
           1.4.4（管理员点名「来回按就会卡住白屏」）：
           以前切形态是三元表达式，切走就把 VideoLibraryView 整个卸载，

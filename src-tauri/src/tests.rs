@@ -3408,6 +3408,21 @@ fn loose_collection_roundtrip_scan_collect_extract() {
         crate::loose_images::scan_collection(&mut context.conn, collection.id).unwrap();
     assert_eq!(missing, 0, "文件恢复应复活");
 
+    let restored = crate::loose_images::list_images(&context.conn, collection.id).unwrap();
+    assert!(restored.iter().all(|r| !r.missing));
+    let id = restored.iter().find(|r| r.favorite).unwrap().id;
+    let change = crate::loose_images::change_trash;
+    assert!(change(&context.conn, id, "purge").is_err());
+    change(&context.conn, id, "trash").unwrap();
+    assert!(crate::loose_images::delete_collection(&mut context.conn, collection.id).is_err());
+    assert_eq!(crate::loose_images::scan_collection(&mut context.conn, collection.id).unwrap().0, 0);
+    assert!(crate::loose_images::list_images(&context.conn, collection.id).unwrap().iter().all(|r| r.id != id));
+    change(&context.conn, id, "restore").unwrap();
+    assert!(crate::loose_images::list_images(&context.conn, collection.id).unwrap().iter().any(|r| r.id == id && r.rating == 88 && r.favorite));
+    change(&context.conn, id, "trash").unwrap();
+    change(&context.conn, id, "purge").unwrap();
+    assert!(loose_dir.join("手动.png").exists());
+
     // 删除区：记录清空，磁盘文件原样保留
     let files_before: Vec<_> = std::fs::read_dir(&loose_dir)
         .unwrap()
