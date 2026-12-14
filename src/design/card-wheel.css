@@ -1,0 +1,27 @@
+.hx-wheel {
+  position: fixed; z-index: 2147483600; width: 252px; height: 252px; transform: translate(-50%, -50%);
+  display: grid; place-items: center; border-radius: 50%; pointer-events: none; user-select: none;
+  background: radial-gradient(circle, #242238f5 0 22%, #afa5e35c 22.5%, #27273af5 23%, #18192aeb 69%, #c8c3ff80 70%);
+  box-shadow: 0 14px 48px #100f245c, inset 0 0 0 1px #ffffff45; backdrop-filter: blur(14px);
+  color: #f7f6ff; font-size: 12px; animation: hx-wheel-in 130ms ease-out;
+}
+.hx-wheel strong { font-weight: 500; color: #ccc6ef; }
+.hx-wheel span { position: absolute; width: 70px; height: 62px; transform: translate(-50%, -50%); display: grid; place-content: center; justify-items: center; gap: 4px; border-radius: 24px; transition: background 90ms, color 90ms; }
+.hx-wheel svg { width: 21px; height: 21px; }
+.hx-wheel [data-action=trash] { color: #ffb0b8; }
+.hx-wheel .chosen { background: #d8d0ff; color: #201941; box-shadow: 0 0 24px #c4afff59; }
+.hx-wheel [data-action=trash].chosen { background: #ffbdc5; color: #74152c; }
+.hx-jumps { position: absolute; top: 52%; transform: translate(-65%,-50%); display: grid; gap: 5px; z-index: 12; }
+.hx-jumps button { writing-mode: vertical-rl; padding: 10px 5px; border: 1px solid #a39bd548; border-radius: 8px; letter-spacing: 3px; font-size: 11px; background: #38354c; color: #efebff; box-shadow: 0 2px 7px #15133324; transition: transform .16s, background .16s; }
+.hx-jumps button:disabled { opacity: .45; }
+.hx-jumps button:hover:enabled, .hx-jumps button:focus-visible { transform: translateX(5px); background: #6652b5; }
+.hx-wheel-settings { padding: 14px 0; }
+.hx-wheel-settings > div { display: flex; flex-wrap: wrap; gap: 6px; }
+.hx-wheel-settings button, .hx-folder-picker button { border-radius: 9px; background: transparent; color: inherit; padding: 8px 12px; border: 1px solid #9287c74a; }
+.hx-wheel-settings button[aria-pressed=true], .hx-folder-picker button:hover { background: #7763db24; border-color: #9580eb; }
+.hx-folder-picker { border: 1px solid #ffffff20; border-radius: 18px; background: #242336; color: white; padding: 0; width: min(340px,90vw); max-height: 70vh; }
+.hx-folder-picker > div { padding: 20px; display: grid; gap: 8px; }
+.hx-folder-picker button { display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
+.hx-folder-picker::backdrop { background: #10102666; }
+@keyframes hx-wheel-in { from { opacity: 0; scale: .94; } }
+@media (prefers-reduced-motion: reduce) { .hx-wheel { animation: none; } .hx-jumps button { transition: none; } }

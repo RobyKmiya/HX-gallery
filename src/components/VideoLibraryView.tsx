@@ -1,3 +1,4 @@
+import { cardWheel, chooseFolder } from "./CardWheel";
 /**
  * 1.4.0：影匣视频库（同源只读）——影匣形态的主视图。
  *
@@ -1218,7 +1219,23 @@ export default function VideoLibraryView({
                   }
                 : undefined
             }
-            onPointerDown={(event) => startVideoDrag(item, event)}
+            onPointerDown={(event) => {
+              if (event.button !== 2) return startVideoDrag(item, event);
+              clearClickTimer();
+              stopHoverPreview();
+              cardWheel(event, {
+                heart: async () => { await api.videoSetFavorite(item.id, !item.favorite); scheduleWindowRefresh(); },
+                collect: () => chooseFolder(collections, async id => {
+                  await api.videoAddToCollection(item.id, id);
+                  scheduleWindowRefresh(); onNotify?.("已加入收藏夹", "success");
+                }, onNotify),
+                open: () => openDetail(item, true), extra: () => openDetail(item, false),
+                trash: async () => {
+                  await api.videoSetTrashed([item.id], true);
+                  dropFromList([item.id]); onNotify?.("已移入回收站", "success");
+                },
+              }, { heart: item.favorite ? "取消心仪" : "心仪", open: "播放", extra: "详情" }, onNotify);
+            }}
             onPointerEnter={() => schedulePrefetch(item.id)}
             onClick={(event) => {
               // 1.4.21：刚框选/刚拖拽完，浏览器补发的 click 不算「点卡片」。
@@ -1301,7 +1318,7 @@ export default function VideoLibraryView({
       selectedIds,
       holoOn,
       holoStrength,
-      startVideoDrag,
+      startVideoDrag, collections, onNotify, scheduleWindowRefresh, dropFromList,
       handleCardClick,
       handleCardDoubleClick,
     ],

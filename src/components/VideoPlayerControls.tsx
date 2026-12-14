@@ -91,6 +91,21 @@ export default function VideoPlayerControls({
   const [hints, setHints] = useState(false);
   const barRef = useRef<HTMLDivElement | null>(null);
   /** 1.4.28：把当前帧设为视频卡面。 */
+  const [exporting, setExporting] = useState(false);
+  async function wallpaper() {
+    const video = videoRef.current;
+    if (exporting || !videoId || !video) return;
+    if (video.readyState < 2 || video.seeking) return onNotify?.("请等当前帧加载完成", "info");
+    const seconds = video.currentTime;
+    video.pause();
+    if (!window.confirm("将当前画面设为 Windows 桌面壁纸？")) return;
+    setExporting(true);
+    try {
+      await api.videoFrameWallpaper(videoId, seconds);
+      onNotify?.("已将当前帧设为桌面壁纸", "success");
+    } catch (error) { onNotify?.(String(error), "error"); }
+    finally { setExporting(false); }
+  }
   const captureCover = useCallback(async () => {
     const video = videoRef.current;
     if (!videoId || !video) return;
@@ -350,6 +365,10 @@ export default function VideoPlayerControls({
             ))}
           </div>
 
+          {videoId && <button type="button" className="vp-btn" disabled={exporting}
+            title="当前帧设为桌面壁纸" data-hint="当前帧设为桌面壁纸" onClick={() => void wallpaper()}>
+            {exporting ? "…" : "壁纸"}
+          </button>}
           {videoId ? (
             <button type="button" className="vp-btn" data-hint="用当前帧设为视频卡片封面" onClick={() => void captureCover()}>
               ▣

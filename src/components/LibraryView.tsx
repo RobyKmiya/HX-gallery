@@ -1,3 +1,5 @@
+import { cardWheel } from "./CardWheel";
+import { wallpaperCacheFileUrl } from "../api";
 import {
   Fragment,
   useCallback,
@@ -861,6 +863,10 @@ export default function LibraryView({
   );
 
   /** 1.6.16：「图集」= 散图文件夹，主页单独成区，封面取文件夹里第一张图。 */
+  const notify = useCallback((message: string, kind: ToastKind = "info") => {
+    setToast({ id: Date.now(), message, kind });
+  }, []);
+
   const [looseCollections, setLooseCollections] = useState<LooseImageCollection[]>([]);
   /** 1.6.24：每个图集存一组候选封面，悬停时轮播（主人：封面未定义时轮播） */
   const [looseCovers, setLooseCovers] = useState<Record<number, string[]>>({});
@@ -870,53 +876,64 @@ export default function LibraryView({
   );
   const [looseEntryId, setLooseEntryId] = useState<number | null>(null);
 
-  /** 1.6.24（主人：补充散图封面自定义）：右键或卡片上的「换封面」都走这里 */
+  const coverKey = useCallback((c: LooseImageCollection) =>
+    `huaxia.loose.cover.v2.${JSON.stringify([library.libraryPath, c.folder, c.id])}`, [library.libraryPath]);
+  const coverEpoch = useRef(0);
+  const loadPinned = useCallback(async (c: LooseImageCollection, path: string, refresh = false) => {
+    const epoch = coverEpoch.current;
+    const key = coverKey(c);
+    const valid = () => epoch === coverEpoch.current && localStorage.getItem(key) === path;
+    if (refresh) setLooseCovers(prev => ({ ...prev, [c.id]: [path] }));
+    try {
+      const name = await api.cacheLooseCover(path, refresh);
+      if (!valid()) return;
+      const cached = typeof name === "string" && name ? wallpaperCacheFileUrl(name) : "";
+      setLooseCovers(prev => ({ ...prev, [c.id]: [cached ? `cache:${cached}${refresh ? `?v=${Date.now()}` : ""}` : path] }));
+    } catch {
+      if (valid()) setLooseCovers(prev => ({ ...prev, [c.id]: [path] }));
+      if (refresh && valid()) notify("封面暂未缓存，磁盘就绪后会重试", "info");
+    }
+  }, [coverKey, notify]);
   const pickLooseCover = useCallback(async (collectionId: number) => {
-    const picked = await open({
-      multiple: false,
-      filters: [{ name: "图片", extensions: ["jpg", "jpeg", "png", "webp", "gif", "bmp"] }],
-    });
+    const c = looseCollections.find(entry => entry.id === collectionId);
+    if (!c) return;
+    const picked = await open({ multiple: false, filters: [{ name: "图片", extensions: ["jpg", "jpeg", "png", "webp", "gif", "bmp"] }] });
     const path = Array.isArray(picked) ? picked[0] : picked;
     if (typeof path !== "string") return;
-    localStorage.setItem(`huaxia.loose.cover.${collectionId}`, path);
-    setLooseCovers((prev) => ({ ...prev, [collectionId]: [path, ...(prev[collectionId] ?? []).filter((x) => x !== path)] }));
-  }, []);
+    localStorage.setItem(coverKey(c), path);
+    await loadPinned(c, path, true);
+  }, [looseCollections, coverKey, loadPinned]);
 
   useEffect(() => {
     if (looseView) return;
-    let alive = true;
-    void (async () => {
-      try {
-        const list = await api.looseListCollections();
-        if (!alive) return;
-        setLooseCollections(list);
-        const pairs = await Promise.all(
-          list.slice(0, 24).map(async (collection) => {
-            const override = localStorage.getItem(`huaxia.loose.cover.${collection.id}`);
+    const epoch = ++coverEpoch.current;
+    void api.looseListCollections().then(async list => {
+      if (epoch !== coverEpoch.current || !Array.isArray(list)) return;
+      setLooseCollections(list);
+      setLooseCovers({});
+      const queue = list.slice();
+      async function worker() {
+        while (queue.length && epoch === coverEpoch.current) {
+          const c = queue.shift()!;
+          const key = coverKey(c);
+          const legacy = `huaxia.loose.cover.${c.id}`;
+          const path = localStorage.getItem(key) || localStorage.getItem(legacy);
+          if (path) {
+            localStorage.setItem(key, path);
+            localStorage.removeItem(legacy);
+            await loadPinned(c, path);
+          } else if (c.count) {
             try {
-              const images = await api.looseListImages(collection.id);
-              const files = images
-                .filter((image) => image.kind === "file" && image.path)
-                .map((image) => image.path as string);
-              const covers = override ? [override, ...files.filter((x) => x !== override)] : files;
-              return [collection.id, covers.slice(0, 6)] as const;
-            } catch {
-              return [collection.id, override ? [override] : []] as const;
-            }
-          }),
-        );
-        if (!alive) return;
-        const next: Record<number, string[]> = {};
-        for (const [id, paths] of pairs) if (paths.length) next[id] = paths;
-        setLooseCovers(next);
-      } catch {
-        // 散图库读不到时不影响主页
+              const files = (await api.looseListImages(c.id)).filter(i => i.kind === "file" && i.path && !i.missing).slice(0, 6).map(i => i.path!);
+              if (epoch === coverEpoch.current && !localStorage.getItem(key)) setLooseCovers(prev => ({ ...prev, [c.id]: files }));
+            } catch { /* 外接盘就绪后重新进入主页即可重试 */ }
+          }
+        }
       }
-    })();
-    return () => {
-      alive = false;
-    };
-  }, [looseView]);
+      await Promise.all(Array.from({ length: Math.min(3, list.length) }, worker));
+    }).catch(() => {});
+    return () => { ++coverEpoch.current; };
+  }, [looseView, coverKey, loadPinned]);
 
   /** 侧栏「收藏夹」大类是否折叠（记在本机，重开也保持）。 */
   const [collectionsCollapsed, setCollectionsCollapsed] = useState(() => {
@@ -1441,6 +1458,7 @@ export default function LibraryView({
   }, [applyNavSnapshot]);
 
   useEffect(() => {
+    let lastLooseUp = -1;
     const handleSideButton = (event: MouseEvent) => {
       if (event.button !== 3 && event.button !== 4) return;
       event.preventDefault();
@@ -1455,6 +1473,13 @@ export default function LibraryView({
         el.checkVisibility({ visibilityProperty: true, contentVisibilityAuto: true }),
       );
       if (videoPanel) return;
+      if (Array.from(document.querySelectorAll(".loose-viewer")).some(el => el.getClientRects().length)) {
+        event.stopImmediatePropagation();
+        if (event.type === "auxclick" && lastLooseUp === event.button) { lastLooseUp = -1; return; }
+        lastLooseUp = event.type === "mouseup" ? event.button : -1;
+        window.dispatchEvent(new CustomEvent("huaxia:loose-step", { detail: event.button === 3 ? -1 : 1 }));
+        return;
+      }
 
       const now = Date.now();
       if (now - lastSideNavAtRef.current < 250) return;
@@ -1565,10 +1590,6 @@ export default function LibraryView({
   const initialScanStartedRef = useRef(false);
   /** 扫描去重：初始扫描 / 下载完成回调 / 手动点撞在一起时只放一个进去。 */
   const scanInFlightRef = useRef(false);
-
-  const notify = useCallback((message: string, kind: ToastKind = "info") => {
-    setToast({ id: Date.now(), message, kind });
-  }, []);
 
   // 内嵌浏览器网页下载自动入库（browser.rs on_download → d2::import_downloaded）。
   // 监听放主界面而不是 D2 面板：下载多半发生在浏览器窗口，那时面板通常没开。
@@ -1705,7 +1726,7 @@ export default function LibraryView({
         const dy = moveEvent.clientY - startY;
         if (!moved) {
           if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return;
-          if (performance.now() - dragStartedAt < DRAG_HOLD_MS) return;
+          if (performance.now() - dragStartedAt < DRAG_HOLD_MS && Math.hypot(dx, dy) < 32) return;
           moved = true;
           originEl.classList.add("is-drag-origin");
           document.body.classList.add("is-card-dragging");
@@ -1717,7 +1738,6 @@ export default function LibraryView({
         if (ghost) followCardGhost(ghost, dx, dy);
 
         const host = findDropHostAt(moveEvent.clientX, moveEvent.clientY, ghost);
-        highlight(host);
         const target =
           host && host.dataset.dropAction
             ? {
@@ -1726,6 +1746,7 @@ export default function LibraryView({
                 label: host.dataset.dropLabel ?? "",
               }
             : resolveDropTarget(moveEvent.clientX, moveEvent.clientY, card.id);
+        highlight(target?.action === "newseries" ? document.elementFromPoint(moveEvent.clientX, moveEvent.clientY)?.closest<HTMLElement>(".archive-card") ?? null : host);
         const { clientX: x, clientY: y } = moveEvent;
         const label = target?.label;
         const message = y <= 24 ? "松开进入沉浸阅读" : isOutsideWindow(x, y) ? "松开在新窗口阅读" :
@@ -1778,12 +1799,7 @@ export default function LibraryView({
           return;
         }
 
-        // ① 显式落点最优先：事件目标 → 整摞扫描 → 属性表解析。
-        const fromTarget = (upEvent.target as HTMLElement | null)?.closest?.(
-          "[data-drop-action]",
-        ) as HTMLElement | null;
-        const host =
-          fromTarget ?? findDropHostAt(upEvent.clientX, upEvent.clientY, null);
+        const host = findDropHostAt(upEvent.clientX, upEvent.clientY, null);
         const target: DropTarget | null = host?.dataset.dropAction
           ? {
               action: host.dataset.dropAction as DropTarget["action"],
@@ -3105,6 +3121,17 @@ export default function LibraryView({
     }
   }, [notify, refreshAfterTrashChange]);
 
+  const cardPress = useCallback((card: ArchiveCardData, event: React.PointerEvent) => {
+    if (event.button !== 2) { if (!selectionMode) startCardDrag(card, event); return; }
+    cardWheel(event, {
+      heart: () => toggleFavorite(card.id, !card.favorite),
+      collect: () => setQuickEditCard(card),
+      open: () => openReader(card),
+      extra: () => addCardToQueue(card),
+      trash: () => trashFromMenu(card),
+    }, { heart: card.favorite ? "取消心仪" : "心仪", open: "阅读", extra: "加入待看" }, notify);
+  }, [selectionMode, startCardDrag, toggleFavorite, openReader, addCardToQueue, trashFromMenu, notify]);
+
   const startRenameCollection = useCallback((collection: Collection) => {
     setRenamingCollectionId(collection.id);
     setRenameDraft(collection.name);
@@ -3569,6 +3596,7 @@ export default function LibraryView({
         style={{
           display: activeKind === "home" ? "grid" : "none",
           /* 1.5.26：宽度走 CSS 变量，拖动时只改变量、不触发 React 重渲染。 */
+          position: "relative",
           gridTemplateColumns: `var(--hx-sidebar-w, ${sidebarWidth}px) 6px minmax(0, 1fr)`,
         }}
       >
@@ -4314,6 +4342,20 @@ export default function LibraryView({
         />
       ) : null}
 
+      {!videoMode && !looseView && !selectionMode && (
+        <nav aria-label="大类书签" className="hx-jumps" style={{ left: `var(--hx-sidebar-w, ${sidebarWidth}px)` }}>
+          {(["图集", "合集", "散集"] as const).map((name, i) => (
+            <button key={name} disabled={i === 0 ? !looseCollections.length : i === 1 ? !seriesList.length : false}
+              onClick={() => {
+                [setLooseSetCollapsed, setSeriesCollapsed, setLooseCollapsed][i](false);
+                requestAnimationFrame(() => {
+                  const section = contentRef.current?.querySelector(`.series-strip[aria-label="${name}"]`) ?? (i === 2 ? gridRef.current : null);
+                  section?.scrollIntoView({ block: "start", behavior: motionIsOff() ? "auto" : "smooth" });
+                });
+              }}>{name}</button>
+          ))}
+        </nav>
+      )}
       <Splitter
         label="侧栏"
         value={sidebarWidth}
@@ -5493,7 +5535,7 @@ export default function LibraryView({
                         }
                         onContextMenu={openCardMenu}
                         onDragStart={
-                          selectionMode ? undefined : startCardDrag
+                          cardPress
                         }
                         queueEdges={
                           queueEdgeIds
@@ -6443,14 +6485,24 @@ function LooseSetCover({ covers }: { covers: string[] }) {
     return () => window.clearInterval(timer);
   }, [covers.length, hovered]);
   useEffect(() => { setIndex(0); }, [covers]);
+  const source = covers[index] ?? covers[0];
+  const [retry, setRetry] = useState(0);
+  const retryTimer = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    setRetry(0);
+    return () => window.clearTimeout(retryTimer.current);
+  }, [source]);
   if (!covers.length) return <span aria-hidden="true">☁</span>;
   return (
     <span
       className="loose-set-cover-inner"
       onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
+      onMouseLeave={() => { setHovered(false); setIndex(0); }}
     >
-      <img src={assetUrl(covers[index] ?? covers[0])} alt="" loading="lazy" draggable={false} />
+      <img key={`${source}:${retry}`} src={source.startsWith("cache:") ? source.slice(6) : assetUrl(source)}
+        onError={() => {
+          if (retry < 3) retryTimer.current = window.setTimeout(() => setRetry(retry + 1), 1500 * 3 ** retry);
+        }} alt="" loading="lazy" draggable={false} />
     </span>
   );
 }

@@ -119,7 +119,7 @@ fn cache_file(dir: &Path, video_id: i64, mtime: i64) -> PathBuf {
 ///
 /// 本程序是 GUI 子系统进程，不带 `CREATE_NO_WINDOW` 时每次抽帧都会闪一个
 /// 控制台窗口（release.rs / browser.rs 里踩过同一个坑）。
-fn quiet_command(exe: &Path) -> std::process::Command {
+pub(crate) fn quiet_command(exe: &Path) -> std::process::Command {
     let mut command = std::process::Command::new(exe);
     #[cfg(windows)]
     {

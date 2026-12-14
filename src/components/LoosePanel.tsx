@@ -1,3 +1,4 @@
+import { cardWheel, chooseFolder } from "./CardWheel";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { dragRegionProps } from "../window-drag";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -533,6 +534,13 @@ export default function LoosePanel({
                     className="loose-card hx-loose-card"
                     data-loose-drop="order" data-id={image.id} data-name={imageName(image)}
                     onPointerDown={e => {
+                      if (e.button === 2) return cardWheel(e, {
+                        heart: () => setFavorite(image),
+                        collect: () => chooseFolder(collections.filter(c => c.id !== activeId), id => drop(image, "copy", id, false), onNotify),
+                        open: () => setViewId(image.id),
+                        extra: () => setRating(image, image.rating === 100 ? 0 : 100),
+                        trash: () => removeImage(image),
+                      }, { heart: image.favorite ? "取消心仪" : "心仪", open: "看大图", extra: image.rating === 100 ? "清除评分" : "评满分" }, onNotify);
                       if (!(e.target as HTMLElement).closest(".loose-thumb")) return;
                       stopDrag.current?.();
                       stopDrag.current = dragLooseCard(e, image.id, (kind, id, after) => void drop(image, kind, id, after), () => { ignoreUntil.current = performance.now() + 300; });

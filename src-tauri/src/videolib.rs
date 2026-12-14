@@ -1426,6 +1426,47 @@ pub async fn video_capture_cover(
     .await
 }
 
+#[tauri::command]
+pub async fn video_frame_wallpaper(app: AppHandle, id: i64, seconds: f64) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_SETDESKWALLPAPER, SPIF_UPDATEINIFILE, SPIF_SENDCHANGE};
+    if !seconds.is_finite() || seconds < 0.0 { return Err("无效的播放时间".into()); }
+    let dir = app.path().app_local_data_dir().map_err(|e| e.to_string())?.join("video-wallpaper");
+    tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+        static BUSY: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = BUSY.try_lock().map_err(|_| "正在设置壁纸")?;
+        let path: String = open_db_rw()?.0.query_row("SELECT path FROM videos WHERE id=?1", [id], |r| r.get(0))
+            .map_err(|e| format!("读取视频失败：{e}"))?;
+        let ffmpeg = crate::vcover::find_tool("ffmpeg").ok_or("请先在设置中指定 ffmpeg")?;
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let output = dir.join(format!("frame-{}.png", now_ms()));
+        let status = crate::vcover::quiet_command(&ffmpeg)
+            .args(["-nostdin", "-loglevel", "error", "-ss", &format!("{seconds:.6}"), "-i"])
+            .arg(path).args(["-map", "0:V:0", "-frames:v", "1", "-an"]).arg(&output)
+            .status().map_err(|e| e.to_string())?;
+        if !status.success() || !output.is_file() {
+            let _ = std::fs::remove_file(output);
+            return Err("抽帧失败，请检查视频所在磁盘或稍微回退一帧".into());
+        }
+        let mut wide: Vec<u16> = output.as_os_str().encode_wide().chain(Some(0)).collect();
+        // SAFETY: wide is a live, NUL-terminated Windows path for this synchronous call.
+        if unsafe { SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, wide.as_mut_ptr().cast(), SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) } == 0 {
+            let error = std::io::Error::last_os_error();
+            let _ = std::fs::remove_file(output);
+            return Err(format!("设置壁纸失败：{error}"));
+        }
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let file = entry.file_name();
+                if file.to_str().and_then(|n| n.strip_prefix("frame-")?.strip_suffix(".png")?.parse::<i64>().ok()).is_some() && entry.path() != output {
+                    let _ = std::fs::remove_file(entry.path());
+                }
+            }
+        }
+        Ok(())
+    }).await.map_err(|e| e.to_string())?
+}
+
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

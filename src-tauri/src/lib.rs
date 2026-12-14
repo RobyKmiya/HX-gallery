@@ -400,6 +400,32 @@ fn ensure_wallpaper_cached(app: &AppHandle, wall: &WallpaperSource) {
     let _ = std::fs::copy(&src, &dest);
 }
 
+/// 自选图集封面独立缓存。命中时无需访问原盘，重选同名文件时才刷新。
+#[tauri::command]
+async fn cache_loose_cover(app: AppHandle, path: String, refresh: bool) -> Result<String, String> {
+    let dir = wallpaper_cache_dir(&app).ok_or("封面缓存目录不可用")?;
+    tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
+        let name = wallpaper_cache_name("album", &path) + ".jpg";
+        let dest = dir.join(&name);
+        if !refresh && dest.is_file() { return Ok(name); }
+        let mut reader = image::ImageReader::open(&path).map_err(|e| e.to_string())?
+            .with_guessed_format().map_err(|e| e.to_string())?;
+        let mut limits = image::Limits::default();
+        limits.max_alloc = Some(256 * 1024 * 1024);
+        reader.limits(limits);
+        let image = reader.decode().map_err(|e| e.to_string())?.thumbnail(720, 960).to_rgb8();
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let tmp = dir.join(format!("{}.{}.tmp.jpg", name, SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+        if let Err(error) = image.save(&tmp).map_err(|e| e.to_string())
+            .and_then(|_| std::fs::rename(&tmp, dest).map_err(|e| e.to_string())) {
+            let _ = std::fs::remove_file(tmp);
+            return Err(error);
+        }
+        Ok(name)
+    }).await.map_err(|e| e.to_string())?
+}
+
 /// 后台把整组壁纸缓存到本地（不阻塞保存/读取）。
 fn ensure_walls_cached(app: &AppHandle, walls: &[WallpaperSource]) {
     let app = app.clone();
@@ -3838,6 +3864,8 @@ pub fn run() {
             videolib::video_set_trashed,
             videolib::video_record_watch,
             videolib::video_capture_cover,
+            videolib::video_frame_wallpaper,
+            cache_loose_cover,
             videolib::video_import_downloads,
             applog::log_frontend,
             applog::read_app_log,

@@ -535,6 +535,8 @@ export const api = {
     invoke<void>("video_add_to_collection", { id, collectionId }),
   videoSetTrashed: (ids: number[], trashed: boolean) =>
     invoke<number>("video_set_trashed", { ids, trashed }),
+  cacheLooseCover: (path: string, refresh = false) => invoke<string>("cache_loose_cover", { path, refresh }),
+  videoFrameWallpaper: (id: number, seconds: number) => invoke<void>("video_frame_wallpaper", { id, seconds }),
   videoCaptureCover: (id: number, seconds: number) =>
     invoke<string>("video_capture_cover", { id, seconds }),
   /**

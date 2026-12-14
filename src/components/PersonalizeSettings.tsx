@@ -1,3 +1,4 @@
+import { WheelSettings } from "./CardWheel";
 /**
  * 1.4.6：个性化设置页。
  *
@@ -166,6 +167,7 @@ export default function PersonalizeSettings() {
   return (
     <>
       <h3>个性化</h3>
+      <WheelSettings />
       <p className="settings-hint">
         与系统功能无关的外观 DIY 都在这里。卡面特效只作用于被设为「心仪」的卡。
       </p>

@@ -1,3 +1,4 @@
+import { seriesWheel } from "./CardWheel";
 import { useEffect, useRef, useState } from "react";
 import { dragRegionProps } from "../window-drag";
 import CopyTitleButton from "./CopyTitleButton";
@@ -323,6 +324,7 @@ export default function SeriesDrawer({
               return (
                 <button
                   key={item.archiveId}
+            onPointerDown={e => seriesWheel(e, item.archiveId, () => onReadArchive(item.archiveId), () => setCover(item.archiveId), onNotify, onChanged)}
                   type="button"
                   className="series-grid-card"
                   onClick={() => onReadArchive(item.archiveId)}
@@ -499,6 +501,7 @@ export default function SeriesDrawer({
           <div
             className={`series-item${item.archiveId === series.coverArchiveId ? " is-cover" : ""}`}
             key={item.archiveId}
+            onPointerDown={e => seriesWheel(e, item.archiveId, () => onReadArchive(item.archiveId), () => setCover(item.archiveId), onNotify, onChanged)}
             onContextMenu={(event) => {
               event.preventDefault();
               event.stopPropagation();

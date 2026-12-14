@@ -1,3 +1,4 @@
+import { seriesWheel } from "./CardWheel";
 /**
  * 1.4.20：合集标签页（管理员点名第 14 项）。
  *
@@ -329,7 +330,9 @@ export default function SeriesTab({
             className={`series-tab-card${
               draggingId === item.archiveId ? " is-dragging" : ""
             }${overId === item.archiveId ? " is-drop-hover" : ""}`}
-            onPointerDown={(event) => startDrag(item.archiveId, event)}
+            onPointerDown={event => event.button === 2 ? seriesWheel(event, item.archiveId,
+              () => onReadArchive(item.archiveId), async () => { await api.seriesSetCover(seriesId, item.archiveId); await load(); }, onNotify, load)
+              : startDrag(item.archiveId, event)}
             onClick={() => {
               if (suppressClick.current) return;
               onReadArchive(item.archiveId);

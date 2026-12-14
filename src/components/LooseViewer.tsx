@@ -90,6 +90,11 @@ export default function LooseViewer({ images, index, onGo, onClose, onFavorite, 
     if (images[position]) onGo(images[position].id);
   }, [images, onGo]);
   useEffect(() => {
+    const step = (e: Event) => go(index + (e as CustomEvent<number>).detail);
+    window.addEventListener("huaxia:loose-step", step);
+    return () => window.removeEventListener("huaxia:loose-step", step);
+  }, [go, index]);
+  useEffect(() => {
     if (!playing || menu || (loaded !== current.id && failed !== current.id && !current.missing)) return;
     const timer = window.setTimeout(() => {
       if (index + 1 < images.length) go(index + 1);
