@@ -415,44 +415,24 @@ export default function LibraryView({
   const [importSeedPaths, setImportSeedPaths] = useState<string[]>([]);
   const importDialogRef = useRef<ImportDialogHandle>(null);
   const [selected, setSelected] = useState<ArchiveCardData | null>(null);
-  const selectedRef = useRef<ArchiveCardData | null>(null);
-  selectedRef.current = selected;
 
   /**
-   * M5.1 / M5.8：卡片 ⇄ 抽屉封面的共享元素转场。
-   * 打开时源是网格里的封面，关闭时源是抽屉里的封面，飞回原卡片。
-   * 两边都只在转场期间持有 view-transition-name，避免重名导致转场被浏览器放弃。
+   * 详情抽屉只做局部 CSS 入场。
+   *
+   * 旧实现把详情打开/关闭交给文档级 View Transition。文档级转场会给
+   * 整个主页拍快照，同时详情抽屉又会改变 dock 布局，WebView2 在大图或
+   * 外接盘唤醒时容易出现一帧旧快照与新布局交替，表现为主页详情闪烁。
+   * 直接提交状态交给 .detail-drawer 的局部动画更稳定；阅读器仍保留
+   * 自己的共享元素转场。
    */
   const detailTransition = useCallback((next: ArchiveCardData | null) => {
-    const clearAll = () => {
-      for (const el of Array.from(
-        document.querySelectorAll<HTMLElement>(".archive-cover img, .detail-cover img"),
-      )) {
-        el.style.viewTransitionName = "";
-      }
-    };
-    if (motionIsOff()) {
-      setSelected(next);
-      return;
+    // 清掉旧版本可能留下的共享元素名称，避免下一次阅读器转场重名。
+    for (const el of Array.from(
+      document.querySelectorAll<HTMLElement>(".archive-cover img, .detail-cover img"),
+    )) {
+      el.style.viewTransitionName = "";
     }
-    // 打开前先把抽屉里可能残留的名字清掉（连着换详情时）。
-    const drawerImg = document.querySelector<HTMLElement>(".detail-cover img");
-    if (drawerImg) drawerImg.style.viewTransitionName = "";
-    const source = next
-      ? document.querySelector<HTMLElement>(`[data-card-id="${next.id}"] .archive-cover img`)
-      : drawerImg;
-    if (source) source.style.viewTransitionName = "hx-cover";
-    const flyBackId = next ? null : selectedRef.current?.id ?? null;
-    void startViewTransition(() => {
-      if (source) source.style.viewTransitionName = "";
-      setSelected(next);
-      if (flyBackId !== null) {
-        const target = document.querySelector<HTMLElement>(
-          `[data-card-id="${flyBackId}"] .archive-cover img`,
-        );
-        if (target) target.style.viewTransitionName = "hx-cover";
-      }
-    }).then(clearAll, clearAll);
+    setSelected(next);
   }, []);
   const [readerCard, setReaderCard] = useState<ArchiveCardData | null>(null);
 

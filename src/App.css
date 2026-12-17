@@ -13917,8 +13917,14 @@ body.is-splitting * {
 .reader-head,
 .video-detail-head,
 .video-trash-head {
-  background-color: rgba(126, 128, 134, var(--hx-toolbar-alpha, 0.2)) !important;
-  background-image: none !important;
+  /* 统一为暖灰/主题色的暗阶渐变；不再用突兀的中性灰色块覆盖
+     topbar.css 的材质层。 */
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--surface-1) 92%, var(--accent) 8%),
+    color-mix(in srgb, var(--surface-2) 88%, var(--accent) 12%)
+  ) !important;
+  background-color: transparent !important;
   backdrop-filter: blur(14px) saturate(1.05);
 }
 

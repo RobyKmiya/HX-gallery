@@ -58,6 +58,9 @@ const MAX_IMPORT_INPUTS: usize = 20_000;
 const STAGE_PAGE_COUNT_LIMIT: usize = 80;
 /// 导入面板里至多给这么多本做「同名同大小」查重（每本一条 SQL）。
 const STAGE_DUPLICATE_LIMIT: usize = 300;
+/// 外接机械盘保活间隔。只做一次轻量 metadata 访问，不读取图像或数据库内容，
+/// 让 USB 盘在应用运行期间不因空闲自动停转；应用退出后不再保持唤醒。
+const LIBRARY_KEEPALIVE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(45);
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 struct AppSettings {
@@ -158,6 +161,25 @@ fn try_maintenance() -> Result<MutexGuard<'static, ()>, String> {
     MAINTENANCE
         .try_lock()
         .map_err(|_| "已有导入或扫描正在进行，请等它完成".to_string())
+}
+
+/// 在应用运行期间轻量触碰当前库所在盘，避免 USB 机械盘频繁休眠后首次打开
+/// 详情/封面要等完整唤醒。线程只读取元数据，不持有文件句柄，也不阻塞 UI。
+fn spawn_library_keepalive(app: &AppHandle) {
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(LIBRARY_KEEPALIVE_INTERVAL);
+            let Some(state) = handle.try_state::<AppState>() else {
+                break;
+            };
+            let Some((root, db_path)) = library_root_and_db(&state) else {
+                continue;
+            };
+            let _ = std::fs::metadata(&root);
+            let _ = std::fs::metadata(&db_path);
+        }
+    });
 }
 
 /// 等维护锁（并行下载同时结束时的排队入口）。
@@ -3631,6 +3653,9 @@ pub fn run() {
                 let state = AppState::new(app.handle());
                 app.manage(state);
             }
+            // 外接机械盘常驻：每 45 秒触碰一次当前库根目录和 SQLite 文件的元数据。
+            // 仅在进程运行期间生效，退出应用后系统仍按用户电源策略休眠。
+            spawn_library_keepalive(app.handle());
             // 1.4.32：启动后补录「下载/画匣视频」里还没进影匣库的视频
             // （管理员 2026-12-05：下好 62 部但影匣看不到）。幂等，重复启动无副作用。
             {

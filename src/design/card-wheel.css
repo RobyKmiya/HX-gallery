@@ -12,9 +12,9 @@
 .hx-wheel .chosen { background: #d8d0ff; color: #201941; box-shadow: 0 0 24px #c4afff59; }
 .hx-wheel [data-action=trash].chosen { background: #ffbdc5; color: #74152c; }
 .hx-jumps { position: absolute; top: 52%; transform: translate(-65%,-50%); display: grid; gap: 5px; z-index: 12; }
-.hx-jumps button { writing-mode: vertical-rl; padding: 10px 5px; border: 1px solid #a39bd548; border-radius: 8px; letter-spacing: 3px; font-size: 11px; background: #38354c; color: #efebff; box-shadow: 0 2px 7px #15133324; transition: transform .16s, background .16s; }
+.hx-jumps button { writing-mode: vertical-rl; padding: 10px 5px; border: 1px solid var(--border-strong); border-radius: var(--rd-sm); letter-spacing: 3px; font-size: var(--fs-xs); background: var(--surface-2); color: var(--text-soft); box-shadow: var(--sh-rest); transition: transform var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-std), color var(--dur-fast) var(--ease-std), border-color var(--dur-fast) var(--ease-std); }
 .hx-jumps button:disabled { opacity: .45; }
-.hx-jumps button:hover:enabled, .hx-jumps button:focus-visible { transform: translateX(5px); background: #6652b5; }
+.hx-jumps button:hover:enabled, .hx-jumps button:focus-visible { transform: translateX(5px); background: var(--accent-12); border-color: var(--accent-40); color: var(--accent-strong); }
 .hx-wheel-settings { padding: 14px 0; }
 .hx-wheel-settings > div { display: flex; flex-wrap: wrap; gap: 6px; }
 .hx-wheel-settings button, .hx-folder-picker button { border-radius: 9px; background: transparent; color: inherit; padding: 8px 12px; border: 1px solid #9287c74a; }
